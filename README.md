@@ -1,40 +1,30 @@
-# KIWI · Liquid Glass & 点阵数字 iOS 全能小组件工坊
+# KIWI · 专为 iPhone Duo 设计的 iOS 27 极透液态玻璃与辉光点阵小组件应用
 
-**KIWI** 是一款专为 iPhone 打造的原生 SwiftUI + WidgetKit 桌面与锁屏小组件应用。融合了 **5×7 / 11×11 精密圆点数字视觉** 与 **iOS 26 光学液态玻璃（Liquid Glass）** 设计语言，支持在 **Liquid Glass 极透明**、**高斯磨砂毛玻璃**、**Google Material Design 3 (MD3)** 与 **纯粹点阵极简** 四大风格间一键切换。
-
----
-
-## 核心特性一览
-
-### 1. 四大 UI 材质风格自由切换（支持全局 & 长按单个小组件独立覆盖）
-- **Liquid Glass 极透明**：超低底色透光度 + 135° 非对称菲涅尔边缘高光折射 + `.containerBackground` 原生系统透明适配，让 iPhone 壁纸自然透出。
-- **高斯磨砂毛玻璃 (Frosted Blur)**：高饱和度空间感 `.ultraThinMaterial` 高斯柔光散射与温润磨砂边框。
-- **Google Material Design 3 (MD3)**：动态 Tonal Surface 色板、大圆角胶囊容器与带断点圆点的 MD3 进度轨道。
-- **纯粹点阵极简 (Pure Dot-Matrix)**：哑光炭黑微点底纹 + 光学纯白点阵数字与朱砂信号红焦点。
-
-### 2. 双形态可视化：时间块进度条 + 精密圆环
-- **三种时间块进度形态**：支持 **竖向胶囊块 (`||||`)**、**斜线刻度 (`////`)** 与 **圆点矩阵 (`••••`)**，宽间距呼吸感排布。
-- **精密圆环仪表**：24 刻度径向精密圆环与多层同心圆环 (`KIWIConcentricRings`)。
-
-### 3. 七款桌面与锁屏小组件 (`KIWIWidgets`)
-| 小组件名称 | 支持尺寸 | 功能亮点 |
-| :--- | :--- | :--- |
-| **AI 额度监控 (`KIWIQuotaWidget`)** | 小 / 中 / 大 / 锁屏 | 实时监控 **Antigravity**、**OpenAI Codex**、**Claude Code**、**Cursor**、**OpenRouter**、**DeepSeek** 剩余额度与 5H 滚动重置倒计时，支持桌面交互刷新 |
-| **点阵倒计时与时间感知 (`KIWICountdownWidget`)** | 小 / 中 / 大 | 点阵数字倒计时、机械分体翻页卡片 + 100 珠年度进度矩阵与 30 天月度矩阵 |
-| **系统性能监控 (`KIWISystemWidget`)** | 小 / 中 / 大 / 锁屏 | 基于 Darwin Mach 内核 (`host_processor_info` & `host_statistics64`) 实时采样多核 CPU 负载、活跃内存、剩余存储与电池状态 |
-| **点阵气象站 (`KIWIWeatherWidget`)** | 小 / 中 / 大 | 免 API Key 接入 Open-Meteo 实时天气、11×11 点阵天气图标、湿度/UV 双环与逐小时预报 |
-| **点阵月历与日程 (`KIWICalendarWidget`)** | 小 / 中 / 大 | 点阵大号今日日期、全月矩阵网格 + `EventKit` 系统日历近期事项同步 |
-| **透明大文件夹 (`KIWILargeFolderWidget`)** | 小 / 中 / 大 | 支持 `2×2`、`2×4`、`3×3`、`3×4` 多应用桌面启动器，内置 24 款高频应用并支持自定义 URL Scheme，点击图标直达 |
-| **KIWI Bento 全能看板 (`KIWIBentoWidget`)** | 大号 (4×4) | 单卡片优雅集成点阵时钟、实时天气、AI 额度、同心 CPU/RAM 环与四宫格快捷栏 |
+**KIWI** 是一款专为 **iPhone Duo**（5.4″ 外屏 & 7.6″ 展开态纳米纹理内屏）量身打造的原生 SwiftUI + WidgetKit 桌面小组件应用，全面支持最新 **iOS 27 SDK**。首页以 **5H 实时窗口额度** 与 **7D 周额度** 双维监控为核心，结合三层荧光辉光点阵数字、真正的多行二维圆点矩阵、高透光棱镜折射 **Liquid Glass** 以及可独立配置外观的 **透明大文件夹**。
 
 ---
 
-## 快速运行指南
+## 核心设计亮点
 
-1. 在 Mac 上用 **Xcode 16+** 打开 `KIWI.xcodeproj`，选择你的开发 Team 即可编译运行至 iPhone 或模拟器。
-2. 同步电脑端 Antigravity / Codex CLI 实时额度：
-   ```bash
-   python Scripts/kiwi_quota_bridge.py --port 8765
-   ```
-   在 iPhone 端 KIWI 的 **AI 额度 -> Desktop Quota Bridge** 中填入终端显示的局域网地址即可实时刷新。
-3. 在 Windows / macOS 浏览器中直接打开 [`Preview/index.html`](Preview/index.html)，可免编译交互体验四种风格与所有小组件布局。
+### 1. 专为 iPhone Duo 双屏形态与 iOS 27 SDK 打造
+- **展开态 7.6″ 内屏适配**：自动切换至 iOS 27 规范的左侧悬浮液态玻璃侧边导航栏（Side-Rail Dock）与双页分屏画布（左屏聚焦 5H/周额度主控台，右屏呈现独立大文件夹与硬件/气象矩阵），并原生支持 `.systemExtraLarge` 超宽幅桌面小组件。
+- **闭合态 5.4″ 外屏适配**：自动收拢为单手友好的紧凑流光底栏与垂直卡片流。
+- **iOS 27 原生材质**：编译目标升级至 Xcode 27 / Swift 6（支持 `#available(iOS 26.0, *)` 原生 `.glassEffect(.clear)` 硬件加速折射，并向下兼容 iOS 17+）。
+
+### 2. 首页核心聚焦：5H 滚动额度 + 7D 周额度双窗口监控
+- 针对 **Antigravity**、**OpenAI Codex**、**Claude Code**、**Cursor** 等平台，同时追踪 **5H 实时窗口余量/重置倒计时** 与 **7D 周额度余量/周重置时间**，支持双窗口同屏对比、桌面一键交互刷新及 `Scripts/kiwi_quota_bridge.py` 局域网实时同步。
+
+### 3. 辉光点阵数字 & 真正的多行二维圆点矩阵
+- **三层荧光辉光数字 (`DotMatrixText`)**：每个点阵像素均由外层宽幅荧光散射晕（Outer Bloom）、内层日冕光环（Inner Corona）与高亮度纯白核心组成，支持 0%–100% 辉光强度无级调节。
+- **多行二维圆点矩阵 (`KIWIProgressBar`)**：开启「二维圆点矩阵」形态时自动展开为 `3×N` 多行二维矩阵，按列自左向右逐列点亮并带前锋辉光，绝非单排点线；同时支持切换竖向胶囊与斜线刻度。
+
+### 4. 大文件夹独立外观设置 (`FolderStyleSettings`)
+- 每个 **大文件夹 (`2×2` / `2×4` / `3×3` / `3×4` / `4×4`)** 均可脱离全局主题**单独设置**：独立选择材质风格（如全局用毛玻璃、大文件夹单独设为 0% 底色全透明无框悬浮）、独立调节底色透光度、图标超椭圆/圆形曲率及彩色/纯白矢量图标。
+
+---
+
+## 快速运行与预览
+
+1. **Xcode 27 / 16+ 编译运行**：在 Mac 上打开 `KIWI.xcodeproj`，选择 iPhone Duo 或任意 iPhone 模拟器/真机即可运行。
+2. **电脑端 5H & 周额度实时桥接**：运行 `python Scripts/kiwi_quota_bridge.py --port 8765`，将输出的局域网地址填入应用「额度配置」页即可同步。
+3. **浏览器双屏交互预览**：直接双击打开 [`Preview/index.html`](Preview/index.html)，体验 iPhone Duo 7.6″ 展开内屏 / 5.4″ 外屏切换、二维圆点矩阵、点阵辉光及大文件夹独立设置。

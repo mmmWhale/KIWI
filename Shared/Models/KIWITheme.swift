@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 4 Signature Design Languages (Liquid Glass · Frosted Blur · Google MD3 · Pure Dot-Matrix)
+// MARK: - 4 Signature Design Languages (iOS 27 Liquid Glass · Frosted Blur · Google MD3 · Pure Dot-Matrix)
 
 public enum KIWIVisualStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     case liquidGlass = "liquidGlass"
@@ -35,13 +35,13 @@ public enum KIWIVisualStyle: String, Codable, CaseIterable, Identifiable, Sendab
     public var subtitle: String {
         switch self {
         case .liquidGlass:
-            return "iOS 26 光学折射透镜 · 135° 非对称高光描边 · 超低底色透出壁纸"
+            return "iOS 27 光学折射极透玻璃 · 135° 棱镜高光描边 · 全透壁纸景深"
         case .frostedBlur:
-            return "高饱和度高斯模糊柔光层 · 温润磨砂质感与细腻内发光"
+            return "高饱和度高斯模糊柔光散射 · 空间磨砂质感与柔和内发光"
         case .materialYou:
-            return "Material You Expressive 动态色板 · 胶囊断点轨道 · 柔和圆角容器"
+            return "Material You Expressive 动态色板 · 胶囊断点轨道 · 圆润色块容器"
         case .dotMatrixPure:
-            return "哑光炭黑微点底纹 · 精密几何点阵字符与朱砂信号红焦点"
+            return "极夜微点矩阵底纹 · 辉光点阵数字与高对比刻度焦点"
         }
     }
 
@@ -55,116 +55,132 @@ public enum KIWIVisualStyle: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
-// MARK: - Time-Block Geometry (Capsules / Slashes / Dots)
+// MARK: - Progress Geometry (2D Dot Matrix / Vertical Capsules / Slashes)
 
 public enum KIWITimeBlockShape: String, Codable, CaseIterable, Identifiable, Sendable {
-    case capsule = "capsule"
     case dotMatrix = "dotMatrix"
+    case capsule = "capsule"
     case slash = "slash"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
+        case .dotMatrix: return "二维圆点矩阵"
         case .capsule: return "竖向胶囊"
-        case .dotMatrix: return "圆点矩阵"
         case .slash: return "斜线刻度"
         }
     }
 }
 
-// MARK: - Metric Visualization Mode (Precision Ring vs Time-Block Bar)
+// MARK: - Metric Visualization Mode (Precision Ring vs 2D Matrix/Bar)
 
 public enum KIWIMetricChartMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case ring = "ring"
     case progressBar = "progressBar"
+    case ring = "ring"
     case hybrid = "hybrid"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
+        case .progressBar: return "矩阵 / 进度条"
         case .ring: return "精密圆环"
-        case .progressBar: return "胶囊进度"
-        case .hybrid: return "环 + 条组合"
+        case .hybrid: return "环 + 矩阵组合"
         }
     }
 
     public var iconName: String {
         switch self {
+        case .progressBar: return "circle.grid.3x3.fill"
         case .ring: return "circle.dotted.circle"
-        case .progressBar: return "chart.bar.xaxis"
         case .hybrid: return "gauge.with.dots.needle.67percent"
         }
     }
 }
 
-// MARK: - Restrained Editorial Accent Palettes
+// MARK: - Luminous Accent Palettes (Optimized for Crystal Glass & Phosphor Glow)
 
 public enum KIWIAccentPreset: String, Codable, CaseIterable, Identifiable, Sendable {
-    case kiwiNeon = "kiwiNeon"             // Signal Vermilion (#FF453A) hero accent
-    case pureMonochrome = "pureMonochrome" // Optical Ice White (#FFFFFF + #70D7FF)
-    case warmAmber = "warmAmber"           // Warm Studio Amber (#FF9F0A)
-    case cyberCyan = "cyberCyan"           // Glacier Sky (#38BDF8)
+    case cyberCyan = "cyberCyan"           // Ice Crystal Cyan (#5CE1E6) - Hero transparent glow!
+    case kiwiNeon = "kiwiNeon"             // Vermilion Signal (#FF453A)
+    case pureMonochrome = "pureMonochrome" // Pure Diamond White (#FFFFFF)
+    case warmAmber = "warmAmber"           // Nixie Tube Amber (#FFB340)
     case googleIris = "googleIris"         // Material You Lavender (#D0BCFF)
-    case coralPulse = "coralPulse"         // Calm Sage Mint (#34D399)
+    case coralPulse = "coralPulse"         // Emerald Mint (#34D399)
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
+        case .cyberCyan: return "冰晶辉光青"
         case .kiwiNeon: return "朱砂信号红"
-        case .pureMonochrome: return "光学纯净白"
-        case .warmAmber: return "暖光琥珀"
-        case .cyberCyan: return "冰川透亮青"
+        case .pureMonochrome: return "钻石纯白光"
+        case .warmAmber: return "辉光管琥珀"
         case .googleIris: return "MD3 薰衣草紫"
-        case .coralPulse: return "原野鼠尾草绿"
+        case .coralPulse: return "翡翠薄荷绿"
         }
     }
 
-    /// Focal highlight color used with restraint on active indicators
     public var primaryColor: Color {
         switch self {
-        case .kiwiNeon: return Color(red: 1.00, green: 0.27, blue: 0.23)       // #FF453A
+        case .cyberCyan: return Color(red: 0.36, green: 0.88, blue: 0.96)      // #5CE1F5
+        case .kiwiNeon: return Color(red: 1.00, green: 0.30, blue: 0.25)       // #FF4D40
         case .pureMonochrome: return Color(red: 0.98, green: 0.99, blue: 1.00) // #FAFCFF
-        case .warmAmber: return Color(red: 1.00, green: 0.62, blue: 0.04)      // #FF9F0A
-        case .cyberCyan: return Color(red: 0.22, green: 0.74, blue: 0.97)      // #38BDF8
+        case .warmAmber: return Color(red: 1.00, green: 0.70, blue: 0.25)      // #FFB340
         case .googleIris: return Color(red: 0.82, green: 0.74, blue: 1.00)     // #D0BCFF
-        case .coralPulse: return Color(red: 0.20, green: 0.83, blue: 0.60)     // #34D399
+        case .coralPulse: return Color(red: 0.22, green: 0.86, blue: 0.62)     // #38DC9E
         }
     }
 
     public var secondaryColor: Color {
         switch self {
-        case .kiwiNeon: return Color(red: 0.96, green: 0.97, blue: 0.98)
-        case .pureMonochrome: return Color(red: 0.56, green: 0.78, blue: 0.98)
-        case .warmAmber: return Color(red: 1.00, green: 0.84, blue: 0.45)
-        case .cyberCyan: return Color(red: 0.65, green: 0.92, blue: 1.00)
-        case .googleIris: return Color(red: 0.91, green: 0.87, blue: 0.98)
-        case .coralPulse: return Color(red: 0.65, green: 0.95, blue: 0.82)
+        case .cyberCyan: return Color(red: 0.68, green: 0.95, blue: 1.00)
+        case .kiwiNeon: return Color(red: 1.00, green: 0.65, blue: 0.58)
+        case .pureMonochrome: return Color(red: 0.72, green: 0.86, blue: 1.00)
+        case .warmAmber: return Color(red: 1.00, green: 0.88, blue: 0.58)
+        case .googleIris: return Color(red: 0.92, green: 0.88, blue: 1.00)
+        case .coralPulse: return Color(red: 0.68, green: 0.96, blue: 0.84)
         }
     }
 
-    /// Material Design 3 Tonal Surface Container
     public var md3SurfaceContainer: Color {
         switch self {
-        case .googleIris: return Color(red: 0.13, green: 0.12, blue: 0.16)
-        case .kiwiNeon: return Color(red: 0.15, green: 0.12, blue: 0.12)
-        case .warmAmber: return Color(red: 0.15, green: 0.13, blue: 0.10)
-        case .cyberCyan: return Color(red: 0.10, green: 0.14, blue: 0.17)
-        case .coralPulse: return Color(red: 0.10, green: 0.15, blue: 0.13)
+        case .googleIris: return Color(red: 0.13, green: 0.12, blue: 0.17)
+        case .cyberCyan: return Color(red: 0.09, green: 0.14, blue: 0.18)
+        case .kiwiNeon: return Color(red: 0.16, green: 0.11, blue: 0.12)
+        case .warmAmber: return Color(red: 0.15, green: 0.13, blue: 0.09)
+        case .coralPulse: return Color(red: 0.09, green: 0.15, blue: 0.13)
         case .pureMonochrome: return Color(red: 0.13, green: 0.13, blue: 0.15)
         }
     }
 
     public var md3SecondaryContainer: Color {
         switch self {
-        case .googleIris: return Color(red: 0.29, green: 0.24, blue: 0.41)
-        case .kiwiNeon: return Color(red: 0.34, green: 0.19, blue: 0.18)
-        case .warmAmber: return Color(red: 0.33, green: 0.25, blue: 0.14)
-        case .cyberCyan: return Color(red: 0.17, green: 0.28, blue: 0.36)
-        case .coralPulse: return Color(red: 0.16, green: 0.29, blue: 0.24)
+        case .googleIris: return Color(red: 0.29, green: 0.24, blue: 0.42)
+        case .cyberCyan: return Color(red: 0.16, green: 0.29, blue: 0.37)
+        case .kiwiNeon: return Color(red: 0.35, green: 0.19, blue: 0.18)
+        case .warmAmber: return Color(red: 0.34, green: 0.26, blue: 0.14)
+        case .coralPulse: return Color(red: 0.15, green: 0.30, blue: 0.24)
         case .pureMonochrome: return Color(red: 0.24, green: 0.25, blue: 0.28)
+        }
+    }
+}
+
+// MARK: - iPhone Duo Screen Posture Simulation / Adaptation Mode
+
+public enum iPhoneDuoPosture: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case unfoldedInner = "unfoldedInner"   // 7.6-inch Dual-Pane Book Canvas
+    case foldedOuter = "foldedOuter"       // 5.4-inch Outer Compact Screen
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "自动感知开合"
+        case .unfoldedInner: return "7.6″ 展开双屏"
+        case .foldedOuter: return "5.4″ 外屏紧凑"
         }
     }
 }
@@ -177,43 +193,54 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var chartMode: KIWIMetricChartMode
     public var blockShape: KIWITimeBlockShape
     public var useDotMatrixDigits: Bool
+    /// Intensity of LED phosphor bloom on dot-matrix digits (0.0 ... 1.0)
+    public var dotGlowIntensity: Double
+    /// 0.01 = invisible ultra-clear crystal glass, 0.35 = deeper tint
     public var glassOpacityLevel: Double
+    /// Prismatic Fresnel rim light intensity (0.0 ... 1.0)
     public var specularRimIntensity: Double
     public var showInactiveMatrixDots: Bool
     public var cornerRadiusScale: Double
+    public var duoPosture: iPhoneDuoPosture
 
     public init(
         style: KIWIVisualStyle = .liquidGlass,
-        accent: KIWIAccentPreset = .kiwiNeon,
+        accent: KIWIAccentPreset = .cyberCyan,
         chartMode: KIWIMetricChartMode = .progressBar,
-        blockShape: KIWITimeBlockShape = .capsule,
+        blockShape: KIWITimeBlockShape = .dotMatrix,
         useDotMatrixDigits: Bool = true,
-        glassOpacityLevel: Double = 0.06,
-        specularRimIntensity: Double = 0.88,
+        dotGlowIntensity: Double = 0.85,
+        glassOpacityLevel: Double = 0.04,
+        specularRimIntensity: Double = 0.92,
         showInactiveMatrixDots: Bool = true,
-        cornerRadiusScale: Double = 1.0
+        cornerRadiusScale: Double = 1.0,
+        duoPosture: iPhoneDuoPosture = .auto
     ) {
         self.style = style
         self.accent = accent
         self.chartMode = chartMode
         self.blockShape = blockShape
         self.useDotMatrixDigits = useDotMatrixDigits
+        self.dotGlowIntensity = dotGlowIntensity
         self.glassOpacityLevel = glassOpacityLevel
         self.specularRimIntensity = specularRimIntensity
         self.showInactiveMatrixDots = showInactiveMatrixDots
         self.cornerRadiusScale = cornerRadiusScale
+        self.duoPosture = duoPosture
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         style = try c.decodeIfPresent(KIWIVisualStyle.self, forKey: .style) ?? .liquidGlass
-        accent = try c.decodeIfPresent(KIWIAccentPreset.self, forKey: .accent) ?? .kiwiNeon
+        accent = try c.decodeIfPresent(KIWIAccentPreset.self, forKey: .accent) ?? .cyberCyan
         chartMode = try c.decodeIfPresent(KIWIMetricChartMode.self, forKey: .chartMode) ?? .progressBar
-        blockShape = try c.decodeIfPresent(KIWITimeBlockShape.self, forKey: .blockShape) ?? .capsule
+        blockShape = try c.decodeIfPresent(KIWITimeBlockShape.self, forKey: .blockShape) ?? .dotMatrix
         useDotMatrixDigits = try c.decodeIfPresent(Bool.self, forKey: .useDotMatrixDigits) ?? true
-        glassOpacityLevel = try c.decodeIfPresent(Double.self, forKey: .glassOpacityLevel) ?? 0.06
-        specularRimIntensity = try c.decodeIfPresent(Double.self, forKey: .specularRimIntensity) ?? 0.88
+        dotGlowIntensity = try c.decodeIfPresent(Double.self, forKey: .dotGlowIntensity) ?? 0.85
+        glassOpacityLevel = try c.decodeIfPresent(Double.self, forKey: .glassOpacityLevel) ?? 0.04
+        specularRimIntensity = try c.decodeIfPresent(Double.self, forKey: .specularRimIntensity) ?? 0.92
         showInactiveMatrixDots = try c.decodeIfPresent(Bool.self, forKey: .showInactiveMatrixDots) ?? true
         cornerRadiusScale = try c.decodeIfPresent(Double.self, forKey: .cornerRadiusScale) ?? 1.0
+        duoPosture = try c.decodeIfPresent(iPhoneDuoPosture.self, forKey: .duoPosture) ?? .auto
     }
 }

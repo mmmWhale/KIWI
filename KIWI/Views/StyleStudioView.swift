@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - KIWI Optical & Dot-Matrix Style Studio
+// MARK: - KIWI Optical Transparency & Phosphor Glow Studio
 
 struct StyleStudioView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -8,13 +8,13 @@ struct StyleStudioView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
-                Text("风格与时间块调校")
+                Text("透明折射与点阵辉光调校")
                     .font(.system(size: 21, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
 
-                // Live Specimen Card
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
-                    VStack(alignment: .leading, spacing: 12) {
+                // Live Specimen Card Showcasing Phosphor Glow + 2D Dot Matrix
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 20) {
+                    VStack(alignment: .leading, spacing: 14) {
                         KIWIHeaderBadge(
                             title: store.theme.style.displayName,
                             icon: store.theme.style.iconName,
@@ -23,35 +23,36 @@ struct StyleStudioView: View {
                         )
                         HStack(alignment: .center) {
                             DotMatrixText(
-                                "20:26",
-                                dotSize: 4.5,
-                                dotSpacing: 1.35,
+                                "09:41",
+                                dotSize: 4.6,
+                                dotSpacing: 1.45,
                                 activeColor: .white,
                                 accentPunctuationColor: store.theme.accent.primaryColor,
-                                enabled: store.theme.useDotMatrixDigits,
-                                glow: store.theme.style == .liquidGlass
+                                glowColor: store.theme.accent.primaryColor,
+                                glowIntensity: store.theme.dotGlowIntensity,
+                                enabled: store.theme.useDotMatrixDigits
                             )
                             Spacer()
                             KIWIRingGauge(
-                                progress: 0.78,
+                                progress: 0.72,
                                 theme: store.theme,
-                                size: 58,
-                                lineWidth: 5,
-                                centerText: "78%",
-                                subtitleText: "YEAR"
+                                size: 60,
+                                lineWidth: 5.2,
+                                centerText: "72%",
+                                subtitleText: "5H"
                             )
                         }
-                        KIWIProgressBar(progress: 0.78, theme: store.theme, height: 11, segments: 24)
+                        KIWIProgressBar(progress: 0.72, theme: store.theme, height: 11, segments: 20, matrixRows: 3)
                         Text(store.theme.style.subtitle)
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.55))
                     }
                 }
 
-                // 1. 4 Visual Styles
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                // 1. 4 Visual Materials
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("材质与设计语言")
+                        Text("全局玻璃与材质引擎")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.85))
 
@@ -97,10 +98,10 @@ struct StyleStudioView: View {
                     }
                 }
 
-                // 2. Time-Block Shape Selector
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                // 2. 2D Matrix / Capsule / Slash Selector
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("时间块几何形态")
+                        Text("进度矩阵几何形态")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.85))
 
@@ -117,11 +118,8 @@ struct StyleStudioView: View {
                                         .font(.system(size: 12, weight: active ? .semibold : .medium))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 9)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .fill(active ? Color.white : Color.white.opacity(0.07))
-                                        )
-                                        .foregroundStyle(active ? .black : .white.opacity(0.8))
+                                        .background(RoundedRectangle(cornerRadius: 12).fill(active ? Color.white : Color.white.opacity(0.07)))
+                                        .foregroundStyle(active ? .black : .white.opacity(0.82))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -129,64 +127,31 @@ struct StyleStudioView: View {
                     }
                 }
 
-                // 3. Focal Accent Color
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("焦点信号色（今日圆点 / 进度前锋 / MD3 种子色）")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
-                            ForEach(KIWIAccentPreset.allCases) { preset in
-                                let selected = (store.theme.accent == preset)
-                                Button {
-                                    withAnimation {
-                                        store.theme.accent = preset
-                                        store.saveAndReloadWidgets()
-                                    }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(preset.primaryColor)
-                                            .frame(width: 11, height: 11)
-                                        Text(preset.displayName)
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 9)
-                                    .padding(.horizontal, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .fill(selected ? Color.white.opacity(0.16) : Color.white.opacity(0.05))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .strokeBorder(selected ? .white.opacity(0.45) : .clear, lineWidth: 0.9)
-                                    )
-                                }
-                                .buttonStyle(.plain)
+                // 3. Glow & Optical Sliders
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+                    VStack(alignment: .leading, spacing: 15) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("点阵数字荧光辉光强度")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Spacer()
+                                Text("\(Int((store.theme.dotGlowIntensity * 100).rounded()))%")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(store.theme.accent.primaryColor)
                             }
+                            Slider(
+                                value: Binding(
+                                    get: { store.theme.dotGlowIntensity },
+                                    set: { store.theme.dotGlowIntensity = $0; store.saveAndReloadWidgets() }
+                                ),
+                                in: 0.0...1.0
+                            )
+                            .tint(store.theme.accent.primaryColor)
                         }
-                    }
-                }
-
-                // 4. Optical Parameters
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Toggle(isOn: Binding(
-                            get: { store.theme.useDotMatrixDigits },
-                            set: { store.theme.useDotMatrixDigits = $0; store.saveAndReloadWidgets() }
-                        )) {
-                            Text("启用 5×7 点阵数字渲染")
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        .tint(store.theme.accent.primaryColor)
 
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("玻璃底色透光度")
+                                Text("Liquid Glass 玻璃底色浓度 (越低越透明)")
                                     .font(.system(size: 12.5))
                                 Spacer()
                                 Text("\(Int((store.theme.glassOpacityLevel * 100).rounded()))%")
@@ -205,7 +170,7 @@ struct StyleStudioView: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("光学边缘折射高光")
+                                Text("棱镜边缘高光折射强度")
                                     .font(.system(size: 12.5))
                                 Spacer()
                                 Text("\(Int((store.theme.specularRimIntensity * 100).rounded()))%")
@@ -220,6 +185,44 @@ struct StyleStudioView: View {
                                 in: 0.2...1.0
                             )
                             .tint(.white)
+                        }
+                    }
+                }
+
+                // 4. Accent Glow Presets
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("辉光与焦点色彩")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+                            ForEach(KIWIAccentPreset.allCases) { preset in
+                                let selected = (store.theme.accent == preset)
+                                Button {
+                                    withAnimation {
+                                        store.theme.accent = preset
+                                        store.saveAndReloadWidgets()
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(preset.primaryColor)
+                                            .frame(width: 10, height: 10)
+                                            .shadow(color: preset.primaryColor.opacity(0.7), radius: 4)
+                                        Text(preset.displayName)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .padding(.horizontal, 6)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.white.opacity(0.16) : Color.white.opacity(0.05)))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? .white.opacity(0.45) : .clear, lineWidth: 0.9))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }

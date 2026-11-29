@@ -49,12 +49,15 @@ def inspect_codex_local_activity() -> dict[str, Any]:
     used_pct = float(env_used) if env_used is not None else min(95.0, max(12.0, recent_files * 8.5))
     return {
         "platform": "codex",
-        "planLabel": "Codex CLI · 5H",
+        "planLabel": "Codex Pro · CLI",
         "usedValue": round(used_pct, 1),
         "totalLimit": 100.0,
+        "weeklyUsedValue": round(min(96.0, used_pct * 0.85 + 14.0), 1),
+        "weeklyTotalLimit": 100.0,
         "unit": "%",
         "resetInSeconds": 10800,
-        "secondaryLabel": "codex-1 / o3",
+        "weeklyResetInSeconds": 316800,
+        "secondaryLabel": "codex-1 · o3",
     }
 
 
@@ -77,12 +80,15 @@ def inspect_antigravity_local_activity() -> dict[str, Any]:
     used_pct = float(env_used) if env_used is not None else min(92.0, max(18.0, active_convos * 9.0))
     return {
         "platform": "antigravity",
-        "planLabel": "Google AI Pro · 5H",
+        "planLabel": "Google AI Ultra",
         "usedValue": round(used_pct, 1),
         "totalLimit": 100.0,
+        "weeklyUsedValue": round(min(94.0, used_pct * 0.72 + 11.0), 1),
+        "weeklyTotalLimit": 100.0,
         "unit": "%",
         "resetInSeconds": 9400,
-        "secondaryLabel": "Gemini 4 / Claude",
+        "weeklyResetInSeconds": 385200,
+        "secondaryLabel": "Gemini 4 · Claude",
     }
 
 

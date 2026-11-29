@@ -3,11 +3,8 @@ import SwiftUI
 import WidgetKit
 #endif
 
-// MARK: - Optical Surface Engine
-// 1. Liquid Glass (Asymmetric 135° Fresnel Specular Rim + Inner Meniscus + Ultra-Clear Optical Base)
-// 2. Frosted Blur (High-Saturation Apple Spatial Gaussian Frosted Glass)
-// 3. Google MD3 Expressive (Tonal Container + Pill Geometry)
-// 4. Pure Dot-Matrix (Matte Carbon Surface + Subtle Geometric Dot Backdrop)
+// MARK: - iOS 27 Optical Crystal Liquid Glass & Multi-Style Surface Engine
+// Designed specifically for iPhone Duo's nano-texture 7.6" inner display & 5.4" outer Super Retina XDR display.
 
 public struct KIWISurfaceCard<Content: View>: View {
     public var theme: KIWIThemeConfiguration
@@ -36,17 +33,27 @@ public struct KIWISurfaceCard<Content: View>: View {
     }
 
     public var body: some View {
-        content()
+        let baseCard = content()
             .padding(padding)
             .background { surfaceBackground }
             .overlay { surfaceRimOverlay }
             .clipShape(RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
             .shadow(
-                color: .black.opacity(theme.style == .liquidGlass ? 0.22 : 0.16),
-                radius: theme.style == .liquidGlass ? 24 : 16,
+                color: .black.opacity(theme.style == .liquidGlass ? 0.18 : 0.16),
+                radius: theme.style == .liquidGlass ? 26 : 16,
                 x: 0,
-                y: 10
+                y: 12
             )
+
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), theme.style == .liquidGlass {
+            baseCard.glassEffect(.clear, in: RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
+        } else {
+            baseCard
+        }
+        #else
+        baseCard
+        #endif
     }
 
     @ViewBuilder
@@ -55,14 +62,17 @@ public struct KIWISurfaceCard<Content: View>: View {
         switch theme.style {
         case .liquidGlass:
             ZStack {
-                shape.fill(Color.white.opacity(max(0.03, theme.glassOpacityLevel * 0.65)))
+                // Ultra-transparent crystal lens: lets background aurora & wallpaper colors pass right through!
+                shape.fill(Color.white.opacity(max(0.012, theme.glassOpacityLevel * 0.45)))
+
+                // Optical caustic top-left dispersion sheen + subtle bottom curvature
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: .white.opacity(0.18 * theme.specularRimIntensity), location: 0.0),
-                            .init(color: .white.opacity(0.025), location: 0.34),
-                            .init(color: .clear, location: 0.68),
-                            .init(color: .black.opacity(0.12), location: 1.0)
+                            .init(color: .white.opacity(0.16 * theme.specularRimIntensity), location: 0.0),
+                            .init(color: theme.accent.primaryColor.opacity(0.035 * theme.specularRimIntensity), location: 0.22),
+                            .init(color: .clear, location: 0.58),
+                            .init(color: .black.opacity(0.08), location: 1.0)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -82,7 +92,7 @@ public struct KIWISurfaceCard<Content: View>: View {
                 shape.fill(
                     LinearGradient(
                         colors: [
-                            theme.accent.md3SecondaryContainer.opacity(0.36),
+                            theme.accent.md3SecondaryContainer.opacity(0.38),
                             theme.accent.md3SurfaceContainer
                         ],
                         startPoint: .topLeading,
@@ -93,7 +103,7 @@ public struct KIWISurfaceCard<Content: View>: View {
 
         case .dotMatrixPure:
             ZStack {
-                shape.fill(Color(red: 0.065, green: 0.068, blue: 0.075))
+                shape.fill(Color(red: 0.055, green: 0.058, blue: 0.066))
                 DotMatrixWallpaperBackdrop(opacity: 0.05)
             }
         }
@@ -105,36 +115,38 @@ public struct KIWISurfaceCard<Content: View>: View {
         switch theme.style {
         case .liquidGlass:
             ZStack {
+                // Prismatic 135° Fresnel specular rim (diamond top-left catch + subtle cyan dispersion + secondary reflection)
                 shape.strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: .white.opacity(0.68 * theme.specularRimIntensity), location: 0.0),
-                            .init(color: .white.opacity(0.14 * theme.specularRimIntensity), location: 0.28),
-                            .init(color: .white.opacity(0.04), location: 0.56),
-                            .init(color: .white.opacity(0.30 * theme.specularRimIntensity), location: 1.0)
+                            .init(color: .white.opacity(0.78 * theme.specularRimIntensity), location: 0.0),
+                            .init(color: theme.accent.primaryColor.opacity(0.24 * theme.specularRimIntensity), location: 0.16),
+                            .init(color: .white.opacity(0.04), location: 0.52),
+                            .init(color: .white.opacity(0.34 * theme.specularRimIntensity), location: 1.0)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1.1
+                    lineWidth: 1.15
                 )
 
+                // Top 1pt inner meniscus reflection for crystal lens thickness
                 shape
                     .inset(by: 1.0)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [.white.opacity(0.24 * theme.specularRimIntensity), .clear],
+                            colors: [.white.opacity(0.32 * theme.specularRimIntensity), .clear],
                             startPoint: .top,
                             endPoint: .center
                         ),
-                        lineWidth: 0.6
+                        lineWidth: 0.65
                     )
             }
 
         case .frostedBlur:
             shape.strokeBorder(
                 LinearGradient(
-                    colors: [.white.opacity(0.32), .white.opacity(0.08)],
+                    colors: [.white.opacity(0.34), .white.opacity(0.08)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
@@ -176,7 +188,7 @@ public struct DotMatrixWallpaperBackdrop: View {
     }
 }
 
-// MARK: - WidgetKit Root Container
+// MARK: - WidgetKit Root Container (Ultra-Clear System Liquid Glass Compatible)
 
 public extension View {
     @ViewBuilder
@@ -202,12 +214,12 @@ public struct KIWIWidgetBackgroundView: View {
         switch theme.style {
         case .liquidGlass:
             ZStack {
-                Color.white.opacity(theme.glassOpacityLevel * 0.5)
+                Color.white.opacity(theme.glassOpacityLevel * 0.38)
                 LinearGradient(
                     stops: [
-                        .init(color: .white.opacity(0.18 * theme.specularRimIntensity), location: 0.0),
+                        .init(color: .white.opacity(0.16 * theme.specularRimIntensity), location: 0.0),
                         .init(color: .clear, location: 0.45),
-                        .init(color: .black.opacity(0.10), location: 1.0)
+                        .init(color: .black.opacity(0.06), location: 1.0)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -216,9 +228,10 @@ public struct KIWIWidgetBackgroundView: View {
                     .strokeBorder(
                         LinearGradient(
                             stops: [
-                                .init(color: .white.opacity(0.62 * theme.specularRimIntensity), location: 0.0),
-                                .init(color: .white.opacity(0.08), location: 0.5),
-                                .init(color: .white.opacity(0.28 * theme.specularRimIntensity), location: 1.0)
+                                .init(color: .white.opacity(0.68 * theme.specularRimIntensity), location: 0.0),
+                                .init(color: theme.accent.primaryColor.opacity(0.20 * theme.specularRimIntensity), location: 0.18),
+                                .init(color: .white.opacity(0.05), location: 0.52),
+                                .init(color: .white.opacity(0.30 * theme.specularRimIntensity), location: 1.0)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -249,14 +262,14 @@ public struct KIWIWidgetBackgroundView: View {
 
         case .dotMatrixPure:
             ZStack {
-                Color(red: 0.06, green: 0.062, blue: 0.07)
+                Color(red: 0.055, green: 0.058, blue: 0.066)
                 DotMatrixWallpaperBackdrop(opacity: 0.05)
             }
         }
     }
 }
 
-// MARK: - Minimalist Editorial Header (Clean Dot Indicator + Breathable Typography)
+// MARK: - Luminous Minimalist Header
 
 public struct KIWIHeaderBadge: View {
     public var title: String
@@ -276,11 +289,12 @@ public struct KIWIHeaderBadge: View {
             Circle()
                 .fill(theme.accent.primaryColor)
                 .frame(width: 5.5, height: 5.5)
+                .shadow(color: theme.accent.primaryColor.opacity(0.65), radius: 4)
 
             Text(title)
                 .font(.system(size: 11.5, weight: .medium, design: .rounded))
                 .tracking(0.2)
-                .foregroundStyle(.white.opacity(0.74))
+                .foregroundStyle(.white.opacity(0.76))
                 .lineLimit(1)
 
             Spacer(minLength: 6)
@@ -288,7 +302,7 @@ public struct KIWIHeaderBadge: View {
             if let trailingText {
                 Text(trailingText)
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.44))
+                    .foregroundStyle(.white.opacity(0.48))
             }
         }
     }

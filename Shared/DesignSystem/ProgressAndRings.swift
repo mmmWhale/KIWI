@@ -1,7 +1,8 @@
 import SwiftUI
 
-// MARK: - Spacious Time-Block Progress Bar
-// Uses generous pitch and airy spacing between rounded pills / slashes / dots so bars breathe cleanly.
+// MARK: - 2D Multi-Row Dot-Matrix & Capsule Progress Indicator
+// When blockShape == .dotMatrix, renders a TRUE multi-row 2D LED Matrix (3xN grid of dots),
+// never a single flat 1D dotted line!
 
 public struct KIWIProgressBar: View {
     public var progress: Double
@@ -9,23 +10,34 @@ public struct KIWIProgressBar: View {
     public var tint: Color?
     public var height: CGFloat
     public var segments: Int
+    public var matrixRows: Int
 
     public init(
         progress: Double,
         theme: KIWIThemeConfiguration,
         tint: Color? = nil,
-        height: CGFloat = 11,
-        segments: Int = 18
+        height: CGFloat = 12,
+        segments: Int = 18,
+        matrixRows: Int = 3
     ) {
         self.progress = min(max(progress, 0.0), 1.0)
         self.theme = theme
         self.tint = tint
         self.height = height
         self.segments = max(8, segments)
+        self.matrixRows = max(2, matrixRows)
     }
 
     private var focalAccent: Color {
         tint ?? theme.accent.primaryColor
+    }
+
+    /// Automatically expands vertical height when rendering a true multi-row 2D Dot Matrix!
+    private var resolvedHeight: CGFloat {
+        if theme.style != .materialYou && theme.blockShape == .dotMatrix {
+            return max(height, CGFloat(matrixRows) * 5.2 + CGFloat(matrixRows - 1) * 3.0)
+        }
+        return height
     }
 
     public var body: some View {
@@ -35,25 +47,77 @@ public struct KIWIProgressBar: View {
                 md3ExpressiveBar(size: geo.size)
             case .frostedBlur:
                 if theme.useDotMatrixDigits {
-                    airyBlockTrack(size: geo.size)
+                    blockOrMatrixTrack(size: geo.size)
                 } else {
                     smoothOpticalBar(size: geo.size)
                 }
             case .liquidGlass, .dotMatrixPure:
-                airyBlockTrack(size: geo.size)
+                blockOrMatrixTrack(size: geo.size)
             }
         }
-        .frame(height: height)
+        .frame(height: resolvedHeight)
     }
 
-    // MARK: - Airy Capsule / Slash / Dot Time-Block Track
+    // MARK: - True 2D Multi-Row Dot Matrix vs Capsule / Slash Track
 
     @ViewBuilder
-    private func airyBlockTrack(size: CGSize) -> some View {
+    private func blockOrMatrixTrack(size: CGSize) -> some View {
+        if theme.blockShape == .dotMatrix {
+            twoDimensionalDotMatrix(size: size)
+        } else {
+            airyCapsuleOrSlashTrack(size: size)
+        }
+    }
+
+    /// Renders a genuine `matrixRows × cols` 2D grid of circular LEDs filling column-by-column!
+    private func twoDimensionalDotMatrix(size: CGSize) -> some View {
+        let rows = matrixRows
+        let gap: CGFloat = 3.4
+        let dotDiameter = max(3.6, (size.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
+        let cols = max(10, Int((size.width + gap) / (dotDiameter + gap)))
+        let totalDots = rows * cols
+        let litDots = Int((progress * Double(totalDots)).rounded())
+
+        return Canvas { context, canvasSize in
+            let gridW = CGFloat(cols) * dotDiameter + CGFloat(cols - 1) * gap
+            let originX = max(0, (canvasSize.width - gridW) * 0.5)
+
+            for c in 0..<cols {
+                for r in 0..<rows {
+                    // Column-major index so matrix fills cleanly left-to-right across all rows
+                    let linearIndex = c * rows + r
+                    let rect = CGRect(
+                        x: originX + CGFloat(c) * (dotDiameter + gap),
+                        y: CGFloat(r) * (dotDiameter + gap),
+                        width: dotDiameter,
+                        height: dotDiameter
+                    )
+                    let circle = Circle().path(in: rect)
+
+                    if linearIndex < litDots {
+                        let isFrontierCol = (linearIndex >= litDots - rows)
+                        let dotColor = isFrontierCol ? focalAccent : Color.white.opacity(0.92)
+                        if theme.dotGlowIntensity > 0.05 {
+                            let halo = rect.insetBy(dx: -dotDiameter * 0.38, dy: -dotDiameter * 0.38)
+                            context.fill(
+                                Circle().path(in: halo),
+                                with: .color((isFrontierCol ? focalAccent : .white).opacity(0.22 * theme.dotGlowIntensity))
+                            )
+                        }
+                        context.fill(circle, with: .color(dotColor))
+                    } else {
+                        context.fill(circle, with: .color(.white.opacity(0.13)))
+                    }
+                }
+            }
+        }
+    }
+
+    private func airyCapsuleOrSlashTrack(size: CGSize) -> some View {
         let count = max(10, min(segments, Int(size.width / 9.2)))
         let activeCount = Int((progress * Double(count)).rounded())
 
-        Canvas { context, canvasSize in
+        return Canvas { context, canvasSize in
             let gap: CGFloat = 4.2
             let itemW = max(3.0, (canvasSize.width - CGFloat(count - 1) * gap) / CGFloat(count))
             let h = canvasSize.height
@@ -62,23 +126,13 @@ public struct KIWIProgressBar: View {
                 let x = CGFloat(i) * (itemW + gap)
                 let isPassed = i + 1 < activeCount
                 let isCurrentHead = (i + 1 == activeCount)
+                let color: Color = isCurrentHead ? focalAccent : (isPassed ? .white.opacity(0.90) : .white.opacity(0.13))
 
-                let color: Color
-                if isCurrentHead {
-                    color = focalAccent
-                } else if isPassed {
-                    color = .white.opacity(0.90)
-                } else {
-                    color = .white.opacity(0.14)
-                }
-
-                switch theme.blockShape {
-                case .capsule:
+                if theme.blockShape == .capsule {
                     let rect = CGRect(x: x, y: 0, width: itemW, height: h)
                     let pill = RoundedRectangle(cornerRadius: itemW * 0.5, style: .continuous).path(in: rect)
                     context.fill(pill, with: .color(color))
-
-                case .slash:
+                } else {
                     var path = Path()
                     let slant: CGFloat = min(3.4, h * 0.30)
                     path.move(to: CGPoint(x: x + slant, y: 0))
@@ -87,24 +141,17 @@ public struct KIWIProgressBar: View {
                     path.addLine(to: CGPoint(x: x, y: h))
                     path.closeSubpath()
                     context.fill(path, with: .color(color))
-
-                case .dotMatrix:
-                    let d = min(itemW * 1.1, h * 0.85)
-                    let rect = CGRect(x: x + (itemW - d) * 0.5, y: (h - d) * 0.5, width: d, height: d)
-                    context.fill(Circle().path(in: rect), with: .color(color))
                 }
             }
         }
     }
-
-    // MARK: - Smooth Optical Glass Tube
 
     private func smoothOpticalBar(size: CGSize) -> some View {
         let barH = min(height, 7.0)
         let fillW = max(barH, size.width * progress)
         return ZStack(alignment: .leading) {
             Capsule()
-                .fill(Color.white.opacity(0.13))
+                .fill(Color.white.opacity(0.12))
                 .frame(height: barH)
 
             if progress > 0.005 {
@@ -117,12 +164,11 @@ public struct KIWIProgressBar: View {
                             .frame(width: barH - 1.5, height: barH - 1.5)
                             .padding(.trailing, 1)
                     }
+                    .shadow(color: focalAccent.opacity(0.45), radius: 5)
             }
         }
         .frame(maxHeight: .infinity)
     }
-
-    // MARK: - Google Material Design 3 Expressive Gap Track
 
     private func md3ExpressiveBar(size: CGSize) -> some View {
         let barH = min(height, 10.0)
@@ -153,7 +199,7 @@ public struct KIWIProgressBar: View {
     }
 }
 
-// MARK: - Precision Radial Tick-Mark & Arc Ring Gauge (Clean 24-28 Tick Rhythm)
+// MARK: - Luminous Radial Ring Gauge
 
 public struct KIWIRingGauge: View {
     public var progress: Double
@@ -200,6 +246,7 @@ public struct KIWIRingGauge: View {
                         .font(.system(size: size * 0.21, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.white)
+                        .shadow(color: focalAccent.opacity(0.35 * theme.dotGlowIntensity), radius: 5)
                 }
                 if let subtitleText {
                     Text(subtitleText)
@@ -233,7 +280,7 @@ public struct KIWIRingGauge: View {
                 let isHead = (i + 1 == activeTicks)
                 let isLit = (i + 1 < activeTicks)
                 let strokeColor: Color = isHead ? focalAccent : (isLit ? .white.opacity(0.92) : .white.opacity(0.14))
-                let strokeW: CGFloat = isHead ? 2.4 : 1.75
+                let strokeW: CGFloat = isHead ? 2.5 : 1.75
 
                 context.stroke(tick, with: .color(strokeColor), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
             }
@@ -263,7 +310,7 @@ public struct KIWIRingGauge: View {
     }
 }
 
-// MARK: - Airy Concentric Multi-Ring Gauge
+// MARK: - Concentric Dual/Triple Ring Gauge
 
 public struct KIWIConcentricRings: View {
     public struct RingLayer: Identifiable {
@@ -303,10 +350,11 @@ public struct KIWIConcentricRings: View {
                         .inset(by: inset)
                         .trim(from: 0, to: CGFloat(layer.progress))
                         .stroke(
-                            index == 0 ? layer.color : .white.opacity(index == 1 ? 0.88 : 0.55),
+                            index == 0 ? layer.color : .white.opacity(index == 1 ? 0.90 : 0.58),
                             style: StrokeStyle(lineWidth: ringWidth, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
+                        .shadow(color: index == 0 ? layer.color.opacity(0.35) : .clear, radius: 4)
                 }
             }
         }

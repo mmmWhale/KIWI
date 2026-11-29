@@ -8,8 +8,11 @@ public struct KIWIBridgeResponseDTO: Codable, Sendable {
         public var planLabel: String?
         public var usedValue: Double
         public var totalLimit: Double
+        public var weeklyUsedValue: Double?
+        public var weeklyTotalLimit: Double?
         public var unit: String?
         public var resetInSeconds: Int?
+        public var weeklyResetInSeconds: Int?
         public var secondaryLabel: String?
     }
     public var accounts: [ItemDTO]
@@ -33,10 +36,15 @@ public enum QuotaMonitorService {
                     if let idx = updated.firstIndex(where: { $0.platform == platform }) {
                         updated[idx].usedValue = item.usedValue
                         updated[idx].totalLimit = max(0.01, item.totalLimit)
+                        if let wUsed = item.weeklyUsedValue { updated[idx].weeklyUsedValue = wUsed }
+                        if let wLim = item.weeklyTotalLimit { updated[idx].weeklyTotalLimit = max(0.01, wLim) }
                         if let label = item.planLabel { updated[idx].planLabel = label }
                         if let unit = item.unit { updated[idx].unit = unit }
                         if let sec = item.resetInSeconds {
                             updated[idx].resetDate = now.addingTimeInterval(TimeInterval(max(60, sec)))
+                        }
+                        if let wSec = item.weeklyResetInSeconds {
+                            updated[idx].weeklyResetDate = now.addingTimeInterval(TimeInterval(max(300, wSec)))
                         }
                         if let sub = item.secondaryLabel { updated[idx].secondaryLabel = sub }
                         updated[idx].lastSyncedAt = now
@@ -90,15 +98,15 @@ public enum QuotaMonitorService {
         return updated
     }
 
-    /// Automatically rolls forward 5-hour rolling quota windows when resetDate has passed.
+    /// Automatically rolls forward 5-hour and 7-day rolling quota windows when resetDate has passed.
     public static func rollExpiredWindows(accounts: [AIQuotaAccount], now: Date = Date()) -> [AIQuotaAccount] {
         accounts.map { item in
             var copy = item
-            if copy.resetDate <= now {
-                let windowSeconds: TimeInterval = (copy.platform == .cursor) ? 86400 * 30 : 5 * 3600
-                while copy.resetDate <= now {
-                    copy.resetDate = copy.resetDate.addingTimeInterval(windowSeconds)
-                }
+            while copy.resetDate <= now {
+                copy.resetDate = copy.resetDate.addingTimeInterval(5 * 3600)
+            }
+            while copy.weeklyResetDate <= now {
+                copy.weeklyResetDate = copy.weeklyResetDate.addingTimeInterval(7 * 86400)
             }
             return copy
         }

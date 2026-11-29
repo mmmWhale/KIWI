@@ -1,18 +1,19 @@
 import SwiftUI
 import AppIntents
 
-// MARK: - KIWI Spacious Optical & Dot-Matrix Widget Views
-// Designed around generous breathing room, calm editorial restraint, and zero visual clutter.
+// MARK: - KIWI Widget Views Tailored for iPhone Duo (5.4" Outer & 7.6" Inner Canvas)
+// Primary focus: 5H Rolling Quota + 7D Weekly Quota, Luminous Phosphor Dot-Matrix, True 2D Matrix Grids, and Independent Large Folders.
 
 public enum KIWICardSize: String, CaseIterable, Identifiable, Sendable {
     case small = "Small"
     case medium = "Medium"
     case large = "Large"
+    case extraLarge = "ExtraLarge" // Unfolded 7.6" iPhone Duo Wide Canvas!
 
     public var id: String { rawValue }
 }
 
-// MARK: - 1. Codex & Antigravity AI Quota Widget
+// MARK: - 1. 5H & Weekly (7D) Dual-Window AI Quota Widget
 
 public struct QuotaWidgetContentView: View {
     public var accounts: [AIQuotaAccount]
@@ -36,100 +37,104 @@ public struct QuotaWidgetContentView: View {
         case .small: smallLayout
         case .medium: mediumLayout
         case .large: largeLayout
+        case .extraLarge: duoExtraLargeLayout
         }
     }
 
+    /// Small: Shows primary platform's 5H Window + Weekly % side-by-side cleanly
     private var smallLayout: some View {
         let primary = activeList[0]
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 KIWIHeaderBadge(title: primary.platform.displayName, icon: primary.platform.symbolName, theme: theme)
                 Button(intent: RefreshKIWIWidgetsIntent()) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
                 .buttonStyle(.plain)
             }
 
             Spacer(minLength: 0)
 
-            if theme.chartMode == .ring {
-                HStack {
-                    Spacer()
-                    KIWIRingGauge(
-                        progress: primary.remainingFraction,
-                        theme: theme,
-                        size: 74,
-                        lineWidth: 5.5,
-                        centerText: "\(primary.remainingPercentInt)%",
-                        subtitleText: "剩余"
-                    )
-                    Spacer()
-                }
-            } else {
+            HStack(alignment: .lastTextBaseline, spacing: 6) {
                 DotMatrixText(
                     "\(primary.remainingPercentInt)%",
-                    dotSize: 3.8,
-                    dotSpacing: 1.3,
+                    dotSize: 3.6,
+                    dotSpacing: 1.25,
                     activeColor: .white,
                     accentPunctuationColor: theme.accent.primaryColor,
-                    enabled: theme.useDotMatrixDigits,
-                    glow: theme.style == .liquidGlass
+                    glowIntensity: theme.dotGlowIntensity,
+                    enabled: theme.useDotMatrixDigits
                 )
-
-                KIWIProgressBar(
-                    progress: primary.remainingFraction,
-                    theme: theme,
-                    height: 11,
-                    segments: 12
-                )
+                Text("5H")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(theme.accent.primaryColor)
             }
 
+            KIWIProgressBar(
+                progress: primary.remainingFraction,
+                theme: theme,
+                height: 11,
+                segments: 12,
+                matrixRows: 2
+            )
+
             HStack {
-                Text("重置")
+                Text("周额度 \(primary.weeklyRemainingPercentInt)%")
+                    .foregroundStyle(.white.opacity(0.75))
                 Spacer()
                 Text(primary.formattedResetCountdown(from: now))
             }
             .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(.white.opacity(0.46))
         }
     }
 
+    /// Medium: Primary 5H & Weekly Quota Dual-Window Comparison
     private var mediumLayout: some View {
         let topItems = Array(activeList.prefix(2))
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                KIWIHeaderBadge(title: "AI 额度", icon: "sparkles", theme: theme, trailingText: "5H 窗口")
+                KIWIHeaderBadge(title: "5H · 周额度监控", icon: "sparkles", theme: theme, trailingText: "DUAL WINDOW")
                 Button(intent: RefreshKIWIWidgetsIntent()) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
                 .buttonStyle(.plain)
             }
 
             if theme.chartMode == .ring {
-                HStack(spacing: 22) {
+                HStack(spacing: 18) {
                     ForEach(topItems) { item in
                         HStack(spacing: 12) {
-                            KIWIRingGauge(
-                                progress: item.remainingFraction,
-                                theme: theme,
-                                size: 68,
-                                lineWidth: 5.5,
-                                centerText: "\(item.remainingPercentInt)%",
-                                subtitleText: item.platform.shortCode
-                            )
+                            ZStack {
+                                KIWIConcentricRings(
+                                    layers: [
+                                        .init(id: "5h", progress: item.remainingFraction, color: theme.accent.primaryColor),
+                                        .init(id: "7d", progress: item.weeklyRemainingFraction, color: .white)
+                                    ],
+                                    size: 66,
+                                    ringWidth: 5.2,
+                                    ringSpacing: 4.8
+                                )
+                                Text("\(item.remainingPercentInt)%")
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                            }
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.platform.displayName)
                                     .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
+                                    .foregroundStyle(.white)
                                     .lineLimit(1)
-                                Text(item.formattedResetCountdown(from: now))
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.45))
+                                Text("5H \(item.remainingPercentInt)%")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(theme.accent.primaryColor)
+                                Text("周 \(item.weeklyRemainingPercentInt)%")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.62))
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,27 +142,28 @@ public struct QuotaWidgetContentView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                VStack(spacing: 15) {
+                VStack(spacing: 12) {
                     ForEach(topItems) { item in
-                        VStack(spacing: 6) {
+                        VStack(spacing: 5) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(item.platform.displayName)
                                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.92))
+                                    .foregroundStyle(.white.opacity(0.94))
                                 Spacer()
-                                Text(item.formattedResetCountdown(from: now))
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.42))
-                                Text("\(item.remainingPercentInt)%")
-                                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .padding(.leading, 6)
+                                Text("周 \(item.weeklyRemainingPercentInt)%")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.55))
+                                Text("5H \(item.remainingPercentInt)%")
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(theme.accent.primaryColor)
+                                    .padding(.leading, 8)
                             }
                             KIWIProgressBar(
                                 progress: item.remainingFraction,
                                 theme: theme,
                                 height: 11,
-                                segments: 20
+                                segments: 20,
+                                matrixRows: 3
                             )
                         }
                     }
@@ -166,75 +172,118 @@ public struct QuotaWidgetContentView: View {
         }
     }
 
+    /// Large: Full 5H & 7D Weekly Dual-Column Matrix Dashboard
     private var largeLayout: some View {
         let items = Array(activeList.prefix(3))
-        let avgRemain = Int((items.map(\.remainingFraction).reduce(0, +) / Double(max(1, items.count)) * 100).rounded())
+        let avg5H = Int((items.map(\.remainingFraction).reduce(0, +) / Double(max(1, items.count)) * 100).rounded())
+        let avgWeek = Int((items.map(\.weeklyRemainingFraction).reduce(0, +) / Double(max(1, items.count)) * 100).rounded())
 
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
-                KIWIHeaderBadge(title: "AI 额度总览", icon: "sparkles", theme: theme, trailingText: "5H 滚动")
+                KIWIHeaderBadge(title: "5H & 周额度双窗口", icon: "sparkles", theme: theme, trailingText: "IPHONE DUO")
                 Button(intent: RefreshKIWIWidgetsIntent()) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.5))
                 }
                 .buttonStyle(.plain)
             }
 
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("综合可用余量")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.5))
+            // Dual Luminous Hero Readout: 5H Window vs 7D Weekly
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("5H 实时余量")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.accent.primaryColor)
                     DotMatrixText(
-                        "\(avgRemain)%",
-                        dotSize: 4.4,
-                        dotSpacing: 1.4,
+                        "\(avg5H)%",
+                        dotSize: 4.1,
+                        dotSpacing: 1.35,
                         activeColor: .white,
                         accentPunctuationColor: theme.accent.primaryColor,
-                        enabled: theme.useDotMatrixDigits,
-                        glow: true
+                        glowIntensity: theme.dotGlowIntensity,
+                        enabled: theme.useDotMatrixDigits
+                    )
+                }
+                Divider().frame(height: 42).overlay(Color.white.opacity(0.10))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("7D 周额度余量")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.58))
+                    DotMatrixText(
+                        "\(avgWeek)%",
+                        dotSize: 4.1,
+                        dotSpacing: 1.35,
+                        activeColor: .white,
+                        accentPunctuationColor: theme.accent.secondaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
+                        enabled: theme.useDotMatrixDigits
                     )
                 }
                 Spacer()
-                KIWIConcentricRings(
-                    layers: items.map {
-                        .init(id: $0.id.uuidString, progress: $0.remainingFraction, color: theme.accent.primaryColor)
-                    },
-                    size: 78,
-                    ringWidth: 5.5,
-                    ringSpacing: 5.5
-                )
             }
 
             Divider().overlay(Color.white.opacity(0.08))
 
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 ForEach(items) { item in
-                    VStack(spacing: 7) {
+                    VStack(spacing: 6) {
                         HStack {
                             Text(item.platform.displayName)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.white)
                             Spacer()
-                            Text("重置 \(item.formattedResetCountdown(from: now))")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.44))
-                            Text("\(item.remainingPercentInt)%")
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .padding(.leading, 8)
+                            Text("5H \(item.remainingPercentInt)% (\(item.formattedResetCountdown(from: now)))")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(theme.accent.primaryColor)
+                            Text("· 周 \(item.weeklyRemainingPercentInt)%")
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.65))
                         }
                         KIWIProgressBar(
                             progress: item.remainingFraction,
                             theme: theme,
                             height: 11,
-                            segments: 22
+                            segments: 22,
+                            matrixRows: 3
                         )
                     }
                 }
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// ExtraLarge: Tailored for Unfolded 7.6" iPhone Duo Wide Split-Screen Canvas
+    private var duoExtraLargeLayout: some View {
+        HStack(spacing: 26) {
+            largeLayout
+            Divider().overlay(Color.white.opacity(0.10))
+            VStack(alignment: .leading, spacing: 16) {
+                KIWIHeaderBadge(title: "7D 周额度分布矩阵", icon: "calendar.badge.clock", theme: theme)
+                ForEach(Array(activeList.prefix(3))) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(item.platform.displayName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Text("重置 \(item.formattedWeeklyResetCountdown(from: now)) · \(item.weeklyRemainingPercentInt)%")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
+                        KIWIProgressBar(
+                            progress: item.weeklyRemainingFraction,
+                            theme: theme,
+                            tint: theme.accent.secondaryColor,
+                            height: 11,
+                            segments: 22,
+                            matrixRows: 3
+                        )
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         }
     }
 }
@@ -261,74 +310,48 @@ public struct CountdownMatrixContentView: View {
 
         switch size {
         case .small:
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 10) {
                 KIWIHeaderBadge(title: event.title, icon: "hourglass", theme: theme)
-
                 Spacer(minLength: 0)
-
-                if theme.chartMode == .ring {
-                    HStack {
-                        Spacer()
-                        KIWIRingGauge(
-                            progress: event.progressFraction(at: now),
-                            theme: theme,
-                            size: 74,
-                            lineWidth: 5.5,
-                            centerText: "\(hms.days)",
-                            subtitleText: "天"
-                        )
-                        Spacer()
-                    }
-                } else {
-                    HStack(alignment: .lastTextBaseline, spacing: 6) {
-                        DotMatrixText(
-                            "\(hms.days)",
-                            dotSize: 4.4,
-                            dotSpacing: 1.4,
-                            activeColor: .white,
-                            enabled: theme.useDotMatrixDigits,
-                            glow: theme.style == .liquidGlass
-                        )
-                        Text("天")
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(theme.accent.primaryColor)
-                    }
-
-                    KIWIProgressBar(
-                        progress: event.progressFraction(at: now),
-                        theme: theme,
-                        height: 11,
-                        segments: 12
+                HStack(alignment: .lastTextBaseline, spacing: 6) {
+                    DotMatrixText(
+                        "\(hms.days)",
+                        dotSize: 4.3,
+                        dotSpacing: 1.4,
+                        activeColor: .white,
+                        glowColor: theme.accent.primaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
+                        enabled: theme.useDotMatrixDigits
                     )
+                    Text("天")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(theme.accent.primaryColor)
                 }
-
+                KIWIProgressBar(progress: event.progressFraction(at: now), theme: theme, height: 11, segments: 12, matrixRows: 2)
                 Text("已过 \(Int((event.progressFraction(at: now) * 100).rounded()))%")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(.white.opacity(0.46))
             }
 
         case .medium:
-            // Airy 2-Column Split: Left = Focused Countdown, Right = Spacious 30-Day Month Matrix
             HStack(spacing: 22) {
                 VStack(alignment: .leading, spacing: 10) {
                     KIWIHeaderBadge(title: event.title, icon: "timer", theme: theme)
-
                     Spacer(minLength: 0)
-
                     HStack(alignment: .lastTextBaseline, spacing: 7) {
                         DotMatrixText(
                             String(format: "%02d", min(999, hms.days)),
                             dotSize: 4.8,
                             dotSpacing: 1.45,
                             activeColor: .white,
-                            enabled: theme.useDotMatrixDigits,
-                            glow: true
+                            glowColor: theme.accent.primaryColor,
+                            glowIntensity: theme.dotGlowIntensity,
+                            enabled: theme.useDotMatrixDigits
                         )
                         Text("DAYS")
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundStyle(theme.accent.primaryColor)
                     }
-
                     Text("剩余 \(hms.hours) 小时 \(hms.minutes) 分")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.48))
@@ -336,7 +359,7 @@ public struct CountdownMatrixContentView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("本月")
+                        Text("本月矩阵")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.5))
                         Spacer()
@@ -351,18 +374,19 @@ public struct CountdownMatrixContentView: View {
                         accentColor: theme.accent.primaryColor
                     )
                 }
-                .frame(width: 118)
+                .frame(width: 122)
             }
 
-        case .large:
-            // Sculptural 100-Bead Annual Matrix (20x5 airy percentage grid + Flip Counter + Day Progress)
-            VStack(alignment: .leading, spacing: 18) {
+        case .large, .extraLarge:
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .firstTextBaseline) {
                     DotMatrixText(
                         "\(yearNum)",
                         dotSize: 3.8,
                         dotSpacing: 1.25,
                         activeColor: .white,
+                        glowColor: theme.accent.primaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
                         enabled: theme.useDotMatrixDigits
                     )
                     Spacer()
@@ -371,7 +395,6 @@ public struct CountdownMatrixContentView: View {
                         .foregroundStyle(theme.accent.primaryColor)
                 }
 
-                // 100-Dot Percentage Grid (20 cols x 5 rows) — spacious, crisp, never cluttered!
                 DotMatrixTimeGrid(
                     totalDots: 100,
                     activeDots: max(1, Int((metrics.yearFraction * 100).rounded())),
@@ -401,7 +424,7 @@ public struct CountdownMatrixContentView: View {
 
                 VStack(spacing: 7) {
                     HStack {
-                        Text("今日 24H")
+                        Text("今日 24H 矩阵")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.5))
                         Spacer()
@@ -409,7 +432,7 @@ public struct CountdownMatrixContentView: View {
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.84))
                     }
-                    KIWIProgressBar(progress: metrics.dayFraction, theme: theme, height: 11, segments: 20)
+                    KIWIProgressBar(progress: metrics.dayFraction, theme: theme, height: 11, segments: 20, matrixRows: 3)
                 }
             }
         }
@@ -437,10 +460,8 @@ public struct SystemTelemetryContentView: View {
 
         switch size {
         case .small:
-            // Single Centered Concentric Dual-Ring (Zero edge collisions!)
             VStack(alignment: .leading, spacing: 10) {
-                KIWIHeaderBadge(title: "性能监控", icon: "cpu", theme: theme)
-
+                KIWIHeaderBadge(title: "A20 性能监控", icon: "cpu", theme: theme)
                 HStack {
                     Spacer()
                     ZStack {
@@ -469,13 +490,13 @@ public struct SystemTelemetryContentView: View {
                         .foregroundStyle(theme.accent.primaryColor)
                 }
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.58))
+                .foregroundStyle(.white.opacity(0.6))
             }
 
         case .medium:
             VStack(alignment: .leading, spacing: 14) {
                 KIWIHeaderBadge(
-                    title: "硬件实时遥测",
+                    title: "iPhone Duo 硬件遥测",
                     icon: "memorychip",
                     theme: theme,
                     trailingText: String(format: "%.1f / %.0f GB", telemetry.memoryUsedGB, telemetry.memoryTotalGB)
@@ -487,16 +508,16 @@ public struct SystemTelemetryContentView: View {
                         KIWIRingGauge(progress: telemetry.memoryUsage, theme: theme, size: 68, lineWidth: 5.5, centerText: "\(ramPct)%", subtitleText: "RAM")
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
                         cleanMetricRow(label: "空闲 \(Int(telemetry.storageFreeGB))G", pct: diskPct, value: telemetry.storageUsage)
-                        cleanMetricRow(label: telemetry.isCharging ? "充电中" : "电量", pct: batPct, value: telemetry.batteryLevel)
+                        cleanMetricRow(label: telemetry.isCharging ? "双芯快充" : "双电池电量", pct: batPct, value: telemetry.batteryLevel)
                     }
                 }
             }
 
-        case .large:
-            VStack(alignment: .leading, spacing: 18) {
-                KIWIHeaderBadge(title: "系统性能监控", icon: "cpu", theme: theme, trailingText: telemetry.thermalLabel)
+        case .large, .extraLarge:
+            VStack(alignment: .leading, spacing: 16) {
+                KIWIHeaderBadge(title: "系统内核性能矩阵", icon: "cpu", theme: theme, trailingText: telemetry.thermalLabel)
 
                 HStack(spacing: 18) {
                     KIWIRingGauge(progress: telemetry.cpuUsage, theme: theme, size: 84, lineWidth: 6, centerText: "\(cpuPct)%", subtitleText: "CPU")
@@ -507,8 +528,8 @@ public struct SystemTelemetryContentView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                VStack(spacing: 15) {
-                    cleanMetricRow(label: "处理器负载", pct: cpuPct, value: telemetry.cpuUsage)
+                VStack(spacing: 14) {
+                    cleanMetricRow(label: "多核处理器负载", pct: cpuPct, value: telemetry.cpuUsage)
                     cleanMetricRow(label: String(format: "活跃内存 (%.1f / %.0f GB)", telemetry.memoryUsedGB, telemetry.memoryTotalGB), pct: ramPct, value: telemetry.memoryUsage)
                     cleanMetricRow(label: String(format: "闪存空间 (可用 %.0f GB)", telemetry.storageFreeGB), pct: diskPct, value: telemetry.storageUsage)
                 }
@@ -522,19 +543,19 @@ public struct SystemTelemetryContentView: View {
             HStack {
                 Text(label)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(.white.opacity(0.64))
                     .lineLimit(1)
                 Spacer()
                 Text("\(pct)%")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.white.opacity(0.92))
             }
-            KIWIProgressBar(progress: value, theme: theme, height: 9, segments: 14)
+            KIWIProgressBar(progress: value, theme: theme, height: 9, segments: 14, matrixRows: 2)
         }
     }
 }
 
-// MARK: - 4. Dot-Matrix Weather Widget
+// MARK: - 4. Luminous Dot-Matrix Weather Widget
 
 public struct WeatherMatrixContentView: View {
     public var weather: WeatherSnapshot
@@ -560,8 +581,9 @@ public struct WeatherMatrixContentView: View {
                         dotSpacing: 1.35,
                         activeColor: .white,
                         accentPunctuationColor: theme.accent.primaryColor,
-                        enabled: theme.useDotMatrixDigits,
-                        glow: theme.style == .liquidGlass
+                        glowColor: theme.accent.primaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
+                        enabled: theme.useDotMatrixDigits
                     )
                     Spacer()
                     DotMatrixWeatherGlyph(condition: weather.condition, accentColor: theme.accent.primaryColor, size: 36)
@@ -587,11 +609,13 @@ public struct WeatherMatrixContentView: View {
                                 dotSpacing: 1.3,
                                 activeColor: .white,
                                 accentPunctuationColor: theme.accent.primaryColor,
+                                glowColor: theme.accent.primaryColor,
+                                glowIntensity: theme.dotGlowIntensity,
                                 enabled: theme.useDotMatrixDigits
                             )
                             Text("\(weather.condition.labelCN) · \(weather.lowTemp)°/\(weather.highTemp)°")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.62))
+                                .foregroundStyle(.white.opacity(0.64))
                         }
                     }
                     Spacer()
@@ -600,17 +624,16 @@ public struct WeatherMatrixContentView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                // 4 spacious hourly slots instead of 5 crowded ones
                 HStack(spacing: 0) {
                     ForEach(weather.hourly.prefix(4)) { item in
                         VStack(spacing: 5) {
                             Text(item.hourLabel)
                                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(.white.opacity(0.46))
                             Image(systemName: item.condition.sfSymbol)
                                 .font(.system(size: 12.5))
                                 .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(.white.opacity(0.88))
+                                .foregroundStyle(.white.opacity(0.9))
                             Text("\(item.temperature)°")
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.white)
@@ -620,10 +643,9 @@ public struct WeatherMatrixContentView: View {
                 }
             }
 
-        case .large:
+        case .large, .extraLarge:
             VStack(alignment: .leading, spacing: 18) {
                 KIWIHeaderBadge(title: weather.cityName, icon: "location.fill", theme: theme, trailingText: "AQI \(weather.aqi)")
-
                 HStack(alignment: .center) {
                     DotMatrixText(
                         "\(weather.temperature)°",
@@ -631,13 +653,13 @@ public struct WeatherMatrixContentView: View {
                         dotSpacing: 1.5,
                         activeColor: .white,
                         accentPunctuationColor: theme.accent.primaryColor,
-                        enabled: theme.useDotMatrixDigits,
-                        glow: true
+                        glowColor: theme.accent.primaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
+                        enabled: theme.useDotMatrixDigits
                     )
                     Spacer()
                     DotMatrixWeatherGlyph(condition: weather.condition, accentColor: theme.accent.primaryColor, size: 54)
                 }
-
                 HStack(spacing: 18) {
                     KIWIRingGauge(progress: Double(weather.humidity) / 100.0, theme: theme, size: 66, lineWidth: 5, centerText: "\(weather.humidity)%", subtitleText: "湿度")
                     KIWIRingGauge(progress: min(1.0, Double(weather.uvIndex) / 11.0), theme: theme, size: 66, lineWidth: 5, centerText: "\(weather.uvIndex)", subtitleText: "UV")
@@ -650,9 +672,7 @@ public struct WeatherMatrixContentView: View {
                             .foregroundStyle(.white.opacity(0.52))
                     }
                 }
-
                 Divider().overlay(Color.white.opacity(0.08))
-
                 HStack(spacing: 0) {
                     ForEach(weather.hourly.prefix(4)) { item in
                         VStack(spacing: 6) {
@@ -706,8 +726,9 @@ public struct CalendarMatrixContentView: View {
                     dotSize: 4.8,
                     dotSpacing: 1.45,
                     activeColor: .white,
-                    enabled: theme.useDotMatrixDigits,
-                    glow: theme.style == .liquidGlass
+                    glowColor: theme.accent.primaryColor,
+                    glowIntensity: theme.dotGlowIntensity,
+                    enabled: theme.useDotMatrixDigits
                 )
                 if let next = events.first {
                     HStack(spacing: 6) {
@@ -716,7 +737,7 @@ public struct CalendarMatrixContentView: View {
                             .frame(width: 5, height: 5)
                         Text("\(next.timeText) \(next.title)")
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.white.opacity(0.76))
                             .lineLimit(1)
                     }
                 }
@@ -732,6 +753,8 @@ public struct CalendarMatrixContentView: View {
                         dotSize: 4.3,
                         dotSpacing: 1.35,
                         activeColor: .white,
+                        glowColor: theme.accent.primaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
                         enabled: theme.useDotMatrixDigits
                     )
                     if let first = events.first {
@@ -746,12 +769,11 @@ public struct CalendarMatrixContentView: View {
                         }
                     }
                 }
-
                 monthGridCompact(cells: cells)
                     .frame(width: 158)
             }
 
-        case .large:
+        case .large, .extraLarge:
             VStack(alignment: .leading, spacing: 16) {
                 KIWIHeaderBadge(title: monthTitle, icon: "calendar", theme: theme, trailingText: weekday)
                 monthGridCompact(cells: cells)
@@ -801,7 +823,7 @@ public struct CalendarMatrixContentView: View {
                         )
                         .foregroundStyle(
                             cell.isToday
-                                ? Color.white
+                                ? Color.black
                                 : (cell.isPastInMonth ? .white.opacity(0.30) : .white.opacity(0.88))
                         )
                 } else {
@@ -812,17 +834,21 @@ public struct CalendarMatrixContentView: View {
     }
 }
 
-// MARK: - 6. Optical Glass Large Folder (Spacious Multi-App Launcher)
+// MARK: - 6. Independently Customizable Large Folder Widget (Supports Per-Folder Style & Transparency!)
 
 public struct LargeFolderContentView: View {
     public var folder: LauncherFolder
-    public var theme: KIWIThemeConfiguration
+    public var globalTheme: KIWIThemeConfiguration
     public var size: KIWICardSize
 
     public init(folder: LauncherFolder, theme: KIWIThemeConfiguration, size: KIWICardSize) {
         self.folder = folder
-        self.theme = theme
+        self.globalTheme = theme
         self.size = size
+    }
+
+    private var effectiveTheme: KIWIThemeConfiguration {
+        folder.resolvedTheme(fallback: globalTheme)
     }
 
     private var effectiveCols: Int {
@@ -830,6 +856,7 @@ public struct LargeFolderContentView: View {
         case .small: return 2
         case .medium: return 4
         case .large: return folder.gridLayout.columns
+        case .extraLarge: return 4
         }
     }
 
@@ -838,30 +865,34 @@ public struct LargeFolderContentView: View {
         case .small: return 4
         case .medium: return 8
         case .large: return folder.gridLayout.maxItems
+        case .extraLarge: return min(16, max(8, folder.apps.count))
         }
     }
 
     public var body: some View {
+        let fTheme = effectiveTheme
         let items = Array(folder.apps.prefix(effectiveMaxItems))
         let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: effectiveCols)
 
         VStack(alignment: .leading, spacing: size == .small ? 10 : 14) {
-            KIWIHeaderBadge(
-                title: folder.title,
-                icon: folder.iconName,
-                theme: theme,
-                trailingText: "\(items.count)"
-            )
+            if folder.styleSettings.showFolderHeader {
+                KIWIHeaderBadge(
+                    title: folder.title,
+                    icon: folder.iconName,
+                    theme: fTheme,
+                    trailingText: folder.styleSettings.useIndependentStyle ? fTheme.style.shortName : "\(items.count)"
+                )
+            }
 
             LazyVGrid(columns: columns, spacing: size == .large ? 16 : 12) {
                 ForEach(items) { app in
                     Link(destination: app.launchURL) {
                         VStack(spacing: 6) {
-                            appGlassSquircle(app: app)
+                            appGlassSquircle(app: app, fTheme: fTheme)
                             if folder.showAppLabels && size != .small {
                                 Text(app.name)
                                     .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.76))
+                                    .foregroundStyle(.white.opacity(0.78))
                                     .lineLimit(1)
                             }
                         }
@@ -872,38 +903,45 @@ public struct LargeFolderContentView: View {
         }
     }
 
-    private func appGlassSquircle(app: LauncherAppItem) -> some View {
+    private func appGlassSquircle(app: LauncherAppItem, fTheme: KIWIThemeConfiguration) -> some View {
         let boxSize: CGFloat = (size == .small) ? 46 : (size == .medium ? 46 : 56)
-        let radius: CGFloat = theme.style == .materialYou ? boxSize * 0.46 : boxSize * 0.27
+        let ratio = folder.styleSettings.useIndependentStyle
+            ? CGFloat(folder.styleSettings.iconCornerRatio)
+            : (fTheme.style == .materialYou ? 0.46 : 0.28)
+        let radius: CGFloat = boxSize * ratio
+        let glyphColor: Color = folder.styleSettings.coloredGlyphs
+            ? Color(kiwiHex: app.tintHex)
+            : .white.opacity(0.94)
 
         return ZStack {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(
-                    theme.style == .materialYou
-                        ? theme.accent.md3SecondaryContainer
-                        : Color.white.opacity(theme.style == .liquidGlass ? 0.08 : 0.11)
+                    fTheme.style == .materialYou
+                        ? fTheme.accent.md3SecondaryContainer
+                        : Color.white.opacity(fTheme.style == .liquidGlass ? 0.065 : 0.11)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(
                             LinearGradient(
-                                colors: [.white.opacity(0.42), .white.opacity(0.06)],
+                                colors: [.white.opacity(0.50), .white.opacity(0.06)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: 0.85
+                            lineWidth: 0.9
                         )
                 )
 
             Image(systemName: app.symbolName)
                 .font(.system(size: boxSize * 0.38, weight: .medium))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(glyphColor)
+                .shadow(color: glyphColor.opacity(0.28), radius: 4)
         }
         .frame(width: boxSize, height: boxSize)
     }
 }
 
-// MARK: - 7. Airy KIWI Bento All-in-One Dashboard (Large)
+// MARK: - 7. iPhone Duo Bento Dashboard Widget
 
 public struct KIWIBentoDashboardContentView: View {
     public var snapshot: KIWIDashboardSnapshot
@@ -927,7 +965,6 @@ public struct KIWIBentoDashboardContentView: View {
         let folderApps = snapshot.folders.first?.apps ?? KIWIStore.presetAppLibrary
 
         VStack(alignment: .leading, spacing: 16) {
-            // Row 1: Dot-Matrix Clock + Weather
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(CalendarService.monthHeaderTitle(for: now) + " · " + CalendarService.weekdayShortTitle(for: now))
@@ -939,8 +976,9 @@ public struct KIWIBentoDashboardContentView: View {
                         dotSpacing: 1.4,
                         activeColor: .white,
                         accentPunctuationColor: theme.accent.primaryColor,
-                        enabled: theme.useDotMatrixDigits,
-                        glow: true
+                        glowColor: theme.accent.primaryColor,
+                        glowIntensity: theme.dotGlowIntensity,
+                        enabled: theme.useDotMatrixDigits
                     )
                 }
                 Spacer()
@@ -959,7 +997,6 @@ public struct KIWIBentoDashboardContentView: View {
 
             Divider().overlay(Color.white.opacity(0.08))
 
-            // Row 2: AI Quota Capsule Bars + Single Concentric CPU/RAM Ring
             HStack(spacing: 18) {
                 VStack(alignment: .leading, spacing: 11) {
                     ForEach(quotas.prefix(2)) { item in
@@ -969,11 +1006,11 @@ public struct KIWIBentoDashboardContentView: View {
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.9))
                                 Spacer()
-                                Text("\(item.remainingPercentInt)%")
-                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.white)
+                                Text("5H \(item.remainingPercentInt)% · 周 \(item.weeklyRemainingPercentInt)%")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(theme.accent.primaryColor)
                             }
-                            KIWIProgressBar(progress: item.remainingFraction, theme: theme, height: 10, segments: 12)
+                            KIWIProgressBar(progress: item.remainingFraction, theme: theme, height: 10, segments: 12, matrixRows: 2)
                         }
                     }
                 }
@@ -1001,27 +1038,26 @@ public struct KIWIBentoDashboardContentView: View {
 
             Spacer(minLength: 0)
 
-            // Row 3: Clean 4-App Optical Dock
             HStack(spacing: 10) {
                 ForEach(folderApps.prefix(4)) { app in
                     Link(destination: app.launchURL) {
                         HStack(spacing: 6) {
                             Image(systemName: app.symbolName)
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(.white.opacity(0.92))
                             Text(app.name)
                                 .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.82))
+                                .foregroundStyle(.white.opacity(0.84))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .background(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.white.opacity(0.07))
+                                .fill(Color.white.opacity(0.06))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+                                        .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75)
                                 )
                         )
                     }

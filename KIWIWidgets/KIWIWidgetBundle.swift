@@ -62,7 +62,8 @@ private func mapFamilyToSize(_ family: WidgetFamily) -> KIWICardSize {
     switch family {
     case .systemSmall: return .small
     case .systemMedium: return .medium
-    case .systemLarge, .systemExtraLarge: return .large
+    case .systemLarge: return .large
+    case .systemExtraLarge: return .extraLarge
     default: return .small
     }
 }
@@ -116,9 +117,9 @@ struct KIWIQuotaWidget: Widget {
             KIWIQuotaWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("AI 额度监控 (Codex / Antigravity)")
-        .description("实时显示 Antigravity、OpenAI Codex、Claude 等平台剩余额度与重置倒计时，支持环形与点阵进度条。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular])
+        .configurationDisplayName("5H & 周额度监控 (Codex / Antigravity)")
+        .description("专为 iPhone Duo 设计，实时显示 5H 滚动窗口与 7D 周额度余量及重置倒计时。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryCircular, .accessoryRectangular])
     }
 }
 
@@ -279,12 +280,17 @@ struct KIWILargeFolderWidget: Widget {
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+            let folders = entry.snapshot.folders
+            let idx = max(0, min(folders.count - 1, entry.configuration.slotIndex - 1))
+            let folder = folders.isEmpty ? KIWIStore.defaultSnapshot().folders[0] : folders[idx]
+            let folderTheme = folder.resolvedTheme(fallback: entry.effectiveTheme)
+
             KIWILargeFolderWidgetEntryView(entry: entry)
-                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+                .kiwiWidgetContainer(theme: folderTheme)
         }
-        .configurationDisplayName("大文件夹 · 多应用极速启动器")
-        .description("桌面 2×2 / 2×4 / 3×3 / 3×4 透明大文件夹，点击任意图标直接跳转对应 App 或快捷指令。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .configurationDisplayName("透明大文件夹 · 独立外观启动器")
+        .description("支持单独配置透明底色、材质风格与网格密度，适配 iPhone Duo 内外双屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 

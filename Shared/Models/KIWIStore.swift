@@ -121,39 +121,51 @@ public final class KIWIStore: ObservableObject {
         let quotas: [AIQuotaAccount] = [
             AIQuotaAccount(
                 platform: .antigravity,
-                planLabel: "Google AI Pro · 5H",
-                usedValue: 34,
+                planLabel: "Google AI Ultra",
+                usedValue: 28,
                 totalLimit: 100,
                 unit: "%",
-                resetDate: now.addingTimeInterval(2 * 3600 + 28 * 60),
-                secondaryLabel: "Gemini 4 / Claude"
+                resetDate: now.addingTimeInterval(2 * 3600 + 18 * 60),
+                weeklyUsedValue: 19,
+                weeklyTotalLimit: 100,
+                weeklyResetDate: now.addingTimeInterval(4 * 86400 + 11 * 3600),
+                secondaryLabel: "Gemini 4 · Claude"
             ),
             AIQuotaAccount(
                 platform: .codex,
-                planLabel: "Codex CLI · Plus",
-                usedValue: 48,
+                planLabel: "Codex Pro · CLI",
+                usedValue: 36,
                 totalLimit: 100,
                 unit: "%",
                 resetDate: now.addingTimeInterval(3 * 3600 + 42 * 60),
-                secondaryLabel: "codex-1 / o3"
+                weeklyUsedValue: 41,
+                weeklyTotalLimit: 100,
+                weeklyResetDate: now.addingTimeInterval(3 * 86400 + 16 * 3600),
+                secondaryLabel: "codex-1 · o3"
             ),
             AIQuotaAccount(
                 platform: .claudeCode,
-                planLabel: "Max 5x · Window",
+                planLabel: "Max 20x",
                 usedValue: 22,
                 totalLimit: 100,
                 unit: "%",
                 resetDate: now.addingTimeInterval(4 * 3600 + 10 * 60),
-                secondaryLabel: "Sonnet / Opus"
+                weeklyUsedValue: 32,
+                weeklyTotalLimit: 100,
+                weeklyResetDate: now.addingTimeInterval(5 * 86400 + 4 * 3600),
+                secondaryLabel: "Opus · Sonnet"
             ),
             AIQuotaAccount(
                 platform: .cursor,
-                planLabel: "Fast Requests",
-                usedValue: 310,
-                totalLimit: 500,
-                unit: "req",
-                resetDate: now.addingTimeInterval(12 * 86400),
-                secondaryLabel: "Monthly Pool"
+                planLabel: "Pro Pool",
+                usedValue: 18,
+                totalLimit: 100,
+                unit: "%",
+                resetDate: now.addingTimeInterval(4 * 3600 + 50 * 60),
+                weeklyUsedValue: 46,
+                weeklyTotalLimit: 100,
+                weeklyResetDate: now.addingTimeInterval(6 * 86400),
+                secondaryLabel: "Fast Requests"
             )
         ]
 

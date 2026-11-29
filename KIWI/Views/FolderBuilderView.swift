@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Large Folder Builder (Multi-App Home Screen Launcher Manager)
+// MARK: - Large Folder Independent Studio (Dedicated Per-Folder Theme, Opacity, Shape & App Builder)
 
 struct FolderBuilderView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -17,36 +17,36 @@ struct FolderBuilderView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("透明大文件夹 · LAUNCHER")
-                            .font(.system(size: 22, weight: .heavy, design: .rounded))
+                        Text("大文件夹 · 独立设置")
+                            .font(.system(size: 21, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                        Text("可添加多个应用/快捷指令，桌面点击图标直达启动")
+                        Text("每个大文件夹可单独配置材质风格、极透明度、圆角曲率与应用列表")
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(.white.opacity(0.60))
                     }
                     Spacer()
                     Button {
                         let newFolder = LauncherFolder(
-                            title: "新建大文件夹 \(store.folders.count + 1)",
+                            title: "应用矩阵 \(store.folders.count + 1)",
                             gridLayout: .grid3x3,
                             showAppLabels: true,
-                            apps: Array(KIWIStore.presetAppLibrary.prefix(6))
+                            apps: Array(KIWIStore.presetAppLibrary.prefix(9))
                         )
                         store.folders.append(newFolder)
                         selectedFolderIndex = store.folders.count - 1
                         store.saveAndReloadWidgets()
                     } label: {
-                        Label("新建", systemImage: "folder.badge.plus")
-                            .font(.system(size: 12, weight: .bold))
-                            .padding(.horizontal, 12)
+                        Label("新建文件夹", systemImage: "folder.badge.plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 13)
                             .padding(.vertical, 8)
-                            .background(Capsule().fill(store.theme.accent.primaryColor))
+                            .background(Capsule().fill(Color.white))
                             .foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
                 }
 
-                // Folder Selector Tabs
+                // Folder Slot Tabs
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(store.folders.enumerated()), id: \.element.id) { idx, folder in
@@ -54,13 +54,11 @@ struct FolderBuilderView: View {
                             Button {
                                 selectedFolderIndex = idx
                             } label: {
-                                Text("槽位 \(idx + 1): \(folder.title)")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .padding(.horizontal, 12)
+                                Text("文件夹 \(idx + 1) · \(folder.title)")
+                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                    .padding(.horizontal, 13)
                                     .padding(.vertical, 8)
-                                    .background(
-                                        Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08))
-                                    )
+                                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
                                     .foregroundStyle(active ? .black : .white)
                             }
                             .buttonStyle(.plain)
@@ -70,59 +68,141 @@ struct FolderBuilderView: View {
 
                 if !store.folders.isEmpty {
                     let currentFolder = store.folders[safeIdx]
+                    let previewTheme = currentFolder.resolvedTheme(fallback: store.theme)
 
-                    // Live Large Folder Preview
-                    KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 16) {
+                    // Live Preview Reflecting Independent Folder Appearance!
+                    KIWISurfaceCard(theme: previewTheme, cornerRadius: 30, padding: 18) {
                         LargeFolderContentView(folder: currentFolder, theme: store.theme, size: .large)
                     }
 
-                    // Folder Settings
-                    KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("文件夹布局与标题")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
-
-                            TextField("文件夹名称", text: Binding(
-                                get: { store.folders[safeIdx].title },
-                                set: { store.folders[safeIdx].title = $0; store.saveAndReloadWidgets() }
-                            ))
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.07)))
-
-                            Picker("网格密度", selection: Binding(
-                                get: { store.folders[safeIdx].gridLayout },
-                                set: { store.folders[safeIdx].gridLayout = $0; store.saveAndReloadWidgets() }
-                            )) {
-                                ForEach(FolderGridLayout.allCases) { layout in
-                                    Text(layout.displayName).tag(layout)
-                                }
+                    // Independent Appearance Panel (Specifically for this Large Folder!)
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 18) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                Label("大文件夹独立外观", systemImage: "paintbrush.pointed.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(store.theme.accent.primaryColor)
+                                Spacer()
+                                Toggle("独立于全局风格", isOn: Binding(
+                                    get: { store.folders[safeIdx].styleSettings.useIndependentStyle },
+                                    set: { store.folders[safeIdx].styleSettings.useIndependentStyle = $0; store.saveAndReloadWidgets() }
+                                ))
+                                .font(.system(size: 12))
+                                .tint(store.theme.accent.primaryColor)
                             }
-                            .pickerStyle(.menu)
-                            .tint(store.theme.accent.primaryColor)
 
-                            Toggle("显示应用文字名称", isOn: Binding(
-                                get: { store.folders[safeIdx].showAppLabels },
-                                set: { store.folders[safeIdx].showAppLabels = $0; store.saveAndReloadWidgets() }
-                            ))
-                            .font(.system(size: 13, weight: .semibold))
-                            .tint(store.theme.accent.primaryColor)
+                            if currentFolder.styleSettings.useIndependentStyle {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(KIWIVisualStyle.allCases) { st in
+                                            let active = (currentFolder.styleSettings.customStyle == st)
+                                            Button {
+                                                store.folders[safeIdx].styleSettings.customStyle = st
+                                                store.saveAndReloadWidgets()
+                                            } label: {
+                                                Text(st.shortName)
+                                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 7)
+                                                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
+                                                    .foregroundStyle(active ? .black : .white)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text("文件夹底色浓度 (0% = 全透明无底框)")
+                                            .font(.system(size: 12))
+                                        Spacer()
+                                        Text("\(Int((currentFolder.styleSettings.backgroundOpacity * 100).rounded()))%")
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(store.theme.accent.primaryColor)
+                                    }
+                                    Slider(
+                                        value: Binding(
+                                            get: { store.folders[safeIdx].styleSettings.backgroundOpacity },
+                                            set: { store.folders[safeIdx].styleSettings.backgroundOpacity = $0; store.saveAndReloadWidgets() }
+                                        ),
+                                        in: 0.0...0.35
+                                    )
+                                    .tint(.white)
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text("应用图标圆角曲率")
+                                            .font(.system(size: 12))
+                                        Spacer()
+                                        Text(currentFolder.styleSettings.iconCornerRatio > 0.42 ? "圆形胶囊" : "iOS 超椭圆")
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.6))
+                                    }
+                                    Slider(
+                                        value: Binding(
+                                            get: { store.folders[safeIdx].styleSettings.iconCornerRatio },
+                                            set: { store.folders[safeIdx].styleSettings.iconCornerRatio = $0; store.saveAndReloadWidgets() }
+                                        ),
+                                        in: 0.20...0.50
+                                    )
+                                    .tint(.white)
+                                }
+
+                                HStack(spacing: 16) {
+                                    Toggle("显示顶部标题", isOn: Binding(
+                                        get: { store.folders[safeIdx].styleSettings.showFolderHeader },
+                                        set: { store.folders[safeIdx].styleSettings.showFolderHeader = $0; store.saveAndReloadWidgets() }
+                                    ))
+                                    .font(.system(size: 12))
+
+                                    Toggle("彩色应用图标", isOn: Binding(
+                                        get: { store.folders[safeIdx].styleSettings.coloredGlyphs },
+                                        set: { store.folders[safeIdx].styleSettings.coloredGlyphs = $0; store.saveAndReloadWidgets() }
+                                    ))
+                                    .font(.system(size: 12))
+                                }
+                                .tint(store.theme.accent.primaryColor)
+                            }
+
+                            Divider().overlay(Color.white.opacity(0.08))
+
+                            HStack {
+                                TextField("文件夹标题", text: Binding(
+                                    get: { store.folders[safeIdx].title },
+                                    set: { store.folders[safeIdx].title = $0; store.saveAndReloadWidgets() }
+                                ))
+                                .font(.system(size: 13, weight: .medium))
+                                .padding(9)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+
+                                Picker("网格", selection: Binding(
+                                    get: { store.folders[safeIdx].gridLayout },
+                                    set: { store.folders[safeIdx].gridLayout = $0; store.saveAndReloadWidgets() }
+                                )) {
+                                    ForEach(FolderGridLayout.allCases) { layout in
+                                        Text(layout.rawValue).tag(layout)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(.white)
+                            }
                         }
                     }
 
-                    // Current Apps in Folder (Tap to Remove)
-                    KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                    // Manage Apps List
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 18) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("已添加应用 (\(currentFolder.apps.count))")
-                                    .font(.system(size: 14, weight: .bold))
+                                    .font(.system(size: 14, weight: .semibold))
                                 Spacer()
                                 Button {
                                     showAddCustomAppSheet = true
                                 } label: {
                                     Label("自定义 URL Scheme", systemImage: "plus.circle")
-                                        .font(.system(size: 11.5, weight: .bold))
+                                        .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundStyle(store.theme.accent.primaryColor)
                                 }
                             }
@@ -132,20 +212,18 @@ struct FolderBuilderView: View {
                                     Image(systemName: app.symbolName)
                                         .foregroundStyle(Color(kiwiHex: app.tintHex))
                                         .frame(width: 26)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(app.name)
-                                            .font(.system(size: 13, weight: .semibold))
-                                        Text(app.urlScheme)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(.white.opacity(0.5))
-                                    }
+                                    Text(app.name)
+                                        .font(.system(size: 13, weight: .medium))
                                     Spacer()
+                                    Text(app.urlScheme)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.42))
                                     Button(role: .destructive) {
                                         store.folders[safeIdx].apps.removeAll { $0.id == app.id }
                                         store.saveAndReloadWidgets()
                                     } label: {
                                         Image(systemName: "minus.circle.fill")
-                                            .foregroundStyle(.red.opacity(0.85))
+                                            .foregroundStyle(.red.opacity(0.8))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -154,11 +232,11 @@ struct FolderBuilderView: View {
                         }
                     }
 
-                    // Preset 24-App Quick Add Library
-                    KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                    // 24-App Preset Library
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 18) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("点选添加常用应用库 (24 款预置)")
-                                .font(.system(size: 14, weight: .bold))
+                            Text("点选快速添加常用应用")
+                                .font(.system(size: 14, weight: .semibold))
 
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
                                 ForEach(KIWIStore.presetAppLibrary) { preset in
@@ -176,7 +254,7 @@ struct FolderBuilderView: View {
                                                 .font(.system(size: 12))
                                                 .foregroundStyle(Color(kiwiHex: preset.tintHex))
                                             Text(preset.name)
-                                                .font(.system(size: 11, weight: .semibold))
+                                                .font(.system(size: 11, weight: .medium))
                                                 .lineLimit(1)
                                         }
                                         .frame(maxWidth: .infinity)
@@ -184,9 +262,9 @@ struct FolderBuilderView: View {
                                         .padding(.horizontal, 6)
                                         .background(
                                             RoundedRectangle(cornerRadius: 11)
-                                                .fill(exists ? store.theme.accent.primaryColor.opacity(0.16) : Color.white.opacity(0.06))
+                                                .fill(exists ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
                                         )
-                                        .foregroundStyle(exists ? store.theme.accent.primaryColor : .white)
+                                        .foregroundStyle(.white)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -195,46 +273,37 @@ struct FolderBuilderView: View {
                     }
                 }
 
-                Spacer(minLength: 95)
+                Spacer(minLength: 96)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
         .sheet(isPresented: $showAddCustomAppSheet) {
-            customAppSheet(folderIndex: safeIdx)
-                .presentationDetents([.medium])
-        }
-    }
-
-    private func customAppSheet(folderIndex: Int) -> some View {
-        NavigationStack {
-            Form {
-                Section("应用信息") {
-                    TextField("显示名称 (如: 豆包 / 飞书 / 扫一扫)", text: $customAppName)
-                    TextField("URL Scheme (如: feishu://)", text: $customAppScheme)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("SF Symbol 图标名 (如: bolt.fill)", text: $customAppSymbol)
-                        .textInputAutocapitalization(.never)
-                }
-                Section {
-                    Button("添加到大文件夹") {
-                        guard !customAppName.isEmpty, folderIndex < store.folders.count else { return }
-                        let item = LauncherAppItem(
-                            name: customAppName,
-                            urlScheme: customAppScheme,
-                            symbolName: customAppSymbol.isEmpty ? "app.fill" : customAppSymbol,
-                            tintHex: "#A3E635"
-                        )
-                        store.folders[folderIndex].apps.append(item)
-                        store.saveAndReloadWidgets()
-                        customAppName = ""
-                        showAddCustomAppSheet = false
+            NavigationStack {
+                Form {
+                    Section("应用信息") {
+                        TextField("名称 (如: 飞书 / 豆包)", text: $customAppName)
+                        TextField("URL Scheme (如: feishu://)", text: $customAppScheme)
+                            .textInputAutocapitalization(.never)
+                        TextField("SF Symbol 图标名", text: $customAppSymbol)
+                            .textInputAutocapitalization(.never)
+                    }
+                    Section {
+                        Button("添加至当前大文件夹") {
+                            guard !customAppName.isEmpty, safeIdx < store.folders.count else { return }
+                            store.folders[safeIdx].apps.append(
+                                LauncherAppItem(name: customAppName, urlScheme: customAppScheme, symbolName: customAppSymbol, tintHex: "#5CE1F5")
+                            )
+                            store.saveAndReloadWidgets()
+                            customAppName = ""
+                            showAddCustomAppSheet = false
+                        }
                     }
                 }
+                .navigationTitle("自定义跳转应用")
+                .preferredColorScheme(.dark)
             }
-            .navigationTitle("自定义跳转应用")
-            .preferredColorScheme(.dark)
+            .presentationDetents([.medium])
         }
     }
 }

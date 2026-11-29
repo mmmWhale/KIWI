@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - KIWI Precision 5x7 Circular Dot-Matrix Font & Time-Matrix Canvas Renderer
+// MARK: - KIWI 5x7 Luminous Phosphor Dot-Matrix Renderer
 
 public enum DotMatrixGlyphs {
     public static func bitmap(for character: Character) -> [UInt8] {
@@ -59,7 +59,7 @@ public enum DotMatrixGlyphs {
     ]
 }
 
-// MARK: - Precision Dot-Matrix Text (Spacious Character Tracking + Signal Accent Punctuation)
+// MARK: - 3-Layer Luminous Phosphor Glow Dot-Matrix Text
 
 public struct DotMatrixText: View {
     public var text: String
@@ -67,6 +67,8 @@ public struct DotMatrixText: View {
     public var dotSpacing: CGFloat
     public var activeColor: Color
     public var accentPunctuationColor: Color?
+    public var glowColor: Color?
+    public var glowIntensity: Double
     public var inactiveOpacity: Double
     public var enabled: Bool
     public var glow: Bool
@@ -77,15 +79,19 @@ public struct DotMatrixText: View {
         dotSpacing: CGFloat = 1.35,
         activeColor: Color = .white,
         accentPunctuationColor: Color? = nil,
+        glowColor: Color? = nil,
+        glowIntensity: Double = 0.85,
         inactiveOpacity: Double = 0.065,
         enabled: Bool = true,
-        glow: Bool = false
+        glow: Bool = true
     ) {
         self.text = text
         self.dotSize = dotSize
         self.dotSpacing = dotSpacing
         self.activeColor = activeColor
         self.accentPunctuationColor = accentPunctuationColor
+        self.glowColor = glowColor
+        self.glowIntensity = min(max(glowIntensity, 0.0), 1.0)
         self.inactiveOpacity = inactiveOpacity
         self.enabled = enabled
         self.glow = glow
@@ -109,25 +115,31 @@ public struct DotMatrixText: View {
     }
 
     public var body: some View {
+        let bloomTint = glowColor ?? accentPunctuationColor ?? activeColor
+        let bleedPad: CGFloat = glow ? dotSize * 1.2 : 0
+
         if enabled {
             let chars = Array(text)
             let pitch = dotSize + dotSpacing
-            let charGap = dotSize * 1.2
-            let totalWidth: CGFloat = chars.enumerated().reduce(0) { acc, item in
+            let charGap = dotSize * 1.25
+            let coreWidth: CGFloat = chars.enumerated().reduce(0) { acc, item in
                 let cols = CGFloat(columns(for: item.element))
                 let w = cols * dotSize + max(0, cols - 1) * dotSpacing
                 return acc + w + (item.offset < chars.count - 1 ? charGap : 0)
             }
-            let totalHeight = 7 * dotSize + 6 * dotSpacing
+            let coreHeight = 7 * dotSize + 6 * dotSpacing
 
             Canvas { context, _ in
-                var cursorX: CGFloat = 0
+                var cursorX: CGFloat = bleedPad
+                let originY: CGFloat = bleedPad
+
                 for char in chars {
                     let rows = DotMatrixGlyphs.bitmap(for: char)
                     let cols = columns(for: char)
                     let offset = colOffset(for: char)
                     let isPunct = (char == ":" || char == "." || char == "%" || char == "°")
                     let litColor = (isPunct && accentPunctuationColor != nil) ? accentPunctuationColor! : activeColor
+                    let haloTint = isPunct ? litColor : bloomTint
 
                     for rowIdx in 0..<7 {
                         let mask = rows[rowIdx]
@@ -136,23 +148,41 @@ public struct DotMatrixText: View {
                             let isLit = ((mask >> bitIndex) & 1) == 1
                             let rect = CGRect(
                                 x: cursorX + CGFloat(colIdx) * pitch,
-                                y: CGFloat(rowIdx) * pitch,
+                                y: originY + CGFloat(rowIdx) * pitch,
                                 width: dotSize,
                                 height: dotSize
                             )
-                            let path = Circle().path(in: rect)
                             if isLit {
-                                context.fill(path, with: .color(litColor))
+                                if glow && glowIntensity > 0.02 {
+                                    // Layer 1: Wide Phosphor Halation Bloom
+                                    let outerHalo = rect.insetBy(dx: -dotSize * 0.85, dy: -dotSize * 0.85)
+                                    context.fill(
+                                        Circle().path(in: outerHalo),
+                                        with: .color(haloTint.opacity(0.18 * glowIntensity))
+                                    )
+                                    // Layer 2: Tight Corona Glow
+                                    let innerHalo = rect.insetBy(dx: -dotSize * 0.36, dy: -dotSize * 0.36)
+                                    context.fill(
+                                        Circle().path(in: innerHalo),
+                                        with: .color(litColor.opacity(0.38 * glowIntensity))
+                                    )
+                                }
+                                // Layer 3: Crisp Incandescent LED Core
+                                context.fill(Circle().path(in: rect), with: .color(litColor))
                             } else if inactiveOpacity > 0.005 {
-                                context.fill(path, with: .color(.white.opacity(inactiveOpacity)))
+                                context.fill(Circle().path(in: rect), with: .color(.white.opacity(inactiveOpacity)))
                             }
                         }
                     }
                     cursorX += CGFloat(cols) * dotSize + CGFloat(max(0, cols - 1)) * dotSpacing + charGap
                 }
             }
-            .frame(width: max(1, totalWidth), height: totalHeight)
-            .shadow(color: glow ? activeColor.opacity(0.20) : .clear, radius: glow ? dotSize * 1.1 : 0)
+            .frame(width: max(1, coreWidth + bleedPad * 2), height: coreHeight + bleedPad * 2)
+            .padding(-bleedPad)
+            .shadow(
+                color: glow ? bloomTint.opacity(0.45 * glowIntensity) : .clear,
+                radius: glow ? dotSize * 2.1 : 0
+            )
             .accessibilityLabel(text)
         } else {
             Text(text)
@@ -160,11 +190,15 @@ public struct DotMatrixText: View {
                 .monospacedDigit()
                 .tracking(-0.4)
                 .foregroundStyle(activeColor)
+                .shadow(
+                    color: glow ? bloomTint.opacity(0.35 * glowIntensity) : .clear,
+                    radius: glow ? 8 : 0
+                )
         }
     }
 }
 
-// MARK: - Airy Time Perception Dot Grid (Generous Spacing + Glowing Today Focal Bead)
+// MARK: - 2D Time & Quota Matrix Grid (True Multi-Row Luminous Bead Matrix)
 
 public struct DotMatrixTimeGrid: View {
     public var totalDots: Int
@@ -178,7 +212,7 @@ public struct DotMatrixTimeGrid: View {
         activeDots: Int,
         columns: Int = 10,
         accentColor: Color,
-        passedColor: Color = .white.opacity(0.90)
+        passedColor: Color = .white.opacity(0.92)
     ) {
         self.totalDots = max(1, totalDots)
         self.activeDots = min(max(0, activeDots), max(1, totalDots))
@@ -190,7 +224,7 @@ public struct DotMatrixTimeGrid: View {
     public var body: some View {
         GeometryReader { geo in
             let rows = Int(ceil(Double(totalDots) / Double(columns)))
-            let spacing: CGFloat = totalDots > 60 ? 5.2 : 6.4
+            let spacing: CGFloat = totalDots > 60 ? 5.0 : 6.2
             let maxDotW = (geo.size.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
             let maxDotH = (geo.size.height - CGFloat(max(0, rows - 1)) * spacing) / CGFloat(max(1, rows))
             let dot = max(3.2, min(maxDotW, maxDotH, 7.2))
@@ -212,13 +246,15 @@ public struct DotMatrixTimeGrid: View {
                     )
                     let path = Circle().path(in: rect)
                     if idx + 1 < activeDots {
+                        let soft = rect.insetBy(dx: -dot * 0.25, dy: -dot * 0.25)
+                        context.fill(Circle().path(in: soft), with: .color(passedColor.opacity(0.16)))
                         context.fill(path, with: .color(passedColor))
                     } else if idx + 1 == activeDots {
-                        let haloRect = rect.insetBy(dx: -dot * 0.42, dy: -dot * 0.42)
-                        context.fill(Circle().path(in: haloRect), with: .color(accentColor.opacity(0.28)))
+                        let haloRect = rect.insetBy(dx: -dot * 0.65, dy: -dot * 0.65)
+                        context.fill(Circle().path(in: haloRect), with: .color(accentColor.opacity(0.36)))
                         context.fill(path, with: .color(accentColor))
                     } else {
-                        context.fill(path, with: .color(.white.opacity(0.14)))
+                        context.fill(path, with: .color(.white.opacity(0.13)))
                     }
                 }
             }
@@ -242,10 +278,10 @@ public struct KIWIFlipCard: View {
     public var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(Color.white.opacity(0.07))
                 .overlay(
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.85)
                 )
 
             VStack(spacing: 2) {
@@ -253,6 +289,7 @@ public struct KIWIFlipCard: View {
                     .font(.system(size: 21, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
+                    .shadow(color: accentColor.opacity(0.35), radius: 6)
                 Text(unitLabel)
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(accentColor)
@@ -261,14 +298,14 @@ public struct KIWIFlipCard: View {
             .padding(.horizontal, 12)
 
             Rectangle()
-                .fill(Color.black.opacity(0.28))
+                .fill(Color.black.opacity(0.26))
                 .frame(height: 1)
                 .offset(y: -4)
         }
     }
 }
 
-// MARK: - 11x11 Precision Dot-Matrix Weather Icon
+// MARK: - 11x11 Luminous Dot-Matrix Weather Icon
 
 public struct DotMatrixWeatherGlyph: View {
     public var condition: KIWIWeatherCondition
@@ -360,9 +397,11 @@ public struct DotMatrixWeatherGlyph: View {
                     )
                     let circle = Circle().path(in: rect)
                     if cell == 2 {
+                        let halo = rect.insetBy(dx: -dot * 0.45, dy: -dot * 0.45)
+                        context.fill(Circle().path(in: halo), with: .color(accentColor.opacity(0.28)))
                         context.fill(circle, with: .color(accentColor))
                     } else if cell == 1 {
-                        context.fill(circle, with: .color(.white.opacity(0.94)))
+                        context.fill(circle, with: .color(.white.opacity(0.95)))
                     } else {
                         context.fill(circle, with: .color(.white.opacity(0.05)))
                     }
@@ -370,5 +409,6 @@ public struct DotMatrixWeatherGlyph: View {
             }
         }
         .frame(width: size, height: size)
+        .shadow(color: accentColor.opacity(0.28), radius: 5)
     }
 }
