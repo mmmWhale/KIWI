@@ -94,7 +94,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "feat: KIWI iOS Liquid Glass & VTimer Dot-Matrix Widget Studio",
+            "message": "feat: KIWI iOS Liquid Glass & Dot-Matrix Widget Studio",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

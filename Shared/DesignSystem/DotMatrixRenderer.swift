@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Precision VTimer 5x7 Circular Dot-Matrix Font & Time-Block Canvas Renderer
+// MARK: - KIWI Precision 5x7 Circular Dot-Matrix Font & Time-Matrix Canvas Renderer
 
 public enum DotMatrixGlyphs {
     public static func bitmap(for character: Character) -> [UInt8] {
@@ -59,7 +59,7 @@ public enum DotMatrixGlyphs {
     ]
 }
 
-// MARK: - VTimer Precision Dot-Matrix Text (Crisp White Numerals + Signal Accent Punctuation)
+// MARK: - Precision Dot-Matrix Text (Spacious Character Tracking + Signal Accent Punctuation)
 
 public struct DotMatrixText: View {
     public var text: String
@@ -73,11 +73,11 @@ public struct DotMatrixText: View {
 
     public init(
         _ text: String,
-        dotSize: CGFloat = 3.4,
-        dotSpacing: CGFloat = 1.15,
+        dotSize: CGFloat = 3.6,
+        dotSpacing: CGFloat = 1.35,
         activeColor: Color = .white,
         accentPunctuationColor: Color? = nil,
-        inactiveOpacity: Double = 0.08,
+        inactiveOpacity: Double = 0.065,
         enabled: Bool = true,
         glow: Bool = false
     ) {
@@ -112,7 +112,7 @@ public struct DotMatrixText: View {
         if enabled {
             let chars = Array(text)
             let pitch = dotSize + dotSpacing
-            let charGap = dotSize * 0.95
+            let charGap = dotSize * 1.2
             let totalWidth: CGFloat = chars.enumerated().reduce(0) { acc, item in
                 let cols = CGFloat(columns(for: item.element))
                 let w = cols * dotSize + max(0, cols - 1) * dotSpacing
@@ -126,7 +126,7 @@ public struct DotMatrixText: View {
                     let rows = DotMatrixGlyphs.bitmap(for: char)
                     let cols = columns(for: char)
                     let offset = colOffset(for: char)
-                    let isPunct = (char == ":" || char == "." || char == "%")
+                    let isPunct = (char == ":" || char == "." || char == "%" || char == "°")
                     let litColor = (isPunct && accentPunctuationColor != nil) ? accentPunctuationColor! : activeColor
 
                     for rowIdx in 0..<7 {
@@ -152,20 +152,19 @@ public struct DotMatrixText: View {
                 }
             }
             .frame(width: max(1, totalWidth), height: totalHeight)
-            .shadow(color: glow ? activeColor.opacity(0.22) : .clear, radius: glow ? dotSize * 1.1 : 0)
+            .shadow(color: glow ? activeColor.opacity(0.20) : .clear, radius: glow ? dotSize * 1.1 : 0)
             .accessibilityLabel(text)
         } else {
             Text(text)
-                .font(.system(size: dotSize * 6.9, weight: .semibold, design: .rounded))
+                .font(.system(size: dotSize * 7.0, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .tracking(-0.5)
+                .tracking(-0.4)
                 .foregroundStyle(activeColor)
         }
     }
 }
 
-// MARK: - Authentic VTimer Time Perception Dot Grid
-// Passed days = Crisp White (0.90), Today = Signal Red/Accent with Halo, Future = Translucent Glass (0.14)
+// MARK: - Airy Time Perception Dot Grid (Generous Spacing + Glowing Today Focal Bead)
 
 public struct DotMatrixTimeGrid: View {
     public var totalDots: Int
@@ -191,10 +190,10 @@ public struct DotMatrixTimeGrid: View {
     public var body: some View {
         GeometryReader { geo in
             let rows = Int(ceil(Double(totalDots) / Double(columns)))
-            let spacing: CGFloat = totalDots > 60 ? 3.2 : 4.6
+            let spacing: CGFloat = totalDots > 60 ? 5.2 : 6.4
             let maxDotW = (geo.size.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
             let maxDotH = (geo.size.height - CGFloat(max(0, rows - 1)) * spacing) / CGFloat(max(1, rows))
-            let dot = max(2.6, min(maxDotW, maxDotH, 8.0))
+            let dot = max(3.2, min(maxDotW, maxDotH, 7.2))
 
             Canvas { context, size in
                 let gridW = CGFloat(columns) * dot + CGFloat(columns - 1) * spacing
@@ -215,8 +214,7 @@ public struct DotMatrixTimeGrid: View {
                     if idx + 1 < activeDots {
                         context.fill(path, with: .color(passedColor))
                     } else if idx + 1 == activeDots {
-                        // Subtle halo around Today's active focal dot!
-                        let haloRect = rect.insetBy(dx: -dot * 0.38, dy: -dot * 0.38)
+                        let haloRect = rect.insetBy(dx: -dot * 0.42, dy: -dot * 0.42)
                         context.fill(Circle().path(in: haloRect), with: .color(accentColor.opacity(0.28)))
                         context.fill(path, with: .color(accentColor))
                     } else {
@@ -228,9 +226,9 @@ public struct DotMatrixTimeGrid: View {
     }
 }
 
-// MARK: - VTimer Flip-Clock Mechanical Split Card (Optional Retro Flip Display)
+// MARK: - Mechanical Split-Flap Countdown Card
 
-public struct VTimerFlipCard: View {
+public struct KIWIFlipCard: View {
     public var valueText: String
     public var unitLabel: String
     public var accentColor: Color
@@ -243,35 +241,34 @@ public struct VTimerFlipCard: View {
 
     public var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .fill(Color.white.opacity(0.08))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
                 )
 
-            VStack(spacing: 1) {
+            VStack(spacing: 2) {
                 Text(valueText)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .font(.system(size: 21, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                 Text(unitLabel)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(accentColor)
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
 
-            // Mechanical split-flap horizontal seam
             Rectangle()
-                .fill(Color.black.opacity(0.32))
+                .fill(Color.black.opacity(0.28))
                 .frame(height: 1)
-                .offset(y: -3)
+                .offset(y: -4)
         }
     }
 }
 
-// MARK: - 11x11 Precision Dot-Matrix Weather Icon (Nothing / VTimer Style)
+// MARK: - 11x11 Precision Dot-Matrix Weather Icon
 
 public struct DotMatrixWeatherGlyph: View {
     public var condition: KIWIWeatherCondition
@@ -284,7 +281,6 @@ public struct DotMatrixWeatherGlyph: View {
         self.size = size
     }
 
-    /// 11x11 bitmap where bit=1 is white cloud/moon and bit=2 is accent sun/bolt!
     private var colorGrid: [[Int]] {
         switch condition {
         case .clearDay:
@@ -349,7 +345,7 @@ public struct DotMatrixWeatherGlyph: View {
 
     public var body: some View {
         let matrix = colorGrid
-        let spacing: CGFloat = max(1.0, size * 0.032)
+        let spacing: CGFloat = max(1.2, size * 0.036)
         let dot = (size - 10 * spacing) / 11.0
 
         Canvas { context, _ in
@@ -366,9 +362,9 @@ public struct DotMatrixWeatherGlyph: View {
                     if cell == 2 {
                         context.fill(circle, with: .color(accentColor))
                     } else if cell == 1 {
-                        context.fill(circle, with: .color(.white.opacity(0.95)))
+                        context.fill(circle, with: .color(.white.opacity(0.94)))
                     } else {
-                        context.fill(circle, with: .color(.white.opacity(0.06)))
+                        context.fill(circle, with: .color(.white.opacity(0.05)))
                     }
                 }
             }

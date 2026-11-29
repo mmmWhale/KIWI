@@ -162,7 +162,7 @@ struct SimulatedHomeWallpaper: View {
                     .offset(x: 60, y: -200)
 
             default:
-                // Pure Nothing / vTimer Matte Carbon Time-Wallpaper
+                // Matte Carbon Dot-Matrix Wallpaper
                 Color(red: 0.05, green: 0.052, blue: 0.058)
                 DotMatrixWallpaperBackdrop(opacity: 0.05)
             }

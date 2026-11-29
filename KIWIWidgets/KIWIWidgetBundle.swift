@@ -122,9 +122,9 @@ struct KIWIQuotaWidget: Widget {
     }
 }
 
-// MARK: - 2. VTimer Dot-Matrix Time Progress & Countdown Widget
+// MARK: - 2. Dot-Matrix Time Progress & Countdown Widget
 
-struct KIWIVTimerWidgetEntryView: View {
+struct KIWICountdownWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
@@ -133,7 +133,7 @@ struct KIWIVTimerWidgetEntryView: View {
         let idx = max(0, min(list.count - 1, entry.configuration.slotIndex - 1))
         let chosen = list.isEmpty ? KIWIStore.defaultSnapshot().countdowns[0] : list[idx]
 
-        VTimerCountdownContentView(
+        CountdownMatrixContentView(
             event: chosen,
             theme: entry.effectiveTheme,
             size: mapFamilyToSize(family),
@@ -142,16 +142,16 @@ struct KIWIVTimerWidgetEntryView: View {
     }
 }
 
-struct KIWIVTimerWidget: Widget {
-    let kind: String = "KIWIVTimerWidget"
+struct KIWICountdownWidget: Widget {
+    let kind: String = "KIWICountdownWidget"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
-            KIWIVTimerWidgetEntryView(entry: entry)
+            KIWICountdownWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("VTimer 点阵倒计时与时间进度")
-        .description("点阵数字倒计时 + 年/月/日生命时间感知网格，支持 Liquid Glass 极透明与毛玻璃。")
+        .configurationDisplayName("点阵倒计时与时间进度")
+        .description("点阵数字倒计时与年/月/日时间感知矩阵，支持 Liquid Glass 极透明与毛玻璃风格。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -314,7 +314,7 @@ struct KIWIBentoWidget: Widget {
 struct KIWIWidgetBundle: WidgetBundle {
     var body: some Widget {
         KIWIQuotaWidget()
-        KIWIVTimerWidget()
+        KIWICountdownWidget()
         KIWISystemWidget()
         KIWIWeatherWidget()
         KIWICalendarWidget()

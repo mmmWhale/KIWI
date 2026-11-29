@@ -17,7 +17,7 @@ public enum WidgetStyleOverride: String, AppEnum {
         .liquidGlass: "Liquid Glass 极透明",
         .frostedBlur: "高斯模糊毛玻璃",
         .materialYou: "Google MD3 动态色",
-        .dotMatrixPure: "VTimer 纯粹点阵"
+        .dotMatrixPure: "纯粹点阵极简"
     ]
 }
 

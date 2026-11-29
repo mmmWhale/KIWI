@@ -128,7 +128,7 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
     }
 }
 
-// MARK: - 2. VTimer Countdown & Time Progress Models
+// MARK: - 2. Countdown & Time Progress Models
 
 public struct CountdownEvent: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var id: UUID

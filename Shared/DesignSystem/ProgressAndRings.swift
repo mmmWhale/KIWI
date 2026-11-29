@@ -1,11 +1,7 @@
 import SwiftUI
 
-// MARK: - Authentic VTimer Time-Block Progress Bar
-// Supports:
-// 1. Vertical Micro-Capsules (`||||||||||||||||······`) — Signature vTimer Time Block!
-// 2. 45° Slanted Slash Blocks (`////////////////······`) — vTimer Slash Time Block!
-// 3. Google MD3 Expressive Track (Thick Pill + Gap + Focal Stop Dot)
-// 4. Frosted / Liquid Optical Glass Tube
+// MARK: - Spacious Time-Block Progress Bar
+// Uses generous pitch and airy spacing between rounded pills / slashes / dots so bars breathe cleanly.
 
 public struct KIWIProgressBar: View {
     public var progress: Double
@@ -18,8 +14,8 @@ public struct KIWIProgressBar: View {
         progress: Double,
         theme: KIWIThemeConfiguration,
         tint: Color? = nil,
-        height: CGFloat = 12,
-        segments: Int = 24
+        height: CGFloat = 11,
+        segments: Int = 18
     ) {
         self.progress = min(max(progress, 0.0), 1.0)
         self.theme = theme
@@ -39,27 +35,27 @@ public struct KIWIProgressBar: View {
                 md3ExpressiveBar(size: geo.size)
             case .frostedBlur:
                 if theme.useDotMatrixDigits {
-                    vtimerBlockTrack(size: geo.size)
+                    airyBlockTrack(size: geo.size)
                 } else {
                     smoothOpticalBar(size: geo.size)
                 }
             case .liquidGlass, .dotMatrixPure:
-                vtimerBlockTrack(size: geo.size)
+                airyBlockTrack(size: geo.size)
             }
         }
         .frame(height: height)
     }
 
-    // MARK: - vTimer Vertical Capsule / Slash / Dot Block Track
+    // MARK: - Airy Capsule / Slash / Dot Time-Block Track
 
     @ViewBuilder
-    private func vtimerBlockTrack(size: CGSize) -> some View {
-        let count = max(12, Int(size.width / 6.2))
+    private func airyBlockTrack(size: CGSize) -> some View {
+        let count = max(10, min(segments, Int(size.width / 9.2)))
         let activeCount = Int((progress * Double(count)).rounded())
 
         Canvas { context, canvasSize in
-            let gap: CGFloat = 2.6
-            let itemW = max(2.2, (canvasSize.width - CGFloat(count - 1) * gap) / CGFloat(count))
+            let gap: CGFloat = 4.2
+            let itemW = max(3.0, (canvasSize.width - CGFloat(count - 1) * gap) / CGFloat(count))
             let h = canvasSize.height
 
             for i in 0..<count {
@@ -84,7 +80,7 @@ public struct KIWIProgressBar: View {
 
                 case .slash:
                     var path = Path()
-                    let slant: CGFloat = min(3.2, h * 0.28)
+                    let slant: CGFloat = min(3.4, h * 0.30)
                     path.move(to: CGPoint(x: x + slant, y: 0))
                     path.addLine(to: CGPoint(x: x + itemW + slant, y: 0))
                     path.addLine(to: CGPoint(x: x + itemW, y: h))
@@ -93,8 +89,8 @@ public struct KIWIProgressBar: View {
                     context.fill(path, with: .color(color))
 
                 case .dotMatrix:
-                    let d = min(itemW * 1.15, h)
-                    let rect = CGRect(x: x, y: (h - d) * 0.5, width: d, height: d)
+                    let d = min(itemW * 1.1, h * 0.85)
+                    let rect = CGRect(x: x + (itemW - d) * 0.5, y: (h - d) * 0.5, width: d, height: d)
                     context.fill(Circle().path(in: rect), with: .color(color))
                 }
             }
@@ -130,7 +126,7 @@ public struct KIWIProgressBar: View {
 
     private func md3ExpressiveBar(size: CGSize) -> some View {
         let barH = min(height, 10.0)
-        let gap: CGFloat = 4.5
+        let gap: CGFloat = 5.0
         let activeW = max(0, (size.width - gap) * progress)
         let remainW = max(0, size.width - activeW - (progress > 0.02 && progress < 0.98 ? gap : 0))
 
@@ -157,7 +153,7 @@ public struct KIWIProgressBar: View {
     }
 }
 
-// MARK: - Precision Radial Tick-Mark & Arc Ring Gauge (Braun / Apple Watch / vTimer Aesthetic)
+// MARK: - Precision Radial Tick-Mark & Arc Ring Gauge (Clean 24-28 Tick Rhythm)
 
 public struct KIWIRingGauge: View {
     public var progress: Double
@@ -172,8 +168,8 @@ public struct KIWIRingGauge: View {
         progress: Double,
         theme: KIWIThemeConfiguration,
         tint: Color? = nil,
-        size: CGFloat = 64,
-        lineWidth: CGFloat = 6.0,
+        size: CGFloat = 68,
+        lineWidth: CGFloat = 5.5,
         centerText: String? = nil,
         subtitleText: String? = nil
     ) {
@@ -198,28 +194,17 @@ public struct KIWIRingGauge: View {
                 chronographTickRing
             }
 
-            VStack(spacing: 1.5) {
+            VStack(spacing: 2) {
                 if let centerText {
-                    if theme.useDotMatrixDigits && size >= 56 {
-                        DotMatrixText(
-                            centerText,
-                            dotSize: max(1.65, size * 0.030),
-                            dotSpacing: max(0.55, size * 0.010),
-                            activeColor: .white,
-                            accentPunctuationColor: focalAccent,
-                            inactiveOpacity: 0.0
-                        )
-                    } else {
-                        Text(centerText)
-                            .font(.system(size: size * 0.22, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                    }
+                    Text(centerText)
+                        .font(.system(size: size * 0.21, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
                 }
                 if let subtitleText {
                     Text(subtitleText)
-                        .font(.system(size: max(7.5, size * 0.125), weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.52))
+                        .font(.system(size: max(8.0, size * 0.12), weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.48))
                         .lineLimit(1)
                 }
             }
@@ -227,15 +212,14 @@ public struct KIWIRingGauge: View {
         .frame(width: size, height: size)
     }
 
-    /// 40 fine radial ticks around the perimeter — passed ticks are crisp white, leading active tick is Signal Accent!
     private var chronographTickRing: some View {
-        let tickCount = max(28, Int(size * 0.56))
+        let tickCount = 24
         let activeTicks = Int((progress * Double(tickCount)).rounded())
 
         return Canvas { context, canvasSize in
             let center = CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.5)
-            let outerR = min(canvasSize.width, canvasSize.height) * 0.5 - 1.0
-            let innerR = outerR - max(4.5, lineWidth * 0.92)
+            let outerR = min(canvasSize.width, canvasSize.height) * 0.5 - 1.5
+            let innerR = outerR - max(5.0, lineWidth * 0.95)
 
             for i in 0..<tickCount {
                 let angle = -Double.pi * 0.5 + (Double(i) / Double(tickCount)) * Double.pi * 2.0
@@ -249,7 +233,7 @@ public struct KIWIRingGauge: View {
                 let isHead = (i + 1 == activeTicks)
                 let isLit = (i + 1 < activeTicks)
                 let strokeColor: Color = isHead ? focalAccent : (isLit ? .white.opacity(0.92) : .white.opacity(0.14))
-                let strokeW: CGFloat = isHead ? 2.2 : 1.5
+                let strokeW: CGFloat = isHead ? 2.4 : 1.75
 
                 context.stroke(tick, with: .color(strokeColor), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
             }
@@ -257,7 +241,7 @@ public struct KIWIRingGauge: View {
     }
 
     private var md3ArcRing: some View {
-        let gap: Double = 0.045
+        let gap: Double = 0.05
         return ZStack {
             Circle()
                 .trim(from: CGFloat(min(1.0, progress + gap)), to: 1.0)
@@ -279,7 +263,7 @@ public struct KIWIRingGauge: View {
     }
 }
 
-// MARK: - Concentric Multi-Ring Gauge (Refined Hairline Spacing)
+// MARK: - Airy Concentric Multi-Ring Gauge
 
 public struct KIWIConcentricRings: View {
     public struct RingLayer: Identifiable {
@@ -299,7 +283,7 @@ public struct KIWIConcentricRings: View {
     public var ringWidth: CGFloat
     public var ringSpacing: CGFloat
 
-    public init(layers: [RingLayer], size: CGFloat = 78, ringWidth: CGFloat = 5.5, ringSpacing: CGFloat = 4.0) {
+    public init(layers: [RingLayer], size: CGFloat = 78, ringWidth: CGFloat = 5.5, ringSpacing: CGFloat = 5.5) {
         self.layers = layers
         self.size = size
         self.ringWidth = ringWidth
@@ -319,7 +303,7 @@ public struct KIWIConcentricRings: View {
                         .inset(by: inset)
                         .trim(from: 0, to: CGFloat(layer.progress))
                         .stroke(
-                            index == 0 ? layer.color : .white.opacity(index == 1 ? 0.88 : 0.58),
+                            index == 0 ? layer.color : .white.opacity(index == 1 ? 0.88 : 0.55),
                             style: StrokeStyle(lineWidth: ringWidth, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))

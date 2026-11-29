@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - vTimer × Liquid Glass Optical Studio
+// MARK: - KIWI Optical & Dot-Matrix Style Studio
 
 struct StyleStudioView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -97,10 +97,10 @@ struct StyleStudioView: View {
                     }
                 }
 
-                // 2. VTimer Time-Block Shape Selector
+                // 2. Time-Block Shape Selector
                 KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("vTimer 时间块几何形态")
+                        Text("时间块几何形态")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.85))
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - VTimer Countdowns, Weather City Picker & Live Hardware Telemetry Inspector
+// MARK: - Countdowns, Weather City Picker & Live Hardware Telemetry Inspector
 
 struct CountdownAndToolsView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -70,10 +70,10 @@ struct CountdownAndToolsView: View {
                     }
                 }
 
-                // 3. VTimer Countdowns Manager
+                // 3. Countdowns Manager
                 KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("VTimer 倒计时事件管理", systemImage: "hourglass")
+                        Label("倒计时事件管理", systemImage: "hourglass")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
 

@@ -3,59 +3,58 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KIWI · vTimer × iOS 26 Liquid Glass 小组件高保真预览</title>
+  <title>KIWI · iOS Liquid Glass & 点阵桌面小组件预览</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
     body {
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Rounded", "PingFang SC", sans-serif;
-      background: #0a0a0c;
+      background: radial-gradient(circle at 50% 0%, #141720 0%, #090a0d 65%);
       color: #f5f5f7;
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 28px 18px 64px;
+      padding: 34px 20px 72px;
     }
 
-    /* Editorial Top Controls */
     .header {
       text-align: center;
-      margin-bottom: 18px;
+      margin-bottom: 22px;
     }
     .header h1 {
-      font-size: 20px;
+      font-size: 22px;
       font-weight: 600;
       letter-spacing: -0.3px;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 9px;
     }
     .signal-dot {
       width: 7px; height: 7px;
       border-radius: 50%;
       background: var(--accent, #ff453a);
-      display: inline-block;
-      box-shadow: 0 0 10px var(--accent, #ff453a);
+      box-shadow: 0 0 12px var(--accent, #ff453a);
     }
     .header p {
-      color: rgba(255,255,255,0.46);
-      font-size: 12.5px;
-      margin-top: 4px;
+      color: rgba(255,255,255,0.45);
+      font-size: 13px;
+      margin-top: 6px;
+      font-weight: 400;
     }
 
     .control-panel {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 11px;
       align-items: center;
-      margin-bottom: 24px;
+      margin-bottom: 30px;
       width: 100%;
-      max-width: 760px;
+      max-width: 820px;
     }
     .pill-group {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 5px;
       justify-content: center;
       background: rgba(255,255,255,0.05);
       border: 1px solid rgba(255,255,255,0.09);
@@ -65,10 +64,10 @@
     .pill {
       border: none;
       background: transparent;
-      color: rgba(255,255,255,0.62);
-      font-size: 12px;
+      color: rgba(255,255,255,0.58);
+      font-size: 12.5px;
       font-weight: 500;
-      padding: 6px 14px;
+      padding: 7px 15px;
       border-radius: 999px;
       cursor: pointer;
       transition: all 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -76,38 +75,36 @@
     .pill:hover { color: #fff; }
     .pill.active {
       background: #ffffff;
-      color: #0a0a0c;
+      color: #090a0d;
       font-weight: 600;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.25);
+      box-shadow: 0 2px 12px rgba(0,0,0,0.28);
     }
 
-    /* Dual Showcase Stage: Left = Home Screen, Right = Large Year Perception + Large Folder */
     .stage {
       display: flex;
       flex-wrap: wrap;
-      gap: 28px;
+      gap: 34px;
       justify-content: center;
       align-items: flex-start;
     }
 
-    /* Realistic iPhone 16 Pro Titanium Bezel */
+    /* Titanium iPhone Frame */
     .iphone {
-      width: 392px;
-      border-radius: 56px;
+      width: 404px;
+      border-radius: 58px;
       padding: 15px 15px 22px;
-      background: #18181b;
+      background: linear-gradient(145deg, #27272a 0%, #141417 100%);
       box-shadow:
-        0 0 0 1.5px #3f3f46,
-        0 0 0 4px #09090b,
-        0 35px 90px rgba(0,0,0,0.75);
-      position: relative;
+        0 0 0 1.2px rgba(255,255,255,0.22),
+        0 0 0 4.5px #09090b,
+        0 38px 95px rgba(0,0,0,0.78);
     }
     .screen {
-      border-radius: 43px;
-      padding: 12px 14px 18px;
+      border-radius: 44px;
+      padding: 14px 16px 18px;
       position: relative;
       overflow: hidden;
-      min-height: 790px;
+      min-height: 822px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -117,82 +114,75 @@
     /* Organic Wallpapers */
     .screen.wp-silk {
       background:
-        radial-gradient(120% 55% at 15% 12%, rgba(76, 166, 255, 0.52) 0%, transparent 60%),
-        radial-gradient(95% 50% at 88% 36%, rgba(255, 108, 82, 0.42) 0%, transparent 58%),
-        radial-gradient(110% 60% at 35% 84%, rgba(110, 92, 235, 0.46) 0%, transparent 62%),
-        linear-gradient(165deg, #0d1629 0%, #102033 48%, #090c16 100%);
+        radial-gradient(110% 52% at 14% 12%, rgba(74, 168, 255, 0.56) 0%, transparent 58%),
+        radial-gradient(92% 48% at 88% 36%, rgba(255, 110, 84, 0.44) 0%, transparent 56%),
+        radial-gradient(108% 58% at 32% 84%, rgba(114, 96, 240, 0.48) 0%, transparent 60%),
+        linear-gradient(165deg, #0d1629 0%, #112238 48%, #090c16 100%);
     }
     .screen.wp-glacier {
       background:
-        radial-gradient(110% 60% at 25% 10%, rgba(210, 234, 255, 0.36) 0%, transparent 58%),
-        radial-gradient(95% 55% at 80% 65%, rgba(56, 189, 248, 0.25) 0%, transparent 60%),
-        linear-gradient(180deg, #273c4f 0%, #162330 55%, #0c131b 100%);
+        radial-gradient(110% 58% at 24% 10%, rgba(214, 238, 255, 0.40) 0%, transparent 58%),
+        radial-gradient(95% 55% at 82% 66%, rgba(56, 189, 248, 0.28) 0%, transparent 60%),
+        linear-gradient(180deg, #294155 0%, #162432 55%, #0c131c 100%);
     }
     .screen.wp-dune {
       background:
-        radial-gradient(115% 55% at 75% 16%, rgba(255, 158, 88, 0.44) 0%, transparent 58%),
-        radial-gradient(100% 60% at 20% 72%, rgba(190, 75, 95, 0.34) 0%, transparent 60%),
-        linear-gradient(170deg, #3c211d 0%, #20141c 55%, #0d0a10 100%);
+        radial-gradient(112% 54% at 76% 16%, rgba(255, 162, 92, 0.48) 0%, transparent 56%),
+        radial-gradient(100% 58% at 18% 72%, rgba(196, 78, 98, 0.36) 0%, transparent 58%),
+        linear-gradient(170deg, #3e221e 0%, #20141c 55%, #0d0a10 100%);
     }
     .screen.wp-carbon {
       background:
-        radial-gradient(circle at 50% 0%, rgba(255,255,255,0.05), transparent 60%),
-        #0c0d10;
+        radial-gradient(circle at 50% 0%, rgba(255,255,255,0.055), transparent 60%),
+        #0b0c0f;
     }
 
-    /* Status Bar & Dynamic Island */
     .status-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 2px 12px 12px;
+      padding: 2px 12px 16px;
       font-size: 13px;
       font-weight: 600;
-      letter-spacing: -0.2px;
       z-index: 3;
     }
     .island {
-      width: 108px;
-      height: 29px;
+      width: 112px;
+      height: 30px;
       background: #000;
       border-radius: 999px;
     }
-    .status-icons {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 11px;
-    }
 
-    /* Home Screen Grid */
+    /* Spacious Home Grid */
     .widget-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 13px;
+      gap: 15px;
       z-index: 2;
     }
 
-    /* ==========================================================
-       4 AUTHENTIC SURFACE MATERIALS
-       ========================================================== */
     .w-card {
       position: relative;
-      border-radius: 25px;
-      padding: 15px;
+      border-radius: 28px;
+      padding: 18px;
       overflow: hidden;
       transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
     }
     .w-card.span-2 { grid-column: span 2; }
+    .w-card.small-h { min-height: 162px; }
 
-    /* 1. iOS 26 Liquid Glass (Asymmetric Fresnel Specular Rim + Inner Meniscus + Optical Lens) */
+    /* 1. Liquid Glass */
     body[data-style="liquid"] .w-card {
       background: rgba(255, 255, 255, 0.055);
-      backdrop-filter: blur(11px) saturate(185%) brightness(1.06);
-      -webkit-backdrop-filter: blur(11px) saturate(185%) brightness(1.06);
+      backdrop-filter: blur(12px) saturate(190%) brightness(1.06);
+      -webkit-backdrop-filter: blur(12px) saturate(190%) brightness(1.06);
       box-shadow:
-        0 18px 36px rgba(0, 0, 0, 0.22),
-        inset 0 1px 0.5px rgba(255, 255, 255, 0.55),
-        inset 0 -2px 8px rgba(0, 0, 0, 0.16);
+        0 18px 38px rgba(0, 0, 0, 0.22),
+        inset 0 1px 0.5px rgba(255, 255, 255, 0.56),
+        inset 0 -2px 8px rgba(0, 0, 0, 0.14);
     }
     body[data-style="liquid"] .w-card::before {
       content: "";
@@ -217,54 +207,52 @@
       content: "";
       position: absolute;
       inset: 0;
-      background: linear-gradient(140deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.02) 34%, transparent 62%);
+      background: linear-gradient(142deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.02) 34%, transparent 62%);
       pointer-events: none;
     }
 
-    /* 2. Frosted Gaussian Blur (Apple Spatial Material) */
+    /* 2. Frosted Gaussian Blur */
     body[data-style="frosted"] .w-card {
       background: rgba(28, 32, 42, 0.52);
-      backdrop-filter: blur(36px) saturate(195%);
-      -webkit-backdrop-filter: blur(36px) saturate(195%);
+      backdrop-filter: blur(38px) saturate(200%);
+      -webkit-backdrop-filter: blur(38px) saturate(200%);
       border: 1px solid rgba(255, 255, 255, 0.20);
-      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255,255,255,0.18);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255,255,255,0.18);
     }
 
-    /* 3. Google Material Design 3 Expressive */
+    /* 3. Google MD3 */
     body[data-style="md3"] .w-card {
       background: linear-gradient(150deg, #2b2538 0%, #1d1a24 100%);
       border: 1px solid rgba(208, 188, 255, 0.16);
-      border-radius: 30px;
+      border-radius: 32px;
       box-shadow: 0 12px 26px rgba(0, 0, 0, 0.30);
     }
 
-    /* 4. vTimer Classic Matte Dot-Matrix */
-    body[data-style="vtimer"] .w-card {
-      background-color: #111215;
-      background-image: radial-gradient(rgba(255,255,255,0.065) 1px, transparent 1px);
-      background-size: 10px 10px;
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      border-radius: 23px;
-      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.42);
+    /* 4. Pure Dot-Matrix */
+    body[data-style="matrix"] .w-card {
+      background-color: #111216;
+      background-image: radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px);
+      background-size: 12px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 25px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
     }
 
-    /* Editorial Widget Headers */
     .w-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
       position: relative;
       z-index: 2;
     }
     .w-title {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      font-weight: 600;
-      color: rgba(255, 255, 255, 0.76);
-      letter-spacing: 0.2px;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.72);
     }
     .w-title i {
       width: 5.5px;
@@ -275,69 +263,54 @@
     }
     .w-meta {
       font-family: ui-monospace, "SF Mono", Menlo, monospace;
-      font-size: 10px;
-      color: rgba(255, 255, 255, 0.46);
+      font-size: 10.5px;
+      color: rgba(255, 255, 255, 0.44);
     }
-
     .sub-label {
-      font-size: 10px;
+      font-size: 10.5px;
       color: rgba(255,255,255,0.48);
       font-family: ui-monospace, "SF Mono", Menlo, monospace;
     }
 
-    /* Quota Rows */
-    .quota-row { margin-top: 9px; position: relative; z-index: 2; }
-    .quota-row:first-of-type { margin-top: 4px; }
+    .quota-stack { display: flex; flex-direction: column; gap: 15px; position: relative; z-index: 2; }
     .quota-top {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      margin-bottom: 5px;
+      margin-bottom: 6px;
     }
-    .quota-name { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.92); }
-    .quota-sub { font-size: 10px; color: rgba(255,255,255,0.42); margin-left: 6px; font-weight: 400; }
-    .quota-val { font-family: ui-monospace, "SF Mono", monospace; font-size: 11.5px; font-weight: 600; color: #fff; }
-    .quota-rst { font-family: ui-monospace, "SF Mono", monospace; font-size: 9.5px; color: rgba(255,255,255,0.45); margin-right: 8px; }
+    .quota-name { font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,0.92); }
+    .quota-rst { font-family: ui-monospace, monospace; font-size: 10px; color: rgba(255,255,255,0.42); margin-right: 8px; }
+    .quota-val { font-family: ui-monospace, monospace; font-size: 12.5px; font-weight: 600; color: #fff; }
 
-    /* Calendar Compact */
     .cal-wrap {
       display: grid;
       grid-template-columns: repeat(7, 1fr);
-      gap: 2px;
+      gap: 4px 2px;
       text-align: center;
-      font-size: 9px;
-      margin-top: 4px;
+      font-size: 9.5px;
       position: relative;
       z-index: 2;
     }
-    .cal-wrap b { color: rgba(255,255,255,0.38); font-weight: 600; padding-bottom: 2px; }
+    .cal-wrap b { color: rgba(255,255,255,0.36); font-weight: 600; padding-bottom: 3px; }
     .cal-wrap span {
-      height: 17px;
-      line-height: 17px;
+      height: 19px;
+      line-height: 19px;
       border-radius: 50%;
-      color: rgba(255,255,255,0.84);
+      color: rgba(255,255,255,0.86);
       font-variant-numeric: tabular-nums;
     }
-    .cal-wrap span.past { color: rgba(255,255,255,0.30); }
+    .cal-wrap span.past { color: rgba(255,255,255,0.28); }
     .cal-wrap span.today {
       background: var(--accent, #ff453a);
       color: #fff;
       font-weight: 700;
     }
 
-    /* Large App Folder Squircles */
-    .folder-grid-8 {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      margin-top: 6px;
-      position: relative;
-      z-index: 2;
-    }
     .folder-grid-9 {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 13px;
+      gap: 16px;
       margin-top: 8px;
       position: relative;
       z-index: 2;
@@ -346,83 +319,81 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 5px;
-      text-decoration: none;
-      color: rgba(255,255,255,0.80);
-      font-size: 10px;
+      gap: 6px;
+      color: rgba(255,255,255,0.78);
+      font-size: 10.5px;
       cursor: pointer;
     }
     .app-squircle {
-      width: 46px;
-      height: 46px;
-      border-radius: 13px;
+      width: 52px;
+      height: 52px;
+      border-radius: 15px;
       background: rgba(255, 255, 255, 0.085);
       border: 0.9px solid rgba(255, 255, 255, 0.24);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.35);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.34);
       display: grid;
       place-items: center;
-      transition: transform 0.16s ease, background 0.2s ease;
+      transition: transform 0.18s ease, background 0.2s ease;
     }
     body[data-style="md3"] .app-squircle {
-      border-radius: 22px;
+      border-radius: 26px;
       background: rgba(208, 188, 255, 0.16);
       border-color: rgba(208, 188, 255, 0.22);
     }
     .app-item:hover .app-squircle {
-      transform: scale(1.06);
+      transform: translateY(-2px) scale(1.04);
       background: rgba(255, 255, 255, 0.15);
     }
     .app-squircle svg {
-      width: 21px;
-      height: 21px;
+      width: 22px;
+      height: 22px;
       stroke: rgba(255,255,255,0.92);
       fill: none;
-      stroke-width: 1.75;
+      stroke-width: 1.7;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
 
-    /* Flip Card (vTimer Mechanical Split-Flap) */
-    .flip-pair { display: flex; gap: 6px; }
     .flip-box {
       position: relative;
       background: rgba(255,255,255,0.08);
-      border: 0.8px solid rgba(255,255,255,0.18);
-      border-radius: 10px;
-      padding: 5px 9px;
+      border: 0.85px solid rgba(255,255,255,0.18);
+      border-radius: 13px;
+      padding: 8px 14px;
       text-align: center;
-      min-width: 46px;
+      min-width: 58px;
     }
     .flip-box::after {
       content: "";
       position: absolute;
-      left: 0; right: 0; top: 46%;
+      left: 0; right: 0; top: 47%;
       height: 1px;
-      background: rgba(0,0,0,0.36);
+      background: rgba(0,0,0,0.34);
     }
-    .flip-box strong { display: block; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
-    .flip-box small { font-size: 8px; font-family: ui-monospace, monospace; color: var(--accent, #ff453a); font-weight: 700; }
+    .flip-box strong { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .flip-box small { font-size: 8.5px; font-family: ui-monospace, monospace; color: var(--accent, #ff453a); font-weight: 700; }
 
-    /* iOS Bottom Glass Dock */
     .ios-dock {
-      margin-top: 14px;
-      border-radius: 28px;
-      padding: 11px 14px;
+      margin-top: 16px;
+      border-radius: 30px;
+      padding: 12px 16px;
       background: rgba(255,255,255,0.09);
-      backdrop-filter: blur(22px) saturate(180%);
+      backdrop-filter: blur(24px) saturate(185%);
       border: 0.9px solid rgba(255,255,255,0.22);
       display: flex;
       justify-content: space-around;
       z-index: 2;
     }
+    .dock-ic { width: 46px; height: 46px; border-radius: 13px; }
+    .bar-host { width: 100%; height: 11px; position: relative; z-index: 2; }
     canvas { display: block; position: relative; z-index: 2; }
   </style>
 </head>
 <body data-style="liquid">
 
   <div class="header">
-    <h1>KIWI <span class="signal-dot"></span> 时间感知与极透明桌面组件</h1>
-    <p>参照 vTimer 极简点阵工业美学 × iOS 26 光学液态玻璃折射</p>
+    <h1>KIWI <span class="signal-dot"></span> 液态玻璃与点阵桌面组件</h1>
+    <p>极简留白构图 · 光学折射边缘 · 自由切换四大材质风格与时间块形态</p>
   </div>
 
   <div class="control-panel">
@@ -430,14 +401,14 @@
       <button class="pill active" data-style="liquid">Liquid Glass 极透明</button>
       <button class="pill" data-style="frosted">高斯磨砂毛玻璃</button>
       <button class="pill" data-style="md3">Google MD3 动态色</button>
-      <button class="pill" data-style="vtimer">vTimer 经典点阵</button>
+      <button class="pill" data-style="matrix">纯粹点阵极简</button>
     </div>
 
     <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
       <div class="pill-group" id="shapeGroup">
-        <button class="pill active" data-shape="capsule">竖向胶囊块 ||||</button>
-        <button class="pill" data-shape="dot">圆点矩阵 ••••</button>
-        <button class="pill" data-shape="slash">斜线时间块 ////</button>
+        <button class="pill active" data-shape="capsule">竖向胶囊</button>
+        <button class="pill" data-shape="dot">圆点矩阵</button>
+        <button class="pill" data-shape="slash">斜线刻度</button>
       </div>
 
       <div class="pill-group" id="wpGroup">
@@ -450,111 +421,108 @@
   </div>
 
   <div class="stage">
-    <!-- SCREEN 1: Everyday Home Screen (Countdown + Month Matrix, Quota, CPU/RAM, Weather, Calendar) -->
+    <!-- SCREEN 1: Spacious Primary Home Screen -->
     <div class="iphone">
       <div class="screen wp-silk" id="screen1">
         <div>
           <div class="status-bar">
             <span>09:41</span>
             <div class="island"></div>
-            <div class="status-icons"><span>5G</span><span>100%</span></div>
+            <span style="font-size:11.5px;">5G · 100%</span>
           </div>
 
           <div class="widget-grid">
-            <!-- 1. vTimer Medium Countdown + Month Dot Matrix -->
+            <!-- 1. Airy Countdown + Month Bead Matrix -->
             <div class="w-card span-2">
-              <div style="display:flex;gap:16px;align-items:stretch;">
+              <div style="display:flex;gap:22px;align-items:stretch;">
                 <div style="flex:1;display:flex;flex-direction:column;justify-content:space-between;">
-                  <div class="w-head" style="margin-bottom:6px;">
-                    <span class="w-title"><i></i>2027 元旦倒数</span>
+                  <div class="w-head" style="margin-bottom:8px;">
+                    <span class="w-title"><i></i>2027 新年倒数</span>
                   </div>
-                  <div style="display:flex;align-items:baseline;gap:7px;margin:4px 0 8px;">
-                    <canvas class="dm-text" data-text="33" data-dot="3.8" data-gap="1.2"></canvas>
+                  <div style="display:flex;align-items:baseline;gap:8px;margin:4px 0 8px;">
+                    <canvas class="dm-text" data-text="33" data-dot="4.4" data-gap="1.45"></canvas>
                     <span style="font-size:11px;font-weight:700;color:var(--accent,#ff453a);font-family:monospace;">DAYS</span>
-                    <span class="sub-label" style="margin-left:auto;">07:14</span>
                   </div>
-                  <canvas class="time-bar" data-progress="0.91" width="186" height="12"></canvas>
+                  <div class="sub-label">剩余 7 小时 14 分</div>
                 </div>
 
-                <div style="width:112px;display:flex;flex-direction:column;justify-content:space-between;">
-                  <div style="display:flex;justify-content:space-between;font-size:10px;color:rgba(255,255,255,0.55);margin-bottom:4px;">
-                    <span>11月</span><span style="font-family:monospace;color:rgba(255,255,255,0.85);">29/30</span>
+                <div style="width:124px;display:flex;flex-direction:column;justify-content:space-between;">
+                  <div style="display:flex;justify-content:space-between;font-size:10.5px;color:rgba(255,255,255,0.50);margin-bottom:8px;">
+                    <span>11月</span><span style="font-family:monospace;color:rgba(255,255,255,0.84);">29/30</span>
                   </div>
-                  <canvas class="dot-grid" data-total="30" data-active="29" data-cols="7" width="112" height="74"></canvas>
+                  <canvas class="dot-grid" data-total="30" data-active="29" data-cols="6" width="124" height="82"></canvas>
                 </div>
               </div>
             </div>
 
-            <!-- 2. Codex & Antigravity Quota Medium Card -->
+            <!-- 2. Spacious Codex & Antigravity AI Quota -->
             <div class="w-card span-2">
               <div class="w-head">
-                <span class="w-title"><i></i>AI 额度感知</span>
-                <span class="w-meta">5H ROLLING</span>
+                <span class="w-title"><i></i>AI 额度监控</span>
+                <span class="w-meta">5H 窗口</span>
               </div>
-              <div class="quota-row">
-                <div class="quota-top">
-                  <div><span class="quota-name">Antigravity</span><span class="quota-sub">Gemini 4 · Claude</span></div>
-                  <div><span class="quota-rst">02:28 重置</span><span class="quota-val">66%</span></div>
+              <div class="quota-stack">
+                <div>
+                  <div class="quota-top">
+                    <span class="quota-name">Antigravity</span>
+                    <div><span class="quota-rst">02:28</span><span class="quota-val">66%</span></div>
+                  </div>
+                  <div class="bar-host"><canvas class="time-bar" data-progress="0.66"></canvas></div>
                 </div>
-                <canvas class="time-bar" data-progress="0.66" width="304" height="11"></canvas>
-              </div>
-              <div class="quota-row">
-                <div class="quota-top">
-                  <div><span class="quota-name">OpenAI Codex</span><span class="quota-sub">codex-1 · o3</span></div>
-                  <div><span class="quota-rst">03:42 重置</span><span class="quota-val">52%</span></div>
+                <div>
+                  <div class="quota-top">
+                    <span class="quota-name">OpenAI Codex</span>
+                    <div><span class="quota-rst">03:42</span><span class="quota-val">52%</span></div>
+                  </div>
+                  <div class="bar-host"><canvas class="time-bar" data-progress="0.52"></canvas></div>
                 </div>
-                <canvas class="time-bar" data-progress="0.52" width="304" height="11"></canvas>
               </div>
             </div>
 
-            <!-- 3. Precision Chronograph CPU & RAM Small Widget -->
-            <div class="w-card">
-              <div class="w-head">
+            <!-- 3. Small Centered Concentric CPU/RAM Dual Ring (Zero crowding!) -->
+            <div class="w-card small-h">
+              <div class="w-head" style="margin-bottom:6px;">
                 <span class="w-title"><i></i>性能监控</span>
-                <span class="w-meta">35°C</span>
               </div>
-              <div style="display:flex;justify-content:space-around;margin:6px 0 8px;">
-                <canvas class="tick-ring" data-progress="0.24" data-label="24%" data-sub="CPU" width="62" height="62"></canvas>
-                <canvas class="tick-ring" data-progress="0.62" data-label="62%" data-sub="RAM" width="62" height="62"></canvas>
+              <div style="display:grid;place-items:center;margin:2px 0 6px;">
+                <canvas class="dual-ring" data-outer="0.62" data-inner="0.24" data-center="24%" width="78" height="78"></canvas>
               </div>
               <div style="display:flex;justify-content:space-between;" class="sub-label">
-                <span>4.9 / 8.0G</span><span>⚡ 86%</span>
+                <span>CPU 24%</span>
+                <span style="color:var(--accent,#ff453a);">RAM 62%</span>
               </div>
             </div>
 
-            <!-- 4. Dot-Matrix Weather Small Widget -->
-            <div class="w-card">
-              <div class="w-head">
+            <!-- 4. Small Dot-Matrix Weather -->
+            <div class="w-card small-h">
+              <div class="w-head" style="margin-bottom:6px;">
                 <span class="w-title"><i></i>Shanghai</span>
                 <span class="w-meta">多云</span>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 10px;">
-                <canvas class="dm-text" data-text="18°" data-dot="3.9" data-gap="1.25"></canvas>
-                <canvas class="weather-glyph" width="40" height="40"></canvas>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px;">
+                <canvas class="dm-text" data-text="18°" data-dot="4.0" data-gap="1.3"></canvas>
+                <canvas class="weather-glyph" width="38" height="38"></canvas>
               </div>
               <div style="display:flex;justify-content:space-between;" class="sub-label">
-                <span>最高 21°</span><span>最低 12°</span>
+                <span>12°</span><span>21°</span>
               </div>
             </div>
 
-            <!-- 5. Editorial Calendar Medium Widget -->
+            <!-- 5. Spacious Editorial Calendar -->
             <div class="w-card span-2">
-              <div style="display:flex;gap:16px;align-items:center;">
-                <div style="flex:1;">
-                  <div class="w-head" style="margin-bottom:8px;">
+              <div style="display:flex;gap:20px;align-items:center;">
+                <div style="flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+                  <div class="w-head" style="margin-bottom:0;">
                     <span class="w-title"><i></i>2026.11</span>
-                    <span class="w-meta">周日</span>
                   </div>
-                  <canvas class="dm-text" data-text="29" data-dot="4.1" data-gap="1.25"></canvas>
-                  <div style="margin-top:10px;font-size:10.5px;color:rgba(255,255,255,0.82);display:flex;flex-direction:column;gap:4px;">
-                    <div><span style="color:var(--accent,#ff453a);margin-right:5px;">●</span>10:30 Liquid Glass 视觉评审</div>
-                    <div><span style="color:rgba(255,255,255,0.4);margin-right:5px;">●</span>14:00 Antigravity 额度联调</div>
+                  <canvas class="dm-text" data-text="29" data-dot="4.4" data-gap="1.4"></canvas>
+                  <div style="font-size:10.5px;color:rgba(255,255,255,0.76);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    <span style="color:var(--accent,#ff453a);margin-right:6px;">●</span>14:00 额度同步联调
                   </div>
                 </div>
-                <div style="width:152px;">
+                <div style="width:162px;">
                   <div class="cal-wrap">
                     <b>一</b><b>二</b><b>三</b><b>四</b><b>五</b><b>六</b><b>日</b>
-                    <span></span><span></span><span></span><span></span><span></span><span></span><span class="past">1</span>
                     <span class="past">16</span><span class="past">17</span><span class="past">18</span><span class="past">19</span><span class="past">20</span><span class="past">21</span><span class="past">22</span>
                     <span class="past">23</span><span class="past">24</span><span class="past">25</span><span class="past">26</span><span class="past">27</span><span class="past">28</span><span class="today">29</span>
                     <span>30</span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -565,118 +533,85 @@
           </div>
         </div>
 
-        <!-- Bottom Glass Dock -->
         <div class="ios-dock">
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div>
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></div>
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg></div>
         </div>
       </div>
     </div>
 
-    <!-- SCREEN 2: Large 365-Day vTimer Perception Card + Large 3x3 Multi-App Folder -->
+    <!-- SCREEN 2: Large 100-Bead Annual Matrix + Large 3x3 Multi-App Folder -->
     <div class="iphone">
       <div class="screen wp-silk" id="screen2">
         <div>
           <div class="status-bar">
             <span>09:41</span>
             <div class="island"></div>
-            <div class="status-icons"><span>5G</span><span>100%</span></div>
+            <span style="font-size:11.5px;">5G · 100%</span>
           </div>
 
           <div class="widget-grid">
-            <!-- Signature vTimer 365-Day Year Perception Large Widget -->
-            <div class="w-card span-2" style="padding:17px;">
-              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;position:relative;z-index:2;">
-                <div style="display:flex;align-items:baseline;gap:9px;">
-                  <canvas class="dm-text" data-text="2026" data-dot="3.2" data-gap="1.05"></canvas>
-                  <span style="font-size:11.5px;color:rgba(255,255,255,0.5);">年度时间感知</span>
-                </div>
-                <span style="font-family:monospace;font-size:13px;font-weight:700;color:var(--accent,#ff453a);">91.2%</span>
+            <!-- Airy 100-Bead Annual Perception Large Widget -->
+            <div class="w-card span-2" style="padding:20px;gap:18px;">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;position:relative;z-index:2;">
+                <canvas class="dm-text" data-text="2026" data-dot="3.6" data-gap="1.25"></canvas>
+                <span style="font-family:monospace;font-size:14px;font-weight:600;color:var(--accent,#ff453a);">91.2%</span>
               </div>
 
-              <canvas class="dot-grid" data-total="365" data-active="333" data-cols="25" width="300" height="106" style="margin-bottom:13px;"></canvas>
+              <canvas class="dot-grid" data-total="100" data-active="91" data-cols="20" width="302" height="78"></canvas>
 
-              <div style="height:1px;background:rgba(255,255,255,0.09);margin-bottom:12px;"></div>
+              <div style="height:1px;background:rgba(255,255,255,0.08);"></div>
 
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;position:relative;z-index:2;">
+              <div style="display:flex;justify-content:space-between;align-items:center;position:relative;z-index:2;">
                 <div>
-                  <div style="font-size:12.5px;font-weight:600;">距离 2027 新年</div>
-                  <div class="sub-label" style="margin-top:2px;">已度过 333 天 · 珍惜当下每一刻</div>
+                  <div style="font-size:13.5px;font-weight:600;">距离 2027 新年</div>
+                  <div class="sub-label" style="margin-top:4px;">已过 333 天 · 剩 32 天</div>
                 </div>
-                <div class="flip-pair">
-                  <div class="flip-box"><strong>32</strong><small>DAYS</small></div>
-                  <div class="flip-box"><strong>05</strong><small>HRS</small></div>
-                </div>
+                <div class="flip-box"><strong>32</strong><small>DAYS</small></div>
               </div>
 
-              <div style="display:flex;justify-content:space-between;margin-bottom:5px;" class="sub-label">
-                <span>今日 24H 时间块</span><span style="color:#fff;">79%</span>
+              <div>
+                <div style="display:flex;justify-content:space-between;margin-bottom:7px;" class="sub-label">
+                  <span>今日 24H</span><span style="color:#fff;">79%</span>
+                </div>
+                <div class="bar-host"><canvas class="time-bar" data-progress="0.79"></canvas></div>
               </div>
-              <canvas class="time-bar" data-progress="0.79" width="300" height="11"></canvas>
             </div>
 
-            <!-- Large 3x3 Optical Glass App Launcher Folder -->
-            <div class="w-card span-2" style="padding:17px;">
+            <!-- Spacious 3x3 Optical Glass Large App Folder -->
+            <div class="w-card span-2" style="padding:20px;">
               <div class="w-head">
                 <span class="w-title"><i></i>AI & 效率大文件夹</span>
                 <span class="w-meta">9 APPS</span>
               </div>
               <div class="folder-grid-9">
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10H12V2z"/><path d="M12 12 2.1 10.5"/><path d="m12 12 7.5 6.6"/></svg></div>
-                  <span>ChatGPT</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></div>
-                  <span>Claude</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
-                  <span>GitHub</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
-                  <span>Codex CLI</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></div>
-                  <span>快捷指令</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg></div>
-                  <span>Notion</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></div>
-                  <span>微信</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg></div>
-                  <span>扫一扫</span>
-                </div>
-                <div class="app-item">
-                  <div class="app-squircle"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
-                  <span>日历</span>
-                </div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10H12V2z"/><path d="M12 12 2.1 10.5"/></svg></div><span>ChatGPT</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></div><span>Claude</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div><span>GitHub</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div><span>Codex</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></div><span>快捷指令</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div><span>Notion</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></div><span>微信</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg></div><span>扫一扫</span></div>
+                <div class="app-item"><div class="app-squircle"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div><span>日历</span></div>
               </div>
             </div>
           </div>
         </div>
 
         <div class="ios-dock">
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div>
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></div>
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-          <div class="app-squircle"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+          <div class="app-squircle dock-ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg></div>
         </div>
       </div>
     </div>
   </div>
 
   <script>
-    // Authentic 5x7 Circular Dot-Matrix Font Bitmap
     const GLYPHS = {
       '0': [0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
       '1': [0b00100,0b01100,0b00100,0b00100,0b00100,0b00100,0b01110],
@@ -688,9 +623,7 @@
       '7': [0b11111,0b00001,0b00010,0b00100,0b01000,0b01000,0b01000],
       '8': [0b01110,0b10001,0b10001,0b01110,0b10001,0b10001,0b01110],
       '9': [0b01110,0b10001,0b10001,0b01111,0b00001,0b00001,0b01110],
-      '%': [0b11001,0b11010,0b00010,0b00100,0b01000,0b01011,0b10011],
-      '°': [0b01100,0b10010,0b10010,0b01100,0b00000,0b00000,0b00000],
-      ':': [0b00000,0b00000,0b00100,0b00000,0b00100,0b00000,0b00000]
+      '°': [0b01100,0b10010,0b10010,0b01100,0b00000,0b00000,0b00000]
     };
 
     let currentStyle = 'liquid';
@@ -702,8 +635,8 @@
 
     function setupHiDPI(canvas, logicalW, logicalH) {
       const dpr = window.devicePixelRatio || 2;
-      canvas.width = logicalW * dpr;
-      canvas.height = logicalH * dpr;
+      canvas.width = Math.max(1, Math.round(logicalW * dpr));
+      canvas.height = Math.max(1, Math.round(logicalH * dpr));
       canvas.style.width = logicalW + 'px';
       canvas.style.height = logicalH + 'px';
       const ctx = canvas.getContext('2d');
@@ -714,15 +647,15 @@
     function renderDotMatrixTexts() {
       document.querySelectorAll('canvas.dm-text').forEach(cv => {
         const text = cv.dataset.text || '00';
-        const dot = parseFloat(cv.dataset.dot || '3.8');
-        const gap = parseFloat(cv.dataset.gap || '1.2');
+        const dot = parseFloat(cv.dataset.dot || '4.0');
+        const gap = parseFloat(cv.dataset.gap || '1.35');
         const pitch = dot + gap;
-        const charGap = dot * 0.95;
+        const charGap = dot * 1.25;
 
         let totalW = 0;
         const chars = [...text];
         chars.forEach((ch, idx) => {
-          const cols = (ch === '°') ? 4 : (ch === ':' ? 3 : 5);
+          const cols = (ch === '°') ? 4 : 5;
           totalW += cols * dot + (cols - 1) * gap + (idx < chars.length - 1 ? charGap : 0);
         });
         const totalH = 7 * dot + 6 * gap;
@@ -731,18 +664,14 @@
         let x = 0;
         chars.forEach(ch => {
           const rows = GLYPHS[ch] || GLYPHS['0'];
-          const cols = (ch === '°') ? 4 : (ch === ':' ? 3 : 5);
-          const isAccent = (ch === '°' || ch === ':' || ch === '%');
+          const cols = (ch === '°') ? 4 : 5;
+          const isAccent = (ch === '°');
           for (let r = 0; r < 7; r++) {
             for (let c = 0; c < cols; c++) {
               const bit = (rows[r] >> (4 - c)) & 1;
               ctx.beginPath();
               ctx.arc(x + c * pitch + dot / 2, r * pitch + dot / 2, dot / 2, 0, Math.PI * 2);
-              if (bit) {
-                ctx.fillStyle = isAccent ? accentColor() : '#ffffff';
-              } else {
-                ctx.fillStyle = 'rgba(255,255,255,0.07)';
-              }
+              ctx.fillStyle = bit ? (isAccent ? accentColor() : '#ffffff') : 'rgba(255,255,255,0.06)';
               ctx.fill();
             }
           }
@@ -761,8 +690,8 @@
         const ctx = setupHiDPI(cv, w, h);
 
         const rows = Math.ceil(total / cols);
-        const gap = total > 60 ? 3.2 : 5.0;
-        const dot = Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows, 8.0);
+        const gap = total > 60 ? 6.5 : 7.0;
+        const dot = Math.min((w - (cols - 1) * gap) / cols, (h - (rows - 1) * gap) / rows, 8.2);
         const gridW = cols * dot + (cols - 1) * gap;
         const gridH = rows * dot + (rows - 1) * gap;
         const ox = (w - gridW) / 2;
@@ -776,7 +705,7 @@
 
           if (i + 1 === active) {
             ctx.beginPath();
-            ctx.arc(cx, cy, dot * 0.92, 0, Math.PI * 2);
+            ctx.arc(cx, cy, dot * 0.96, 0, Math.PI * 2);
             ctx.fillStyle = currentStyle === 'md3' ? 'rgba(208,188,255,0.28)' : 'rgba(255,69,58,0.28)';
             ctx.fill();
 
@@ -796,14 +725,14 @@
 
     function renderTimeBars() {
       document.querySelectorAll('canvas.time-bar').forEach(cv => {
+        const host = cv.parentElement;
+        const w = Math.max(80, host ? host.clientWidth : 280);
+        const h = 11;
         const progress = parseFloat(cv.dataset.progress || '0.5');
-        const w = parseInt(cv.getAttribute('width'), 10);
-        const h = parseInt(cv.getAttribute('height'), 10);
         const ctx = setupHiDPI(cv, w, h);
 
         if (currentStyle === 'md3') {
-          // Authentic Google MD3 Expressive Track with Gap + Stop Dot
-          const gap = 5;
+          const gap = 5.5;
           const barH = 9;
           const y = (h - barH) / 2;
           const activeW = Math.max(barH, (w - gap) * progress);
@@ -827,9 +756,10 @@
           return;
         }
 
-        const count = Math.max(16, Math.floor(w / 6.2));
+        // Airy rhythm: generous 4.5px gaps so pills breathe instead of looking like barcodes
+        const count = Math.max(14, Math.min(26, Math.floor(w / 10.5)));
         const activeCount = Math.round(progress * count);
-        const gap = 2.6;
+        const gap = 4.6;
         const itemW = (w - (count - 1) * gap) / count;
 
         for (let i = 0; i < count; i++) {
@@ -843,7 +773,7 @@
             ctx.roundRect(x, 0, itemW, h, itemW / 2);
             ctx.fill();
           } else if (currentShape === 'slash') {
-            const slant = 3.0;
+            const slant = 3.2;
             ctx.beginPath();
             ctx.moveTo(x + slant, 0);
             ctx.lineTo(x + itemW + slant, 0);
@@ -852,7 +782,7 @@
             ctx.closePath();
             ctx.fill();
           } else {
-            const r = Math.min(itemW * 0.58, h * 0.45);
+            const r = Math.min(itemW * 0.56, h * 0.42);
             ctx.beginPath();
             ctx.arc(x + itemW / 2, h / 2, r, 0, Math.PI * 2);
             ctx.fill();
@@ -861,55 +791,36 @@
       });
     }
 
-    function renderTickRings() {
-      document.querySelectorAll('canvas.tick-ring').forEach(cv => {
-        const progress = parseFloat(cv.dataset.progress || '0.5');
-        const label = cv.dataset.label || '';
-        const sub = cv.dataset.sub || '';
+    function renderDualRings() {
+      document.querySelectorAll('canvas.dual-ring').forEach(cv => {
+        const outerP = parseFloat(cv.dataset.outer || '0.62');
+        const innerP = parseFloat(cv.dataset.inner || '0.24');
+        const center = cv.dataset.center || '';
         const w = parseInt(cv.getAttribute('width'), 10);
-        const h = parseInt(cv.getAttribute('height'), 10);
-        const ctx = setupHiDPI(cv, w, h);
+        const ctx = setupHiDPI(cv, w, w);
+        const cx = w / 2;
 
-        const cx = w / 2, cy = h / 2;
-        if (currentStyle === 'md3') {
-          ctx.lineWidth = 5.5;
-          ctx.lineCap = 'round';
-          ctx.strokeStyle = 'rgba(208,188,255,0.18)';
-          ctx.beginPath();
-          ctx.arc(cx, cy, w / 2 - 4, 0, Math.PI * 2);
-          ctx.stroke();
+        // Outer Ring (RAM)
+        const r1 = cx - 4;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.beginPath(); ctx.arc(cx, cx, r1, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = accentColor();
+        ctx.beginPath(); ctx.arc(cx, cx, r1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * outerP); ctx.stroke();
 
-          ctx.strokeStyle = '#d0bcff';
-          ctx.beginPath();
-          ctx.arc(cx, cy, w / 2 - 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
-          ctx.stroke();
-        } else {
-          const ticks = 36;
-          const activeTicks = Math.round(progress * ticks);
-          const outerR = w / 2 - 1;
-          const innerR = outerR - 5.2;
-          for (let i = 0; i < ticks; i++) {
-            const ang = -Math.PI / 2 + (i / ticks) * Math.PI * 2;
-            const isHead = (i + 1 === activeTicks);
-            const isLit = (i + 1 < activeTicks);
-            ctx.strokeStyle = isHead ? accentColor() : (isLit ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.14)');
-            ctx.lineWidth = isHead ? 2.1 : 1.45;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(cx + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
-            ctx.lineTo(cx + Math.cos(ang) * outerR, cy + Math.sin(ang) * outerR);
-            ctx.stroke();
-          }
-        }
+        // Inner Ring (CPU)
+        const r2 = cx - 14.5;
+        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.beginPath(); ctx.arc(cx, cx, r2, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.beginPath(); ctx.arc(cx, cx, r2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * innerP); ctx.stroke();
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.font = '600 13.5px -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(label, cx, cy + 1);
-
-        ctx.fillStyle = 'rgba(255,255,255,0.50)';
-        ctx.font = '500 8.5px ui-monospace, monospace';
-        ctx.fillText(sub, cx, cy + 12);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(center, cx, cx + 0.5);
       });
     }
 
@@ -930,14 +841,14 @@
       document.querySelectorAll('canvas.weather-glyph').forEach(cv => {
         const s = parseInt(cv.getAttribute('width'), 10);
         const ctx = setupHiDPI(cv, s, s);
-        const gap = 1.2;
+        const gap = 1.3;
         const dot = (s - 10 * gap) / 11;
         for (let r = 0; r < 11; r++) {
           for (let c = 0; c < 11; c++) {
             const v = matrix[r][c];
             ctx.beginPath();
             ctx.arc(c * (dot + gap) + dot / 2, r * (dot + gap) + dot / 2, dot / 2, 0, Math.PI * 2);
-            ctx.fillStyle = v === 2 ? accentColor() : (v === 1 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.06)');
+            ctx.fillStyle = v === 2 ? accentColor() : (v === 1 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.05)');
             ctx.fill();
           }
         }
@@ -949,7 +860,7 @@
       renderDotMatrixTexts();
       renderDotGrids();
       renderTimeBars();
-      renderTickRings();
+      renderDualRings();
       renderWeatherGlyphs();
     }
 
@@ -978,12 +889,12 @@
         btn.classList.add('active');
         const wp = btn.dataset.wp;
         ['screen1', 'screen2'].forEach(id => {
-          const el = document.getElementById(id);
-          el.className = 'screen ' + wp;
+          document.getElementById(id).className = 'screen ' + wp;
         });
       });
     });
 
+    window.addEventListener('resize', renderAll);
     renderAll();
   </script>
 </body>

@@ -3,7 +3,7 @@ import Foundation
 import EventKit
 #endif
 
-// MARK: - VTimer Time Progress & Calendar Month Matrix Engine
+// MARK: - Time Progress & Calendar Month Matrix Engine
 
 public struct TimeProgressMetrics: Sendable {
     public let yearFraction: Double
@@ -26,7 +26,7 @@ public struct CalendarGridCell: Identifiable, Sendable {
 }
 
 public enum CalendarService {
-    // MARK: - VTimer Year / Month / Week / Day Progress Calculation
+    // MARK: - Year / Month / Week / Day Progress Calculation
 
     public static func computeTimeProgress(for date: Date = Date()) -> TimeProgressMetrics {
         var calendar = Calendar(identifier: .gregorian)

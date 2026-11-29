@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Editorial vTimer × iOS 26 Liquid Glass Home Screen Simulator
+// MARK: - Editorial KIWI Liquid Glass Home Screen Simulator
 
 struct WidgetGalleryView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -193,7 +193,7 @@ struct WidgetGalleryView: View {
 
         return LazyVGrid(columns: cols, spacing: 14) {
             KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
-                VTimerCountdownContentView(event: cd, theme: store.theme, size: .small)
+                CountdownMatrixContentView(event: cd, theme: store.theme, size: .small)
                     .frame(height: 138)
             }
             KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
@@ -225,7 +225,7 @@ struct WidgetGalleryView: View {
 
         return VStack(spacing: 14) {
             KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
-                VTimerCountdownContentView(event: cd, theme: store.theme, size: .medium)
+                CountdownMatrixContentView(event: cd, theme: store.theme, size: .medium)
                     .frame(height: 136)
             }
             KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
@@ -257,7 +257,7 @@ struct WidgetGalleryView: View {
 
         return VStack(spacing: 16) {
             KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 18) {
-                VTimerCountdownContentView(event: cd, theme: store.theme, size: .large)
+                CountdownMatrixContentView(event: cd, theme: store.theme, size: .large)
                     .frame(minHeight: 305)
             }
             KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 18) {
