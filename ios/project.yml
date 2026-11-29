@@ -1,0 +1,64 @@
+name: DuoMatrix
+options:
+  bundleIdPrefix: com.kiwi.duomatrix
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "18.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+
+targets:
+  DuoMatrix:
+    type: application
+    platform: iOS
+    sources:
+      - path: DuoMatrixApp
+      - path: Shared
+    info:
+      path: DuoMatrixApp/Info.plist
+      properties:
+        CFBundleDisplayName: DuoMatrix
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: false
+        NSSupportsFoldableDisplayContinuity: true
+    entitlements:
+      path: DuoMatrixApp/DuoMatrix.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kiwi.duomatrix.shared
+    dependencies:
+      - target: DuoMatrixWidgets
+
+  DuoMatrixWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DuoMatrixWidgets
+      - path: Shared
+    info:
+      path: DuoMatrixWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: DuoMatrix Widgets
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: DuoMatrixWidgets/DuoMatrixWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kiwi.duomatrix.shared
+    settings:
+      base:
+        SKIP_INSTALL: YES

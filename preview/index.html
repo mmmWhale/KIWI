@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DuoMatrix · iPhone Duo Minimal Widget Studio</title>
+  <link rel="stylesheet" href="./styles/base.css" />
+  <link rel="stylesheet" href="./styles/liquid-glass.css" />
+  <link rel="stylesheet" href="./styles/duo-hardware.css" />
+  <link rel="stylesheet" href="./styles/widgets.css" />
+</head>
+<body>
+  <div class="workspace-shell" id="workspaceShell">
+    <!-- Whisper-Quiet Floating Studio Header -->
+    <header class="studio-topbar">
+      <div class="brand-cluster">
+        <span class="brand-matrix-mark" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </span>
+        <span class="brand-title">DuoMatrix</span>
+        <span class="brand-sep"></span>
+        <span class="brand-device-label" id="deviceSpecBadge">iPhone Duo 7.6"</span>
+      </div>
+
+      <!-- Clean Segmented Posture Switcher -->
+      <nav class="posture-segmented" role="tablist" aria-label="屏幕形态">
+        <button class="posture-btn active" data-posture="inner">内屏 7.6"</button>
+        <button class="posture-btn" data-posture="cover">外屏 5.4"</button>
+        <button class="posture-btn" data-posture="lock">锁屏</button>
+        <button class="posture-btn" data-posture="app">应用</button>
+      </nav>
+
+      <!-- Minimal Icon Actions -->
+      <div class="topbar-actions">
+        <button class="ghost-btn" id="btnJiggleMode" title="编辑桌面组件">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span id="jiggleLabel">编辑</span>
+        </button>
+
+        <button class="ghost-btn" id="btnSyncAllQuotas" title="刷新 AI 平台额度">
+          <svg class="sync-icon" id="syncIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span>同步</span>
+        </button>
+
+        <button class="ghost-btn active-toggle" id="btnToggleInspector" title="展开或收起配置面板">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="17" r="2.2" fill="currentColor"/></svg>
+          <span>配置</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Canvas + Sleek Collapsible Inspector Drawer -->
+    <main class="studio-main" id="studioMain">
+      <section class="simulator-stage" id="simulatorStage">
+        <div class="duo-chassis posture-inner" id="duoChassis">
+          <div class="hw-btn hw-action-btn"></div>
+          <div class="hw-btn hw-vol-up"></div>
+          <div class="hw-btn hw-vol-down"></div>
+          <div class="hw-btn hw-power"></div>
+
+          <div class="duo-screen" id="duoScreen">
+            <div class="duo-wallpaper wp-obsidian" id="duoWallpaper"></div>
+            <div class="duo-fold-crease" id="duoFoldCrease"></div>
+
+            <!-- Minimal iOS 27 Status Bar + Dynamic Island -->
+            <div class="ios-statusbar">
+              <div class="sb-left">
+                <span id="statusBarTime">22:10</span>
+              </div>
+
+              <div class="dynamic-island" id="dynamicIsland" title="点击同步 AI 额度">
+                <span class="di-live-dot"></span>
+                <span class="di-text" id="diStatusText">AI 6/6</span>
+              </div>
+
+              <div class="sb-right">
+                <span class="sb-signal">5G</span>
+                <span class="sb-battery"><i id="sbBatteryFill"></i></span>
+              </div>
+            </div>
+
+            <!-- Main Desktop / Lock / App Viewport -->
+            <div class="duo-viewport-content" id="duoViewportContent"></div>
+
+            <!-- Add Widget Floating Pill (Jiggle Mode Only) -->
+            <div class="widget-add-drawer hidden" id="widgetAddDrawer"></div>
+
+            <!-- Expanded Large Folder Overlay -->
+            <div class="folder-modal-backdrop hidden" id="folderModalBackdrop"></div>
+
+            <!-- Minimal Translucent Liquid Glass Dock -->
+            <div class="ios-dock-wrap" id="iosDockWrap">
+              <div class="ios-dock liquid-glass-surface" id="iosDock">
+                <button class="dock-icon" data-launch="DuoMatrix" data-open-app="true" title="DuoMatrix 主应用">
+                  <span class="dock-glyph dock-accent">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="7" cy="7" r="2.2"/><circle cx="17" cy="7" r="2.2"/><circle cx="7" cy="17" r="2.2"/><circle cx="17" cy="17" r="2.2"/><circle cx="12" cy="12" r="2.2"/></svg>
+                  </span>
+                </button>
+                <button class="dock-icon" data-launch="Claude" title="Claude">
+                  <span class="dock-glyph">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+                  </span>
+                </button>
+                <button class="dock-icon" data-launch="ChatGPT" title="ChatGPT">
+                  <span class="dock-glyph">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.8"/></svg>
+                  </span>
+                </button>
+                <button class="dock-icon" data-launch="Safari" title="Safari">
+                  <span class="dock-glyph">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5"/></svg>
+                  </span>
+                </button>
+                <button class="dock-icon inner-only-dock" data-launch="Cursor" title="Cursor">
+                  <span class="dock-glyph">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 8 3 12 7 16"/><polyline points="17 8 21 12 17 16"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+                  </span>
+                </button>
+                <button class="dock-icon inner-only-dock" data-launch="Terminal" title="Terminal">
+                  <span class="dock-glyph">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div class="ios-home-indicator" id="homeIndicator" title="返回桌面"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Minimal Collapsible Configuration Drawer -->
+      <aside class="inspector-panel" id="inspectorPanel">
+        <div class="inspector-tabs" role="tablist">
+          <button class="insp-tab active" data-tab="ai">AI 额度</button>
+          <button class="insp-tab" data-tab="style">玻璃与点阵</button>
+          <button class="insp-tab" data-tab="widgets">组件内容</button>
+        </div>
+
+        <div class="inspector-body" id="inspectorBody"></div>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

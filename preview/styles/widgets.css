@@ -1,0 +1,452 @@
+/* Minimalist Breathing Layouts for All 6 DuoMatrix Widgets */
+
+.desktop-grid {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+/* 7.6" Inner Unfolded Screen: Precision 4-Column Grid fitting all 6 widgets above the fold */
+.desktop-grid.grid-inner {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: 192px 128px 132px 132px;
+  grid-auto-rows: 132px;
+  grid-auto-flow: dense;
+}
+
+/* 5.4" Cover Screen: Airy 2-Column Grid */
+.desktop-grid.grid-cover {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: 192px;
+  grid-auto-rows: 132px;
+}
+
+.widget-card {
+  border-radius: 24px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  position: relative;
+}
+
+.w-span-1x1 { grid-column: span 1; grid-row: span 1; }
+.w-span-2x1 { grid-column: span 2; grid-row: span 1; }
+.w-span-4x1 { grid-column: span 4; grid-row: span 1; }
+.w-span-2x2 { grid-column: span 2; grid-row: span 2; }
+.w-span-4x2 { grid-column: span 4; grid-row: span 2; }
+
+/* Subtle Jiggle Edit Mode */
+@keyframes iosJiggle {
+  0%   { transform: rotate(-0.5deg); }
+  50%  { transform: rotate(0.5deg); }
+  100% { transform: rotate(-0.5deg); }
+}
+
+.jiggle-active .widget-card {
+  animation: iosJiggle 0.3s ease-in-out infinite;
+}
+.jiggle-active .widget-card:nth-child(even) {
+  animation-direction: reverse;
+}
+
+.widget-jiggle-controls {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  gap: 5px;
+  z-index: 20;
+}
+
+.wj-btn {
+  appearance: none;
+  border: 0.8px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 17, 24, 0.78);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.wj-btn.wj-remove {
+  background: rgba(239, 68, 68, 0.84);
+  border-color: transparent;
+}
+
+/* Minimal Typographic Micro-Headers */
+.w-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.w-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--widget-subtext);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.w-meta {
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--widget-subtext);
+}
+
+.w-icon-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--widget-subtext);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.16s, background 0.16s;
+}
+.w-icon-btn:hover {
+  color: var(--widget-text);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.matrix-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* 1. AI Quota Matrix — Compact Zero-Void Hairline Grid */
+.ai-clean-grid {
+  display: grid;
+  flex: 1;
+  margin-top: 8px;
+  gap: 10px 18px;
+  align-content: space-between;
+}
+.ai-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ai-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.ai-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 5px;
+  border-top: 0.75px solid var(--widget-hairline);
+}
+
+.ai-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ai-name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-indicator {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ai-reset {
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--widget-subtext);
+}
+
+/* 2. Countdown + Pure vTimer Dot Field */
+.countdown-layout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 100%;
+}
+
+.countdown-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  min-width: 108px;
+}
+
+.countdown-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-top: 2px;
+}
+
+.countdown-matrix-field {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  cursor: pointer;
+}
+
+/* 3. CPU & Memory — Single Hairline Split */
+.hw-minimal-split {
+  display: grid;
+  grid-template-columns: 1fr 1px 1fr;
+  gap: 14px;
+  align-items: stretch;
+  flex: 1;
+  margin-top: 8px;
+}
+
+.hairline-v {
+  background: var(--widget-hairline);
+}
+
+.hw-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.core-bars-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4.5px;
+}
+
+/* 4. Calendar — Borderless Airy Grid */
+.cal-layout {
+  display: grid;
+  grid-template-columns: 96px 1px 1fr;
+  gap: 14px;
+  height: 100%;
+  align-items: stretch;
+}
+
+.cal-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.cal-event-line {
+  font-size: 10px;
+  color: var(--widget-subtext);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  align-items: center;
+  text-align: center;
+  font-size: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  gap: 0px 1px;
+}
+
+.cal-wd {
+  font-size: 8px;
+  color: var(--widget-subtext);
+  font-weight: 500;
+}
+
+.cal-day {
+  height: 15px;
+  line-height: 15px;
+  border-radius: 99px;
+}
+
+.cal-day.is-today {
+  background: var(--matrix-primary);
+  color: #0b0c10;
+  font-weight: 700;
+}
+
+/* 5. Weather — Clean Open Strip */
+.weather-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.weather-hourly-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 0.75px solid var(--widget-hairline);
+}
+
+.wh-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 9.5px;
+}
+
+.wh-hour {
+  font-size: 8.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--widget-subtext);
+}
+
+/* 6. Large Folder — Unified Frosted Monochrome Squircle Tiles */
+.folder-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 8px;
+  flex: 1;
+  margin-top: 8px;
+  align-content: center;
+}
+
+.folder-tile-btn {
+  appearance: none;
+  border: none;
+  background: none;
+  color: var(--widget-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.folder-squircle {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--widget-text);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s;
+}
+
+.folder-tile-btn:hover .folder-squircle {
+  transform: scale(1.07);
+}
+
+.folder-dot-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--matrix-primary);
+  color: #0b0c10;
+  font-size: 8.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-tile-name {
+  font-size: 10px;
+  color: var(--widget-subtext);
+  max-width: 62px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-mini-2x2 {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+}
+
+.mini-sub-cell {
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--widget-text);
+}
+
+/* Lock Screen Mode */
+.lockscreen-canvas {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 34px;
+  gap: 24px;
+}
+
+.lock-date-line {
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--widget-subtext);
+}
+
+.lock-complications-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+/* Floating Drawers & Folder Overlay */
+.widget-add-drawer {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 76px;
+  z-index: 25;
+  padding: 12px 16px;
+  border-radius: 20px;
+}
+
+.folder-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 28;
+  background: rgba(6, 8, 12, 0.48);
+  backdrop-filter: blur(22px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}

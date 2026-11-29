@@ -1,0 +1,290 @@
+/* Minimal Natural Titanium iPhone Duo Hardware Frame & Serene Wallpapers */
+
+.duo-chassis {
+  position: relative;
+  border-radius: 44px;
+  padding: 10px;
+  background: linear-gradient(155deg, #3e424c 0%, #22252c 42%, #181a20 75%, #343842 100%);
+  box-shadow:
+    0 34px 80px -18px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 0 1px 1px rgba(255, 255, 255, 0.14);
+  transition: width 0.42s cubic-bezier(0.22, 1, 0.36, 1), height 0.42s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.35s ease;
+  user-select: none;
+}
+
+/* 7.6" Inner Unfolded Display */
+.duo-chassis.posture-inner,
+.duo-chassis.posture-app {
+  width: 712px;
+  height: 784px;
+  border-radius: 40px;
+}
+
+/* 5.4" Outer Cover Display */
+.duo-chassis.posture-cover,
+.duo-chassis.posture-lock {
+  width: 372px;
+  height: 760px;
+  border-radius: 46px;
+}
+
+.hw-btn {
+  position: absolute;
+  background: linear-gradient(180deg, #4b505c, #272a32);
+  border-radius: 2px;
+}
+.hw-action-btn { left: -2.5px; top: 112px; width: 2.5px; height: 24px; }
+.hw-vol-up     { left: -2.5px; top: 152px; width: 2.5px; height: 42px; }
+.hw-vol-down   { left: -2.5px; top: 204px; width: 2.5px; height: 42px; }
+.hw-power      { right: -2.5px; top: 170px; width: 2.5px; height: 58px; }
+
+.duo-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 31px;
+  overflow: hidden;
+  background: #0a0c10;
+  display: flex;
+  flex-direction: column;
+  box-shadow: inset 0 0 0 1.5px #000;
+  color: var(--widget-text);
+}
+
+.duo-chassis.posture-cover .duo-screen,
+.duo-chassis.posture-lock .duo-screen {
+  border-radius: 37px;
+}
+
+/* Curated Serene Apple-Style Wallpapers (Let Liquid Glass Shine) */
+.duo-wallpaper {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  transition: background 0.45s ease;
+  z-index: 0;
+}
+
+.wp-obsidian {
+  background:
+    radial-gradient(ellipse 70% 55% at 22% 18%, rgba(76, 98, 148, 0.42) 0%, transparent 65%),
+    radial-gradient(ellipse 65% 55% at 82% 78%, rgba(164, 96, 68, 0.30) 0%, transparent 65%),
+    linear-gradient(168deg, #0d1018 0%, #121622 52%, #0a0c12 100%);
+}
+
+.wp-glacier {
+  background:
+    radial-gradient(circle at 20% 18%, rgba(186, 230, 253, 0.85) 0%, transparent 52%),
+    radial-gradient(circle at 82% 30%, rgba(254, 215, 170, 0.52) 0%, transparent 54%),
+    radial-gradient(circle at 48% 88%, rgba(221, 214, 254, 0.65) 0%, transparent 56%),
+    linear-gradient(170deg, #eff6ff 0%, #f8fafc 55%, #e2e8f0 100%);
+}
+
+.wp-titanium {
+  background:
+    radial-gradient(circle at 30% 20%, rgba(214, 204, 194, 0.24) 0%, transparent 55%),
+    radial-gradient(circle at 75% 75%, rgba(120, 113, 108, 0.28) 0%, transparent 58%),
+    linear-gradient(165deg, #1c1b1a 0%, #262422 48%, #121110 100%);
+}
+
+.wp-indigo {
+  background:
+    radial-gradient(circle at 18% 25%, rgba(56, 189, 248, 0.34) 0%, transparent 52%),
+    radial-gradient(circle at 80% 72%, rgba(99, 102, 241, 0.40) 0%, transparent 55%),
+    linear-gradient(165deg, #090d1c 0%, #0f1730 52%, #070a14 100%);
+}
+
+/* Subtle Optical Crease Line on 7.6" Inner Screen */
+.duo-fold-crease {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 14px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, calc(0.14 * var(--crease-opacity))) 36%,
+    rgba(255, 255, 255, calc(0.09 * var(--crease-opacity))) 50%,
+    rgba(0, 0, 0, calc(0.12 * var(--crease-opacity))) 64%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 5;
+  transition: opacity 0.3s ease;
+}
+
+.duo-chassis.posture-cover .duo-fold-crease,
+.duo-chassis.posture-lock .duo-fold-crease {
+  opacity: 0;
+}
+
+/* Minimal Status Bar & Dynamic Island */
+.ios-statusbar {
+  position: relative;
+  z-index: 15;
+  height: 44px;
+  padding: 10px 24px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.sb-left, .sb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 72px;
+}
+
+.sb-right {
+  justify-content: flex-end;
+  font-size: 11px;
+}
+
+.dynamic-island {
+  height: 25px;
+  min-width: 96px;
+  padding: 0 12px;
+  background: #000;
+  color: rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  transition: min-width 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dynamic-island:hover,
+.dynamic-island.expanded {
+  min-width: 170px;
+}
+
+.di-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--matrix-primary);
+  box-shadow: 0 0 6px var(--matrix-primary);
+}
+
+.di-text {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.sb-battery {
+  width: 21px;
+  height: 10.5px;
+  border: 1.25px solid currentColor;
+  border-radius: 3px;
+  padding: 1.5px;
+  position: relative;
+  display: inline-flex;
+  opacity: 0.88;
+}
+.sb-battery::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: 2.5px;
+  width: 1.5px;
+  height: 3.5px;
+  background: currentColor;
+  border-radius: 0 1px 1px 0;
+}
+.sb-battery i {
+  display: block;
+  height: 100%;
+  width: 84%;
+  background: currentColor;
+  border-radius: 1px;
+}
+
+/* Viewport Body */
+.duo-viewport-content {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 20px 12px;
+}
+.duo-viewport-content::-webkit-scrollbar { width: 0; }
+
+/* Minimal Monochrome Liquid Glass Dock */
+.ios-dock-wrap {
+  position: relative;
+  z-index: 15;
+  padding: 6px 20px 10px;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ios-dock {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 26px;
+}
+
+.duo-chassis.posture-cover .inner-only-dock {
+  display: none;
+}
+
+.dock-icon {
+  appearance: none;
+  border: none;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dock-icon:hover {
+  transform: translateY(-3px) scale(1.06);
+}
+
+.dock-glyph {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--widget-text);
+  background: var(--tile-fill, rgba(255, 255, 255, 0.09));
+  border: 0.75px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0.75px 0 rgba(255, 255, 255, 0.38);
+}
+
+.dock-glyph.dock-accent {
+  color: var(--matrix-primary);
+  border-color: color-mix(in srgb, var(--matrix-primary) 50%, transparent);
+}
+
+.ios-home-indicator {
+  position: relative;
+  z-index: 15;
+  width: 120px;
+  height: 4px;
+  border-radius: 99px;
+  background: currentColor;
+  opacity: 0.35;
+  margin: 0 auto 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
