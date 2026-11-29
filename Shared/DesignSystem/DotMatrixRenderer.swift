@@ -305,110 +305,118 @@ public struct KIWIFlipCard: View {
     }
 }
 
-// MARK: - 11x11 Luminous Dot-Matrix Weather Icon
+// MARK: - 7x9 Luminous Dot-Matrix Weather Icon (Matches Exact 7-Row Font Dot Pitch!)
 
 public struct DotMatrixWeatherGlyph: View {
     public var condition: KIWIWeatherCondition
     public var accentColor: Color
-    public var size: CGFloat
+    public var dotSize: CGFloat
+    public var dotSpacing: CGFloat
 
-    public init(condition: KIWIWeatherCondition, accentColor: Color, size: CGFloat = 36) {
+    public init(
+        condition: KIWIWeatherCondition,
+        accentColor: Color,
+        dotSize: CGFloat = KIWIDesignTokens.stdDotSize,
+        dotSpacing: CGFloat = KIWIDesignTokens.stdDotGap
+    ) {
         self.condition = condition
         self.accentColor = accentColor
-        self.size = size
+        self.dotSize = dotSize
+        self.dotSpacing = dotSpacing
     }
 
+    /// Legacy convenience initializer mapping overall size to unified 7-row dotSize/dotSpacing
+    public init(condition: KIWIWeatherCondition, accentColor: Color, size: CGFloat) {
+        self.condition = condition
+        self.accentColor = accentColor
+        if size <= 36 {
+            self.dotSize = KIWIDesignTokens.compactDotSize
+            self.dotSpacing = KIWIDesignTokens.compactDotGap
+        } else {
+            self.dotSize = KIWIDesignTokens.stdDotSize
+            self.dotSpacing = KIWIDesignTokens.stdDotGap
+        }
+    }
+
+    /// 7 rows × 9 cols so every weather pixel has the EXACT SAME diameter & pitch as 5x7 DotMatrixText!
     private var colorGrid: [[Int]] {
         switch condition {
         case .clearDay:
             return [
-                [0,0,0,0,0,2,0,0,0,0,0],
-                [0,2,0,0,0,2,0,0,0,2,0],
-                [0,0,2,0,2,2,2,0,2,0,0],
-                [0,0,0,2,2,2,2,2,0,0,0],
-                [0,0,2,2,2,2,2,2,2,0,0],
-                [2,2,2,2,2,2,2,2,2,2,2],
-                [0,0,2,2,2,2,2,2,2,0,0],
-                [0,0,0,2,2,2,2,2,0,0,0],
-                [0,0,2,0,2,2,2,0,2,0,0],
-                [0,2,0,0,0,2,0,0,0,2,0],
-                [0,0,0,0,0,2,0,0,0,0,0]
+                [0,0,2,0,2,0,2,0,0],
+                [0,0,0,2,2,2,0,0,0],
+                [2,0,2,2,2,2,2,0,2],
+                [0,2,2,2,2,2,2,2,0],
+                [2,0,2,2,2,2,2,0,2],
+                [0,0,0,2,2,2,0,0,0],
+                [0,0,2,0,2,0,2,0,0]
             ]
         case .partlyCloudy:
             return [
-                [0,0,0,0,0,0,2,0,2,0,0],
-                [0,0,0,0,0,2,2,2,0,0,0],
-                [0,0,0,1,1,1,2,2,2,2,0],
-                [0,0,1,1,1,1,1,2,2,0,0],
-                [0,1,1,1,1,1,1,1,1,0,0],
-                [1,1,1,1,1,1,1,1,1,1,0],
-                [1,1,1,1,1,1,1,1,1,1,1],
-                [0,1,1,1,1,1,1,1,1,1,0],
-                [0,0,0,0,0,0,0,0,0,0,0],
-                [0,0,0,0,0,0,0,0,0,0,0],
-                [0,0,0,0,0,0,0,0,0,0,0]
+                [0,0,0,0,0,2,0,2,0],
+                [0,0,1,1,0,2,2,2,0],
+                [0,1,1,1,1,1,2,2,0],
+                [1,1,1,1,1,1,1,0,0],
+                [1,1,1,1,1,1,1,1,0],
+                [0,1,1,1,1,1,1,0,0],
+                [0,0,0,0,0,0,0,0,0]
             ]
         case .rain, .thunderstorm:
-            let drop = (condition == .thunderstorm) ? 2 : 1
+            let d = (condition == .thunderstorm) ? 2 : 1
             return [
-                [0,0,0,1,1,1,1,0,0,0,0],
-                [0,0,1,1,1,1,1,1,1,0,0],
-                [0,1,1,1,1,1,1,1,1,1,0],
-                [1,1,1,1,1,1,1,1,1,1,1],
-                [0,1,1,1,1,1,1,1,1,1,0],
-                [0,0,0,0,0,0,0,0,0,0,0],
-                [0,0,drop,0,0,drop,0,0,drop,0,0],
-                [0,drop,0,0,drop,0,0,drop,0,0,0],
-                [0,0,0,drop,0,0,drop,0,0,0,0],
-                [0,0,drop,0,0,drop,0,0,0,0,0],
-                [0,0,0,0,0,0,0,0,0,0,0]
+                [0,0,1,1,1,1,0,0,0],
+                [0,1,1,1,1,1,1,0,0],
+                [1,1,1,1,1,1,1,1,0],
+                [0,1,1,1,1,1,1,0,0],
+                [0,0,0,0,0,0,0,0,0],
+                [0,d,0,0,d,0,0,d,0],
+                [d,0,0,d,0,0,d,0,0]
             ]
         default:
             return [
-                [0,0,0,0,1,1,1,0,0,0,0],
-                [0,0,1,1,1,1,1,1,0,0,0],
-                [0,1,1,1,1,1,1,1,1,0,0],
-                [1,1,1,1,1,1,1,1,1,1,0],
-                [1,1,1,1,1,1,1,1,1,1,1],
-                [0,1,1,1,1,1,1,1,1,1,0],
-                [0,0,0,0,0,0,0,0,0,0,0],
-                [0,0,1,1,1,1,1,1,1,0,0],
-                [0,0,0,0,0,0,0,0,0,0,0],
-                [0,0,0,1,1,1,1,1,0,0,0],
-                [0,0,0,0,0,0,0,0,0,0,0]
+                [0,0,0,1,1,1,0,0,0],
+                [0,0,1,1,1,1,1,0,0],
+                [0,1,1,1,1,1,1,1,0],
+                [1,1,1,1,1,1,1,1,1],
+                [0,1,1,1,1,1,1,1,0],
+                [0,0,0,0,0,0,0,0,0],
+                [0,0,1,1,1,1,1,0,0]
             ]
         }
     }
 
     public var body: some View {
         let matrix = colorGrid
-        let spacing: CGFloat = max(1.2, size * 0.036)
-        let dot = (size - 10 * spacing) / 11.0
+        let rows = 7
+        let cols = 9
+        let pitch = dotSize + dotSpacing
+        let totalW = CGFloat(cols) * dotSize + CGFloat(cols - 1) * dotSpacing
+        let totalH = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
 
         Canvas { context, _ in
-            for r in 0..<11 {
-                for c in 0..<11 {
+            for r in 0..<rows {
+                for c in 0..<cols {
                     let cell = matrix[r][c]
                     let rect = CGRect(
-                        x: CGFloat(c) * (dot + spacing),
-                        y: CGFloat(r) * (dot + spacing),
-                        width: dot,
-                        height: dot
+                        x: CGFloat(c) * pitch,
+                        y: CGFloat(r) * pitch,
+                        width: dotSize,
+                        height: dotSize
                     )
                     let circle = Circle().path(in: rect)
                     if cell == 2 {
-                        let halo = rect.insetBy(dx: -dot * 0.45, dy: -dot * 0.45)
+                        let halo = rect.insetBy(dx: -dotSize * 0.45, dy: -dotSize * 0.45)
                         context.fill(Circle().path(in: halo), with: .color(accentColor.opacity(0.28)))
                         context.fill(circle, with: .color(accentColor))
                     } else if cell == 1 {
                         context.fill(circle, with: .color(.white.opacity(0.95)))
                     } else {
-                        context.fill(circle, with: .color(.white.opacity(0.05)))
+                        context.fill(circle, with: .color(.white.opacity(0.065)))
                     }
                 }
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: totalW, height: totalH)
         .shadow(color: accentColor.opacity(0.28), radius: 5)
     }
 }

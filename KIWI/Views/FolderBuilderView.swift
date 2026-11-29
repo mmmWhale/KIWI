@@ -18,7 +18,7 @@ struct FolderBuilderView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("大文件夹 · 独立设置")
-                            .font(.system(size: 21, weight: .bold, design: .rounded))
+                            .font(KIWIDesignTokens.pageTitleFont)
                             .foregroundStyle(.white)
                         Text("每个大文件夹可单独配置材质风格、极透明度、圆角曲率与应用列表")
                             .font(.system(size: 12))

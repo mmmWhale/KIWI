@@ -11,8 +11,8 @@ struct CountdownAndToolsView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
-                Text("组件数据工坊 · TOOLS")
-                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                Text("组件数据工坊")
+                    .font(KIWIDesignTokens.pageTitleFont)
                     .foregroundStyle(.white)
 
                 // 1. Live Hardware Telemetry Card

@@ -9,7 +9,7 @@ struct StyleStudioView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("透明折射与点阵辉光调校")
-                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                    .font(KIWIDesignTokens.pageTitleFont)
                     .foregroundStyle(.white)
 
                 // Live Specimen Card Showcasing Phosphor Glow + 2D Dot Matrix

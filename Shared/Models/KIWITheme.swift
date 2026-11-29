@@ -196,6 +196,38 @@ public enum iPhoneDuoPosture: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
+// MARK: - Unified Design Tokens (1:1 Matched Dot-Matrix Pitch & Strict Typography Scale)
+
+public enum KIWIDesignTokens {
+    // Standard / Medium-Large Card Matrix Grid (7 rows shared by Font & Rectangular Matrix!)
+    public static let matrixRows: Int = 7
+    public static let stdDotSize: CGFloat = 4.0
+    public static let stdDotGap: CGFloat = 1.5
+    public static let stdMatrixHeight: CGFloat = CGFloat(matrixRows) * stdDotSize + CGFloat(matrixRows - 1) * stdDotGap // 37.0pt
+
+    // Small Card Matrix Grid (7 rows shared by Font & Small Rectangular Matrix / Weather Glyph!)
+    public static let compactDotSize: CGFloat = 3.5
+    public static let compactDotGap: CGFloat = 1.3
+    public static let compactMatrixHeight: CGFloat = CGFloat(matrixRows) * compactDotSize + CGFloat(matrixRows - 1) * compactDotGap // 32.3pt
+
+    // Strict Unified Font Sizes Across All Cards & Views
+    public static let pageTitleFont: Font = .system(size: 20, weight: .bold, design: .rounded)
+    public static let sectionTitleFont: Font = .system(size: 14, weight: .semibold, design: .rounded)
+    public static let pillFont: Font = .system(size: 12, weight: .medium, design: .rounded)
+    public static let pillActiveFont: Font = .system(size: 12, weight: .semibold, design: .rounded)
+
+    // Inside Every Widget Card:
+    public static let cardTitleFont: Font = .system(size: 13, weight: .semibold, design: .rounded)
+    public static let cardTrailingLabelFont: Font = .system(size: 12, weight: .medium, design: .rounded)
+    public static let cardTrailingValueFont: Font = .system(size: 12, weight: .semibold, design: .monospaced)
+    public static let cardCaptionFont: Font = .system(size: 11, weight: .medium, design: .monospaced)
+    public static let appLabelFont: Font = .system(size: 11, weight: .medium, design: .rounded)
+
+    public static let cardPadding: CGFloat = 20
+    public static let smallCardPadding: CGFloat = 16
+    public static let cardCornerRadius: CGFloat = 28
+}
+
 // MARK: - Global Theme Configuration
 
 public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {

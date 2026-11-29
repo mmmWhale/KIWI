@@ -117,9 +117,9 @@ struct WidgetGalleryView: View {
     // MARK: - Reusable Minimalist Cards
 
     private func standalonePlatformCard(account: AIQuotaAccount) -> some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 20) {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
             SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
-                .frame(height: 98)
+                .frame(height: 106)
         }
     }
 
@@ -127,20 +127,20 @@ struct WidgetGalleryView: View {
         let folder = store.folders.first ?? KIWIStore.defaultSnapshot().folders[0]
         let folderTheme = folder.resolvedTheme(fallback: store.theme)
 
-        return KIWISurfaceCard(theme: folderTheme, cornerRadius: 30, padding: 18) {
+        return KIWISurfaceCard(theme: folderTheme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
             LargeFolderContentView(folder: folder, theme: store.theme, size: .large)
         }
     }
 
     private var minimalUtilityPair: some View {
         HStack(spacing: 14) {
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
                 SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
-                    .frame(height: 140)
+                    .frame(height: 118)
             }
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
                 WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
-                    .frame(height: 140)
+                    .frame(height: 118)
             }
         }
     }
@@ -216,7 +216,7 @@ struct WidgetGalleryView: View {
                                 Image(systemName: pos.symbolName)
                                     .font(.system(size: 11))
                                 Text(pos.displayName)
-                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                    .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6.5)
@@ -240,7 +240,7 @@ struct WidgetGalleryView: View {
                             }
                         } label: {
                             Text(style.shortName)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 6.5)
                                 .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.06)))

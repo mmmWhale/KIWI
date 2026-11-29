@@ -13,10 +13,10 @@ struct QuotaConfigView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("独立平台额度控件")
-                            .font(.system(size: 21, weight: .bold, design: .rounded))
+                            .font(KIWIDesignTokens.pageTitleFont)
                             .foregroundStyle(.white)
                         Text("开启的平台将作为独立卡片显示在主页，也可在桌面单独添加对应平台小组件")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.56))
                     }
                     Spacer()

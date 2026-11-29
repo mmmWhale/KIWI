@@ -20,6 +20,7 @@ import base64
 import concurrent.futures
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -30,23 +31,29 @@ WORKSPACE = Path(__file__).resolve().parent.parent
 def gh_api(method: str, path: str, token: str, payload: dict | None = None) -> tuple[int, dict]:
     url = f"https://api.github.com{path}"
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=body, method=method)
-    req.add_header("Accept", "application/vnd.github+json")
-    req.add_header("Authorization", f"Bearer {token}")
-    req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    req.add_header("User-Agent", "KIWI-GitHub-Sync")
-    if body is not None:
-        req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8")
-            return resp.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as exc:
-        err = exc.read().decode("utf-8", errors="ignore")
+    for attempt in range(4):
+        req = urllib.request.Request(url, data=body, method=method)
+        req.add_header("Accept", "application/vnd.github+json")
+        req.add_header("Authorization", f"Bearer {token}")
+        req.add_header("X-GitHub-Api-Version", "2022-11-28")
+        req.add_header("User-Agent", "KIWI-GitHub-Sync")
+        if body is not None:
+            req.add_header("Content-Type", "application/json")
         try:
-            return exc.code, json.loads(err)
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, (json.loads(raw) if raw else {})
+        except urllib.error.HTTPError as exc:
+            err = exc.read().decode("utf-8", errors="ignore")
+            try:
+                return exc.code, json.loads(err)
+            except Exception:
+                return exc.code, {"message": err}
         except Exception:
-            return exc.code, {"message": err}
+            if attempt == 3:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+    return 500, {}
 
 
 def main() -> None:
@@ -82,7 +89,7 @@ def main() -> None:
             "sha": resp["sha"],
         }
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         tree_entries = sorted(pool.map(upload_blob, files), key=lambda x: x["path"])
 
     t_code, t_resp = gh_api("POST", f"/repos/{args.owner}/{args.repo}/git/trees", args.token, {"tree": tree_entries})
@@ -94,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "feat: standalone minimalist AI platform widgets (5H glow % + weekly rectangular dot matrix) & iPhone Duo 3-posture foldable support",
+            "message": "style(ui): lock 1:1 7-row dot-matrix pitch between digits and rectangular matrices & unify all typography scales",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

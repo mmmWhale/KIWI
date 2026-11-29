@@ -269,40 +269,61 @@ public struct KIWIWidgetBackgroundView: View {
     }
 }
 
-// MARK: - Luminous Minimalist Header
+// MARK: - Unified Minimalist Card Header (Identical Typography Across Every Card)
 
 public struct KIWIHeaderBadge: View {
     public var title: String
     public var icon: String
     public var theme: KIWIThemeConfiguration
+    public var trailingLabel: String?
     public var trailingText: String?
+    public var dotColorOverride: Color?
 
-    public init(title: String, icon: String, theme: KIWIThemeConfiguration, trailingText: String? = nil) {
+    public init(
+        title: String,
+        icon: String = "circle.fill",
+        theme: KIWIThemeConfiguration,
+        trailingLabel: String? = nil,
+        trailingText: String? = nil,
+        dotColorOverride: Color? = nil
+    ) {
         self.title = title
         self.icon = icon
         self.theme = theme
+        self.trailingLabel = trailingLabel
         self.trailingText = trailingText
+        self.dotColorOverride = dotColorOverride
     }
 
     public var body: some View {
-        HStack(spacing: 7) {
+        let dotCol = dotColorOverride ?? theme.accent.primaryColor
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
             Circle()
-                .fill(theme.accent.primaryColor)
-                .frame(width: 5.5, height: 5.5)
-                .shadow(color: theme.accent.primaryColor.opacity(0.65), radius: 4)
+                .fill(dotCol)
+                .frame(width: 6, height: 6)
+                .shadow(color: dotCol.opacity(0.70), radius: 4)
+                .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.bottom] - 2 }
 
             Text(title)
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                .tracking(0.2)
-                .foregroundStyle(.white.opacity(0.76))
+                .font(KIWIDesignTokens.cardTitleFont)
+                .foregroundStyle(.white.opacity(0.90))
                 .lineLimit(1)
 
             Spacer(minLength: 6)
 
-            if let trailingText {
-                Text(trailingText)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.48))
+            if trailingLabel != nil || trailingText != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if let trailingLabel {
+                        Text(trailingLabel)
+                            .font(KIWIDesignTokens.cardTrailingLabelFont)
+                            .foregroundStyle(.white.opacity(0.54))
+                    }
+                    if let trailingText {
+                        Text(trailingText)
+                            .font(KIWIDesignTokens.cardTrailingValueFont)
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                }
             }
         }
     }
