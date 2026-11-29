@@ -167,20 +167,31 @@ public enum KIWIAccentPreset: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
-// MARK: - iPhone Duo Screen Posture Simulation / Adaptation Mode
+// MARK: - iPhone Duo Foldable Posture Modes (Outer 5.4" · Unfolded 7.6" Book · 90° Tabletop Flex)
 
 public enum iPhoneDuoPosture: String, Codable, CaseIterable, Identifiable, Sendable {
     case auto = "auto"
-    case unfoldedInner = "unfoldedInner"   // 7.6-inch Dual-Pane Book Canvas
-    case foldedOuter = "foldedOuter"       // 5.4-inch Outer Compact Screen
+    case unfoldedInner = "unfoldedInner"   // 7.6-inch Unfolded Dual-Pane Book Canvas
+    case foldedOuter = "foldedOuter"       // 5.4-inch Folded Compact Outer Screen
+    case tabletopFlex = "tabletopFlex"     // 90°-120° Half-Folded Desk Stand (Upper HUD + Lower Touch Deck)
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .auto: return "自动感知开合"
+        case .auto: return "自动感知形态"
         case .unfoldedInner: return "7.6″ 展开双屏"
-        case .foldedOuter: return "5.4″ 外屏紧凑"
+        case .foldedOuter: return "5.4″ 闭合外屏"
+        case .tabletopFlex: return "悬停支架态"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .auto: return "sparkles.rectangle.stack"
+        case .unfoldedInner: return "rectangle.split.2x1.fill"
+        case .foldedOuter: return "iphone"
+        case .tabletopFlex: return "laptopcomputer"
         }
     }
 }

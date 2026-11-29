@@ -6,13 +6,14 @@
 
 ## 核心设计亮点
 
-### 1. 专为 iPhone Duo 双屏形态与 iOS 27 SDK 打造
-- **展开态 7.6″ 内屏适配**：自动切换至 iOS 27 规范的左侧悬浮液态玻璃侧边导航栏（Side-Rail Dock）与双页分屏画布（左屏聚焦 5H/周额度主控台，右屏呈现独立大文件夹与硬件/气象矩阵），并原生支持 `.systemExtraLarge` 超宽幅桌面小组件。
-- **闭合态 5.4″ 外屏适配**：自动收拢为单手友好的紧凑流光底栏与垂直卡片流。
-- **iOS 27 原生材质**：编译目标升级至 Xcode 27 / Swift 6（支持 `#available(iOS 26.0, *)` 原生 `.glassEffect(.clear)` 硬件加速折射，并向下兼容 iOS 17+）。
+### 1. 专为 iPhone Duo 折叠屏多形态与 iOS 27 SDK 打造
+- **展开态 7.6″ 双屏模式 (`unfoldedBook`)**：自动切换至 iOS 27 左侧悬浮液态玻璃导航栏（Side-Rail Dock）与避让中轴折痕的双页书本画布，并支持 `.systemExtraLarge` 超宽幅小组件。
+- **悬停支架态 90°–120° 模式 (`tabletopFlex`)**：半折叠立于桌面时，上屏呈现横向并排的各 AI 平台常亮看板，中轴留出折痕安全带，下屏化为触控快捷大文件夹底座。
+- **闭合态 5.4″ 外屏模式 (`foldedOuter`)**：自动收拢为单手友好的紧凑流光底栏与单列极简卡片流。
 
-### 2. 首页核心聚焦：5H 滚动额度 + 7D 周额度双窗口监控
-- 针对 **Antigravity**、**OpenAI Codex**、**Claude Code**、**Cursor** 等平台，同时追踪 **5H 实时窗口余量/重置倒计时** 与 **7D 周额度余量/周重置时间**，支持双窗口同屏对比、桌面一键交互刷新及 `Scripts/kiwi_quota_bridge.py` 局域网实时同步。
+### 2. 各 AI 平台独立极简控件（左侧辉光 5H 用量 + 右侧圆点矩形周用量）
+- **独立桌面小组件与主页分卡显示**：内置独立的 **Antigravity 额度组件 (`KIWIAntigravityWidget`)**、**OpenAI Codex 额度组件 (`KIWICodexWidget`)**、**Claude Code 额度组件 (`KIWIClaudeWidget`)** 及自选平台组件（Cursor / OpenRouter / DeepSeek），主页同样将每个开启的平台渲染为独立简洁卡片。
+- **极简双维视觉构图**：每张平台卡片左侧以三层荧光辉光点阵数字展示 **`5H 用量 x%`**，右侧上方显示 **`周用 y%`**，下方配以整齐的 **`4×10` 圆点矩形点阵**。
 
 ### 3. 辉光点阵数字 & 真正的多行二维圆点矩阵
 - **三层荧光辉光数字 (`DotMatrixText`)**：每个点阵像素均由外层宽幅荧光散射晕（Outer Bloom）、内层日冕光环（Inner Corona）与高亮度纯白核心组成，支持 0%–100% 辉光强度无级调节。

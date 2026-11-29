@@ -94,7 +94,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "feat: tailor KIWI for iPhone Duo & iOS 27 SDK with 5H/weekly quotas, glowing dot-matrix, 2D matrices, and independent folder styles",
+            "message": "feat: standalone minimalist AI platform widgets (5H glow % + weekly rectangular dot matrix) & iPhone Duo 3-posture foldable support",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

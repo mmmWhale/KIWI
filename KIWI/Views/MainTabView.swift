@@ -1,59 +1,77 @@
 import SwiftUI
 
 enum KIWITab: String, CaseIterable, Identifiable {
-    case gallery = "额度首页"
+    case gallery = "主页"
     case folders = "大文件夹"
-    case quota = "额度配置"
+    case quota = "平台控件"
     case studio = "透明与辉光"
-    case tools = "时间与硬件"
+    case tools = "工具"
 
     var id: String { rawValue }
 
     var symbol: String {
         switch self {
-        case .gallery: return "sparkles.rectangle.stack.fill"
+        case .gallery: return "square.grid.2x2.fill"
         case .folders: return "square.grid.3x3.fill"
-        case .quota: return "chart.bar.doc.horizontal.fill"
+        case .quota: return "cpu.fill"
         case .studio: return "drop.halffull"
-        case .tools: return "cpu"
+        case .tools: return "clock.fill"
         }
     }
 }
 
-// MARK: - iPhone Duo Adaptive Root Shell
-// Automatically shifts between:
-// - Unfolded 7.6" Inner Display: iOS 27 Side-Rail Liquid Glass Dock + Dual-Pane Book Workspace
-// - Folded 5.4" Outer Display: Compact Floating Bottom Glass Capsule
+/// Resolved physical display mode for iPhone Duo
+enum ResolvedDuoFormFactor: Equatable {
+    case foldedOuter       // 5.4" Compact Outer Display
+    case unfoldedBook      // 7.6" Unfolded Dual-Page Inner Canvas (Vertical Hinge)
+    case tabletopFlex      // Half-Folded Desk Stand Mode (Horizontal Hinge: Upper HUD + Lower Touch Deck)
+}
 
 struct MainTabView: View {
     @EnvironmentObject private var store: KIWIStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     @State private var selectedTab: KIWITab = .gallery
     @State private var selectedWallpaperIndex: Int = 0
 
     var body: some View {
         GeometryReader { geo in
-            let isUnfoldedCanvas = resolveUnfoldedState(width: geo.size.width)
+            let formFactor = resolveFormFactor(size: geo.size)
 
             ZStack {
                 SimulatedHomeWallpaper(presetIndex: selectedWallpaperIndex, accent: store.theme.accent.primaryColor)
                     .ignoresSafeArea()
 
-                if isUnfoldedCanvas {
+                switch formFactor {
+                case .unfoldedBook:
                     HStack(spacing: 0) {
                         duoSideRail
                             .padding(.leading, 14)
                             .padding(.vertical, 16)
 
-                        activePage(isUnfolded: true)
+                        activePage(formFactor: .unfoldedBook)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                } else {
+
+                case .tabletopFlex:
+                    // In 90° Tabletop Flex mode, navigation sits cleanly in the lower touch deck
                     ZStack(alignment: .bottom) {
-                        activePage(isUnfolded: false)
+                        activePage(formFactor: .tabletopFlex)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         compactBottomDock
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 6)
+                    }
+
+                case .foldedOuter:
+                    ZStack(alignment: .bottom) {
+                        activePage(formFactor: .foldedOuter)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        compactBottomDock
+                            .padding(.horizontal, 16)
                             .padding(.bottom, 6)
                     }
                 }
@@ -61,19 +79,34 @@ struct MainTabView: View {
         }
     }
 
-    private func resolveUnfoldedState(width: CGFloat) -> Bool {
+    private func resolveFormFactor(size: CGSize) -> ResolvedDuoFormFactor {
         switch store.theme.duoPosture {
-        case .auto: return width >= 600
-        case .unfoldedInner: return true
-        case .foldedOuter: return false
+        case .foldedOuter:
+            return .foldedOuter
+        case .unfoldedInner:
+            return .unfoldedBook
+        case .tabletopFlex:
+            return .tabletopFlex
+        case .auto:
+            // Automatic foldable posture detection from geometry & size classes:
+            // 1. Wide landscape / half-folded aspect -> Tabletop Flex
+            if verticalSizeClass == .compact && size.width >= 560 {
+                return .tabletopFlex
+            }
+            // 2. Unfolded 7.6" book inner display -> Unfolded Dual-Pane Book
+            if horizontalSizeClass == .regular || size.width >= 600 {
+                return .unfoldedBook
+            }
+            // 3. Folded 5.4" outer display -> Compact Outer
+            return .foldedOuter
         }
     }
 
     @ViewBuilder
-    private func activePage(isUnfolded: Bool) -> some View {
+    private func activePage(formFactor: ResolvedDuoFormFactor) -> some View {
         switch selectedTab {
         case .gallery:
-            WidgetGalleryView(wallpaperIndex: $selectedWallpaperIndex, isUnfoldedDuo: isUnfolded)
+            WidgetGalleryView(wallpaperIndex: $selectedWallpaperIndex, formFactor: formFactor)
         case .folders:
             FolderBuilderView()
         case .quota:
@@ -85,7 +118,6 @@ struct MainTabView: View {
         }
     }
 
-    /// iOS 27 iPhone Duo Unfolded Side-Rail Glass Navigation
     private var duoSideRail: some View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 8) {
             VStack(spacing: 12) {
@@ -98,12 +130,12 @@ struct MainTabView: View {
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: tab.symbol)
-                                .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
+                                .font(.system(size: 15.5, weight: isSelected ? .semibold : .regular))
                             Text(tab.rawValue)
                                 .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
                         }
-                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.55))
-                        .frame(width: 58, height: 54)
+                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.52))
+                        .frame(width: 56, height: 52)
                         .background(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(isSelected ? Color.white.opacity(0.12) : Color.clear)
@@ -115,7 +147,6 @@ struct MainTabView: View {
         }
     }
 
-    /// Folded 5.4" Outer Display Floating Bottom Glass Capsule
     private var compactBottomDock: some View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 7) {
             HStack(spacing: 4) {
@@ -132,7 +163,7 @@ struct MainTabView: View {
                             Text(tab.rawValue)
                                 .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
                         }
-                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.52))
+                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.50))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(

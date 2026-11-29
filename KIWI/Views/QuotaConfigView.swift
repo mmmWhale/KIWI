@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Dual-Window Quota Configuration Hub (5H Window + 7D Weekly Quota)
+// MARK: - Per-Platform Quota Configuration (Live Preview of Standalone Card + 5H & Weekly Usage Sliders)
 
 struct QuotaConfigView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -12,12 +12,12 @@ struct QuotaConfigView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("5H & 周额度配置")
+                        Text("独立平台额度控件")
                             .font(.system(size: 21, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                        Text("同步或校准 Antigravity、OpenAI Codex 等双窗口额度")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.60))
+                        Text("开启的平台将作为独立卡片显示在主页，也可在桌面单独添加对应平台小组件")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.56))
                     }
                     Spacer()
                     Button {
@@ -31,19 +31,12 @@ struct QuotaConfigView: View {
                             isSyncing = false
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            if isSyncing {
-                                ProgressView().tint(.black).scaleEffect(0.75)
-                            } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                            }
-                            Text("立即同步")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.white))
-                        .foregroundStyle(.black)
+                        Text(isSyncing ? "同步中..." : "立即同步")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7.5)
+                            .background(Capsule().fill(Color.white))
+                            .foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
                 }
@@ -51,15 +44,7 @@ struct QuotaConfigView: View {
                 // Bridge URL Card
                 KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                     VStack(alignment: .leading, spacing: 8) {
-                        KIWIHeaderBadge(
-                            title: "局域网双额度桥接 (5H + WEEKLY)",
-                            icon: "link.icloud.fill",
-                            theme: store.theme
-                        )
-                        Text("运行 `Scripts/kiwi_quota_bridge.py` 可自动推送桌面 Antigravity 与 Codex 的 5H 及周额度：")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.68))
-
+                        KIWIHeaderBadge(title: "局域网自动同步桥接", icon: "link.icloud.fill", theme: store.theme)
                         TextField(
                             "http://192.168.1.100:8765/api/v1/quota",
                             text: Binding(
@@ -75,44 +60,43 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                // Per-Account 5H + Weekly Controls
+                // Individual Platform Cards with Live Standalone Widget Preview
                 ForEach($store.quotaAccounts) { $account in
-                    KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 18) {
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack {
-                                Image(systemName: account.platform.symbolName)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(account.platform.brandColor)
                                 Text(account.platform.displayName)
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(.white)
-                                Text(account.planLabel)
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2.5)
-                                    .background(Capsule().fill(Color.white.opacity(0.08)))
-                                    .foregroundStyle(.white.opacity(0.70))
                                 Spacer()
+                                Text("在主页显示")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.white.opacity(0.5))
                                 Toggle("", isOn: $account.isEnabled)
                                     .labelsHidden()
-                                    .tint(store.theme.accent.primaryColor)
+                                    .tint(account.platform.brandColor)
                                     .onChange(of: account.isEnabled) { _, _ in
                                         store.saveAndReloadWidgets()
                                     }
                             }
 
-                            // 5H Window Calibration
-                            VStack(alignment: .leading, spacing: 6) {
+                            // Exact 1:1 Standalone Card Preview
+                            SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
+                                .frame(height: 96)
+                                .padding(14)
+                                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
+
+                            // 5H Usage % Slider
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("5H 窗口余量: \(account.remainingPercentInt)%")
-                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(store.theme.accent.primaryColor)
+                                    Text("左侧 5H 用量百分比")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.white.opacity(0.7))
                                     Spacer()
-                                    Text("重置倒计时 \(account.formattedResetCountdown())")
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.5))
+                                    Text("\(account.usagePercentInt)%")
+                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(account.platform.brandColor)
                                 }
-                                KIWIProgressBar(progress: account.remainingFraction, theme: store.theme, height: 11, segments: 20, matrixRows: 3)
                                 Slider(
                                     value: Binding(
                                         get: { account.usedValue },
@@ -121,30 +105,20 @@ struct QuotaConfigView: View {
                                     in: 0...max(1, account.totalLimit),
                                     step: 1
                                 )
-                                .tint(store.theme.accent.primaryColor)
+                                .tint(account.platform.brandColor)
                             }
 
-                            Divider().overlay(Color.white.opacity(0.08))
-
-                            // 7D Weekly Quota Calibration
-                            VStack(alignment: .leading, spacing: 6) {
+                            // Weekly Usage % Slider
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("7D 周额度余量: \(account.weeklyRemainingPercentInt)%")
-                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.9))
+                                    Text("右侧周用百分比 (矩形点阵)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.white.opacity(0.7))
                                     Spacer()
-                                    Text("周重置 \(account.formattedWeeklyResetCountdown())")
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.5))
+                                    Text("\(Int((account.weeklyUsageFraction * 100).rounded()))%")
+                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.white)
                                 }
-                                KIWIProgressBar(
-                                    progress: account.weeklyRemainingFraction,
-                                    theme: store.theme,
-                                    tint: store.theme.accent.secondaryColor,
-                                    height: 10,
-                                    segments: 20,
-                                    matrixRows: 2
-                                )
                                 Slider(
                                     value: Binding(
                                         get: { account.weeklyUsedValue },
@@ -164,7 +138,7 @@ struct QuotaConfigView: View {
                 } label: {
                     HStack {
                         Image(systemName: "plus.circle.fill")
-                        Text("添加更多 AI 平台监控")
+                        Text("添加更多独立平台控件")
                             .font(.system(size: 13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -182,10 +156,10 @@ struct QuotaConfigView: View {
                                         AIQuotaAccount(
                                             platform: platform,
                                             planLabel: "Pro",
-                                            usedValue: 24,
+                                            usedValue: 25,
                                             totalLimit: 100,
                                             resetDate: Date().addingTimeInterval(4 * 3600),
-                                            weeklyUsedValue: 30,
+                                            weeklyUsedValue: 34,
                                             weeklyTotalLimit: 100,
                                             secondaryLabel: platform.displayName
                                         )
@@ -202,7 +176,7 @@ struct QuotaConfigView: View {
                                 }
                             }
                         }
-                        .navigationTitle("新增 AI 平台")
+                        .navigationTitle("新增平台控件")
                         .preferredColorScheme(.dark)
                     }
                     .presentationDetents([.medium])

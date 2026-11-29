@@ -12,6 +12,24 @@ struct KIWITimelineEntry: TimelineEntry {
     var effectiveTheme: KIWIThemeConfiguration {
         configuration.resolvedTheme(from: snapshot.theme)
     }
+
+    func account(for platform: AIQuotaPlatform) -> AIQuotaAccount {
+        if let found = snapshot.quotaAccounts.first(where: { $0.platform == platform }) {
+            return found
+        }
+        let defaults = KIWIStore.defaultSnapshot(now: date).quotaAccounts
+        return defaults.first(where: { $0.platform == platform })
+            ?? AIQuotaAccount(
+                platform: platform,
+                planLabel: "Pro",
+                usedValue: 30,
+                totalLimit: 100,
+                resetDate: date.addingTimeInterval(3 * 3600),
+                weeklyUsedValue: 35,
+                weeklyTotalLimit: 100,
+                secondaryLabel: platform.displayName
+            )
+    }
 }
 
 struct KIWITimelineProvider: AppIntentTimelineProvider {
@@ -47,14 +65,12 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
 
         let now = Date()
         var entries: [KIWITimelineEntry] = []
-        // Generate 4 timeline steps at 15-minute intervals for smooth clock/countdown/telemetry progression
         for offsetMin in stride(from: 0, through: 45, by: 15) {
             let entryDate = now.addingTimeInterval(TimeInterval(offsetMin * 60))
             entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: configuration))
         }
 
-        let nextRefresh = now.addingTimeInterval(15 * 60)
-        return Timeline(entries: entries, policy: .after(nextRefresh))
+        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60)))
     }
 }
 
@@ -68,43 +84,117 @@ private func mapFamilyToSize(_ family: WidgetFamily) -> KIWICardSize {
     }
 }
 
-// MARK: - 1. Codex / Antigravity AI Quota Widget
+// MARK: - Reusable Single-Platform Widget Entry View
+
+struct StandalonePlatformWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+    let fixedPlatform: AIQuotaPlatform?
+
+    private var resolvedAccount: AIQuotaAccount {
+        let p = fixedPlatform ?? entry.configuration.platformOption.toModelPlatform
+        return entry.account(for: p)
+    }
+
+    var body: some View {
+        let acc = resolvedAccount
+        switch family {
+        case .accessoryCircular:
+            Gauge(value: acc.usageFraction) {
+                Text(acc.platform.shortCode)
+            } currentValueLabel: {
+                Text("\(acc.usagePercentInt)%")
+            }
+            .gaugeStyle(.accessoryCircular)
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 3) {
+                Text(acc.platform.displayName).font(.caption.bold())
+                HStack {
+                    Text("5H \(acc.usagePercentInt)%")
+                    Spacer()
+                    Text("周 \(Int((acc.weeklyUsageFraction * 100).rounded()))%")
+                }
+                .font(.caption2.monospacedDigit())
+                ProgressView(value: acc.weeklyUsageFraction)
+            }
+
+        default:
+            SinglePlatformQuotaView(
+                account: acc,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family)
+            )
+        }
+    }
+}
+
+// MARK: - 1A. Dedicated Antigravity Standalone Widget
+
+struct KIWIAntigravityWidget: Widget {
+    let kind: String = "KIWIAntigravityWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+            StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .antigravity)
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("Antigravity 额度组件")
+        .description("左侧辉光点阵显示 5H 用量百分比，右侧圆点矩形点阵显示周用百分比。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+    }
+}
+
+// MARK: - 1B. Dedicated OpenAI Codex Standalone Widget
+
+struct KIWICodexWidget: Widget {
+    let kind: String = "KIWICodexWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+            StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .codex)
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("OpenAI Codex 额度组件")
+        .description("左侧辉光点阵显示 Codex 5H 用量百分比，右侧圆点矩形点阵显示周用百分比。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+    }
+}
+
+// MARK: - 1C. Dedicated Claude Code Standalone Widget
+
+struct KIWIClaudeWidget: Widget {
+    let kind: String = "KIWIClaudeWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+            StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .claudeCode)
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("Claude Code 额度组件")
+        .description("左侧辉光点阵显示 Claude 5H 用量百分比，右侧圆点矩形点阵显示周用百分比。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+    }
+}
+
+// MARK: - 1D. Configurable Custom AI Platform / Multi-Platform Overview Widget
 
 struct KIWIQuotaWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
     var body: some View {
-        switch family {
-        case .accessoryCircular:
-            let first = entry.snapshot.quotaAccounts.first ?? KIWIStore.defaultSnapshot().quotaAccounts[0]
-            Gauge(value: first.remainingFraction) {
-                Text(first.platform.shortCode)
-            } currentValueLabel: {
-                Text("\(first.remainingPercentInt)%")
-            }
-            .gaugeStyle(.accessoryCircular)
-
-        case .accessoryRectangular:
-            let items = entry.snapshot.quotaAccounts.prefix(2)
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(items)) { acc in
-                    HStack {
-                        Text(acc.platform.shortCode).bold()
-                        ProgressView(value: acc.remainingFraction)
-                        Text("\(acc.remainingPercentInt)%")
-                    }
-                    .font(.caption2)
-                }
-            }
-
-        default:
+        let size = mapFamilyToSize(family)
+        if size == .large || size == .extraLarge {
             QuotaWidgetContentView(
                 accounts: entry.snapshot.quotaAccounts,
                 theme: entry.effectiveTheme,
-                size: mapFamilyToSize(family),
+                size: size,
+                selectedPlatform: entry.configuration.platformOption.toModelPlatform,
                 now: entry.date
             )
+        } else {
+            StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: nil)
         }
     }
 }
@@ -117,13 +207,13 @@ struct KIWIQuotaWidget: Widget {
             KIWIQuotaWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("5H & 周额度监控 (Codex / Antigravity)")
-        .description("专为 iPhone Duo 设计，实时显示 5H 滚动窗口与 7D 周额度余量及重置倒计时。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryCircular, .accessoryRectangular])
+        .configurationDisplayName("自选 AI 平台额度组件")
+        .description("长按可任选 Cursor、OpenRouter、DeepSeek 等平台作为独立控件，大尺寸支持多平台总览。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 
-// MARK: - 2. Dot-Matrix Time Progress & Countdown Widget
+// MARK: - 2. Countdown Widget
 
 struct KIWICountdownWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -151,9 +241,9 @@ struct KIWICountdownWidget: Widget {
             KIWICountdownWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("点阵倒计时与时间进度")
-        .description("点阵数字倒计时与年/月/日时间感知矩阵，支持 Liquid Glass 极透明与毛玻璃风格。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .configurationDisplayName("点阵倒计时组件")
+        .description("点阵数字倒计时与月度圆点矩形点阵。")
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
 
@@ -164,22 +254,11 @@ struct KIWISystemWidgetEntryView: View {
     let entry: KIWITimelineEntry
 
     var body: some View {
-        switch family {
-        case .accessoryCircular:
-            Gauge(value: entry.snapshot.telemetry.memoryUsage) {
-                Text("RAM")
-            } currentValueLabel: {
-                Text("\(Int((entry.snapshot.telemetry.memoryUsage * 100).rounded()))%")
-            }
-            .gaugeStyle(.accessoryCircular)
-
-        default:
-            SystemTelemetryContentView(
-                telemetry: entry.snapshot.telemetry,
-                theme: entry.effectiveTheme,
-                size: mapFamilyToSize(family)
-            )
-        }
+        SystemTelemetryContentView(
+            telemetry: entry.snapshot.telemetry,
+            theme: entry.effectiveTheme,
+            size: mapFamilyToSize(family)
+        )
     }
 }
 
@@ -191,9 +270,9 @@ struct KIWISystemWidget: Widget {
             KIWISystemWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("CPU / 内存实时性能监控")
-        .description("Mach 内核级 iPhone CPU 负载、活跃内存、剩余存储与电池温度仪表盘。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular])
+        .configurationDisplayName("CPU / 内存性能组件")
+        .description("实时显示处理器与内存占用。")
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
 
@@ -220,13 +299,13 @@ struct KIWIWeatherWidget: Widget {
             KIWIWeatherWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("点阵天气 · 极透明气象站")
-        .description("9×9 像素点阵天气图标、点阵温度、温湿度/紫外线双环与逐小时预报。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .configurationDisplayName("点阵天气组件")
+        .description("辉光点阵温度与点阵天气图标。")
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
 
-// MARK: - 5. Calendar & Schedule Matrix Widget
+// MARK: - 5. Calendar Matrix Widget
 
 struct KIWICalendarWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -250,13 +329,13 @@ struct KIWICalendarWidget: Widget {
             KIWICalendarWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("点阵月历与日程")
-        .description("点阵大号日期、全月日历矩阵与系统日历近期事项。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .configurationDisplayName("点阵月历组件")
+        .description("点阵今日日期与简洁月历日程。")
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
 
-// MARK: - 6. Large Folder Multi-App Launcher Widget
+// MARK: - 6. Independent Large Folder Widget
 
 struct KIWILargeFolderWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -288,29 +367,9 @@ struct KIWILargeFolderWidget: Widget {
             KIWILargeFolderWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: folderTheme)
         }
-        .configurationDisplayName("透明大文件夹 · 独立外观启动器")
-        .description("支持单独配置透明底色、材质风格与网格密度，适配 iPhone Duo 内外双屏。")
+        .configurationDisplayName("透明大文件夹 · 独立外观")
+        .description("支持单独配置透明底色与材质风格，点击图标直达对应应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
-    }
-}
-
-// MARK: - 7. All-in-One KIWI Bento Dashboard Widget
-
-struct KIWIBentoWidget: Widget {
-    let kind: String = "KIWIBentoWidget"
-
-    var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
-            KIWIBentoDashboardContentView(
-                snapshot: entry.snapshot,
-                theme: entry.effectiveTheme,
-                now: entry.date
-            )
-            .kiwiWidgetContainer(theme: entry.effectiveTheme)
-        }
-        .configurationDisplayName("KIWI 全能看板 (Bento All-in-One)")
-        .description("集点阵时钟、实时天气、Codex/Antigravity 额度、CPU/内存双环、倒计时与四宫格应用于一体。")
-        .supportedFamilies([.systemLarge])
     }
 }
 
@@ -319,12 +378,14 @@ struct KIWIBentoWidget: Widget {
 @main
 struct KIWIWidgetBundle: WidgetBundle {
     var body: some Widget {
+        KIWIAntigravityWidget()
+        KIWICodexWidget()
+        KIWIClaudeWidget()
         KIWIQuotaWidget()
+        KIWILargeFolderWidget()
         KIWICountdownWidget()
         KIWISystemWidget()
         KIWIWeatherWidget()
         KIWICalendarWidget()
-        KIWILargeFolderWidget()
-        KIWIBentoWidget()
     }
 }

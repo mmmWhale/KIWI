@@ -1,327 +1,127 @@
 import SwiftUI
 
-// MARK: - iPhone Duo Primary Home View
-// Primarily focused on viewing 5H Rolling Quota + 7D Weekly Quota at a glance,
-// alongside dual-pane unfolded widgets & independent Large Folder!
+// MARK: - Minimalist iPhone Duo Home View Adapting Across All 3 Foldable Postures:
+// 1. Folded 5.4" Outer Screen: Clean vertical stack of standalone AI platform cards
+// 2. Unfolded 7.6" Book Inner Screen: Hinge-safe Left/Right dual-page canvas
+// 3. 90° Tabletop Flex Stand Mode: Upper display ambient quota HUD + Lower display touch launcher deck
 
 struct WidgetGalleryView: View {
     @EnvironmentObject private var store: KIWIStore
     @Binding var wallpaperIndex: Int
-    var isUnfoldedDuo: Bool = false
+    var formFactor: ResolvedDuoFormFactor = .foldedOuter
 
-    @State private var selectedWindowScope: QuotaWindowScope = .dual
     @State private var syncedToast: Bool = false
+
+    private var enabledPlatforms: [AIQuotaAccount] {
+        let enabled = store.quotaAccounts.filter(\.isEnabled)
+        return enabled.isEmpty ? Array(KIWIStore.defaultSnapshot().quotaAccounts.prefix(3)) : enabled
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                duoTopHeader
+            VStack(alignment: .leading, spacing: 16) {
+                minimalTopBar
 
-                quickStyleAndMatrixBar
+                postureAndStyleBar
 
-                if isUnfoldedDuo {
-                    // iPhone Duo 7.6" Unfolded Book Dual-Pane Layout!
-                    HStack(alignment: .top, spacing: 18) {
-                        VStack(spacing: 16) {
-                            primaryQuotaHeroCard
-                            countdownAndCalendarPair
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        VStack(spacing: 16) {
-                            independentLargeFolderCard
-                            telemetryAndWeatherPair
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                } else {
-                    // iPhone Duo 5.4" Folded Outer Screen Layout (5H & Weekly Quota Hero on top!)
-                    primaryQuotaHeroCard
-                    independentLargeFolderCard
-                    telemetryAndWeatherPair
-                    countdownAndCalendarPair
+                switch formFactor {
+                case .unfoldedBook:
+                    unfoldedBookCanvas
+                case .tabletopFlex:
+                    tabletopFlexCanvas
+                case .foldedOuter:
+                    foldedOuterCanvas
                 }
 
-                Spacer(minLength: isUnfoldedDuo ? 32 : 96)
+                Spacer(minLength: formFactor == .unfoldedBook ? 30 : 96)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
     }
 
-    // MARK: - Header with iPhone Duo Posture Switcher
+    // MARK: - 1. Unfolded 7.6" Book Dual-Page Layout (Hinge-Safe 22pt Center Gutter)
 
-    private var duoTopHeader: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    DotMatrixText(
-                        "KIWI",
-                        dotSize: 3.4,
-                        dotSpacing: 1.15,
-                        activeColor: .white,
-                        glowColor: store.theme.accent.primaryColor,
-                        glowIntensity: store.theme.dotGlowIntensity,
-                        inactiveOpacity: 0.0
-                    )
-                    Text("iPhone Duo · iOS 27")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
-                        .foregroundStyle(store.theme.accent.primaryColor)
+    private var unfoldedBookCanvas: some View {
+        HStack(alignment: .top, spacing: 22) {
+            // Left Book Page: Standalone Minimalist Cards for Each AI Platform
+            VStack(spacing: 14) {
+                ForEach(enabledPlatforms) { account in
+                    standalonePlatformCard(account: account)
                 }
-                Text("5H 实时窗口 & 7D 周额度双维监控 · 极透液态玻璃")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.58))
+            }
+            .frame(maxWidth: .infinity)
+
+            // Right Book Page: Independent Large Folder + Minimalist Status Pair
+            VStack(spacing: 14) {
+                independentLargeFolderCard
+                minimalUtilityPair
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: - 2. 90° Half-Folded Tabletop Flex Mode (Upper Ambient HUD + Hinge Crease + Lower Touch Deck)
+
+    private var tabletopFlexCanvas: some View {
+        VStack(spacing: 16) {
+            // Upper Screen (angled toward user on desk): Side-by-side AI Platform Cards
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 14), count: min(2, max(1, enabledPlatforms.count)))
+            LazyVGrid(columns: cols, spacing: 14) {
+                ForEach(enabledPlatforms.prefix(4)) { account in
+                    standalonePlatformCard(account: account)
+                }
             }
 
-            Spacer()
+            // Horizontal Foldable Hinge Safe Zone Indicator
+            HStack(spacing: 10) {
+                Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+                Text("DUO HINGE · 90° FLEX")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.36))
+                Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+            }
+            .padding(.vertical, 2)
 
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                        store.theme.duoPosture = isUnfoldedDuo ? .foldedOuter : .unfoldedInner
-                        store.saveAndReloadWidgets()
+            // Lower Screen (flat on desk for touch): Independent Quick App Dock + Telemetry/Weather
+            HStack(alignment: .top, spacing: 14) {
+                independentLargeFolderCard
+                    .frame(maxWidth: .infinity)
+                VStack(spacing: 14) {
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+                        WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
+                            .frame(height: 126)
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: isUnfoldedDuo ? "rectangle.split.2x1.fill" : "iphone")
-                            .font(.system(size: 11.5))
-                        Text(isUnfoldedDuo ? "7.6″ 内屏" : "5.4″ 外屏")
-                            .font(.system(size: 11.5, weight: .medium))
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+                        SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
+                            .frame(height: 126)
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
-                    .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.saveAndReloadWidgets()
-                    withAnimation { syncedToast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        withAnimation { syncedToast = false }
-                    }
-                } label: {
-                    Text(syncedToast ? "已同步" : "同步组件")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(Color.white))
-                        .foregroundStyle(.black)
-                }
-                .buttonStyle(.plain)
+                .frame(width: 176)
             }
         }
     }
 
-    // MARK: - Style, 2D Matrix Shape & Wallpaper Controls
+    // MARK: - 3. Folded 5.4" Compact Outer Screen Layout
 
-    private var quickStyleAndMatrixBar: some View {
-        VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(KIWIVisualStyle.allCases) { style in
-                        let active = (store.theme.style == style)
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                store.theme.style = style
-                                store.saveAndReloadWidgets()
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: style.iconName)
-                                    .font(.system(size: 11.5))
-                                Text(style.shortName)
-                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
-                            }
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 7.5)
-                            .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.07)))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0 : 0.18), lineWidth: 0.8))
-                            .foregroundStyle(active ? .black : .white.opacity(0.88))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.35)) {
-                            wallpaperIndex = (wallpaperIndex + 1) % SimulatedHomeWallpaper.presetNames.count
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle().fill(store.theme.accent.primaryColor).frame(width: 6, height: 6)
-                            Text("壁纸: \(SimulatedHomeWallpaper.presetNames[wallpaperIndex % 4])")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7.5)
-                        .background(Capsule().fill(Color.white.opacity(0.07)))
-                        .foregroundStyle(.white.opacity(0.82))
-                    }
-                    .buttonStyle(.plain)
-                }
+    private var foldedOuterCanvas: some View {
+        VStack(spacing: 14) {
+            ForEach(enabledPlatforms) { account in
+                standalonePlatformCard(account: account)
             }
-
-            HStack(spacing: 8) {
-                ForEach(KIWITimeBlockShape.allCases) { shape in
-                    let active = (store.theme.blockShape == shape)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            store.theme.blockShape = shape
-                            store.saveAndReloadWidgets()
-                        }
-                    } label: {
-                        Text(shape.displayName)
-                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6.5)
-                            .background(Capsule().fill(active ? Color.white.opacity(0.18) : Color.white.opacity(0.05)))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0.38 : 0.10), lineWidth: 0.8))
-                            .foregroundStyle(active ? .white : .white.opacity(0.60))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            independentLargeFolderCard
+            minimalUtilityPair
         }
     }
 
-    // MARK: - Primary Hero Card: 5H Rolling Quota + 7D Weekly Quota!
+    // MARK: - Reusable Minimalist Cards
 
-    private var primaryQuotaHeroCard: some View {
-        let activeAccounts = store.quotaAccounts.filter(\.isEnabled)
-        let list = activeAccounts.isEmpty ? KIWIStore.defaultSnapshot().quotaAccounts : activeAccounts
-        let avg5H = Int((list.map(\.remainingFraction).reduce(0, +) / Double(max(1, list.count)) * 100).rounded())
-        let avgWeek = Int((list.map(\.weeklyRemainingFraction).reduce(0, +) / Double(max(1, list.count)) * 100).rounded())
-
-        return KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 20) {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    KIWIHeaderBadge(title: "AI 额度主控台 · 5H & 周额度", icon: "sparkles", theme: store.theme)
-                    Picker("窗口", selection: $selectedWindowScope) {
-                        ForEach(QuotaWindowScope.allCases) { sc in
-                            Text(sc == .dual ? "双窗口" : (sc == .fiveHour ? "5H" : "周额度")).tag(sc)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 168)
-                }
-
-                // Luminous Glowing Dot-Matrix Dual Readout
-                HStack(spacing: 22) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("5H 实时余量")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(store.theme.accent.primaryColor)
-                        DotMatrixText(
-                            "\(avg5H)%",
-                            dotSize: 4.4,
-                            dotSpacing: 1.4,
-                            activeColor: .white,
-                            accentPunctuationColor: store.theme.accent.primaryColor,
-                            glowColor: store.theme.accent.primaryColor,
-                            glowIntensity: store.theme.dotGlowIntensity,
-                            enabled: store.theme.useDotMatrixDigits
-                        )
-                    }
-
-                    Divider().frame(height: 46).overlay(Color.white.opacity(0.12))
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("7D 周额度余量")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.68))
-                        DotMatrixText(
-                            "\(avgWeek)%",
-                            dotSize: 4.4,
-                            dotSpacing: 1.4,
-                            activeColor: .white,
-                            accentPunctuationColor: store.theme.accent.secondaryColor,
-                            glowColor: store.theme.accent.secondaryColor,
-                            glowIntensity: store.theme.dotGlowIntensity,
-                            enabled: store.theme.useDotMatrixDigits
-                        )
-                    }
-                    Spacer()
-                }
-
-                Divider().overlay(Color.white.opacity(0.08))
-
-                // Per-Platform 5H + Weekly 2D Matrix Tracks
-                VStack(spacing: 16) {
-                    ForEach(list.prefix(3)) { acc in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Image(systemName: acc.platform.symbolName)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(acc.platform.brandColor)
-                                Text(acc.platform.displayName)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                Text(acc.planLabel)
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.45))
-                                Spacer()
-                                Text("5H \(acc.remainingPercentInt)%")
-                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(store.theme.accent.primaryColor)
-                                Text("· 周 \(acc.weeklyRemainingPercentInt)%")
-                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.72))
-                            }
-
-                            if selectedWindowScope != .weekly {
-                                VStack(spacing: 4) {
-                                    HStack {
-                                        Text("5H 窗口")
-                                        Spacer()
-                                        Text("\(acc.formattedResetCountdown()) 后重置")
-                                    }
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.45))
-
-                                    KIWIProgressBar(
-                                        progress: acc.remainingFraction,
-                                        theme: store.theme,
-                                        tint: store.theme.accent.primaryColor,
-                                        height: 11,
-                                        segments: 22,
-                                        matrixRows: 3
-                                    )
-                                }
-                            }
-
-                            if selectedWindowScope != .fiveHour {
-                                VStack(spacing: 4) {
-                                    HStack {
-                                        Text("7D 周额度")
-                                        Spacer()
-                                        Text("\(acc.formattedWeeklyResetCountdown()) 后重置")
-                                    }
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.42))
-
-                                    KIWIProgressBar(
-                                        progress: acc.weeklyRemainingFraction,
-                                        theme: store.theme,
-                                        tint: store.theme.accent.secondaryColor,
-                                        height: 10,
-                                        segments: 22,
-                                        matrixRows: 2
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    private func standalonePlatformCard(account: AIQuotaAccount) -> some View {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 20) {
+            SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
+                .frame(height: 98)
         }
     }
-
-    // MARK: - Independent Large Folder Card (Uses its OWN per-folder theme!)
 
     private var independentLargeFolderCard: some View {
         let folder = store.folders.first ?? KIWIStore.defaultSnapshot().folders[0]
@@ -332,31 +132,124 @@ struct WidgetGalleryView: View {
         }
     }
 
-    // MARK: - Secondary Duo Pairs
-
-    private var telemetryAndWeatherPair: some View {
+    private var minimalUtilityPair: some View {
         HStack(spacing: 14) {
             KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                 SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
-                    .frame(height: 148)
+                    .frame(height: 140)
             }
             KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                 WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
-                    .frame(height: 148)
+                    .frame(height: 140)
             }
         }
     }
 
-    private var countdownAndCalendarPair: some View {
-        let cd = store.countdowns.first ?? KIWIStore.defaultSnapshot().countdowns[0]
-        return VStack(spacing: 14) {
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
-                CountdownMatrixContentView(event: cd, theme: store.theme, size: .medium)
-                    .frame(height: 138)
+    // MARK: - Clean Minimal Top Controls
+
+    private var minimalTopBar: some View {
+        HStack(alignment: .center) {
+            HStack(spacing: 8) {
+                DotMatrixText(
+                    "KIWI",
+                    dotSize: 3.3,
+                    dotSpacing: 1.15,
+                    activeColor: .white,
+                    glowColor: store.theme.accent.primaryColor,
+                    glowIntensity: store.theme.dotGlowIntensity,
+                    inactiveOpacity: 0.0
+                )
+                Text("iPhone Duo")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.48))
             }
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
-                CalendarMatrixContentView(events: store.calendarEvents, theme: store.theme, size: .medium)
-                    .frame(height: 142)
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        wallpaperIndex = (wallpaperIndex + 1) % SimulatedHomeWallpaper.presetNames.count
+                    }
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(7.5)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.saveAndReloadWidgets()
+                    withAnimation { syncedToast = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        withAnimation { syncedToast = false }
+                    }
+                } label: {
+                    Text(syncedToast ? "已同步" : "同步桌面")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 6.5)
+                        .background(Capsule().fill(Color.white))
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var postureAndStyleBar: some View {
+        VStack(spacing: 9) {
+            // Foldable Posture Switcher (Auto / 7.6" Book / 5.4" Outer / 90° Flex)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(iPhoneDuoPosture.allCases) { pos in
+                        let active = (store.theme.duoPosture == pos)
+                        Button {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                store.theme.duoPosture = pos
+                                store.saveAndReloadWidgets()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: pos.symbolName)
+                                    .font(.system(size: 11))
+                                Text(pos.displayName)
+                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6.5)
+                            .background(Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.07)))
+                            .foregroundStyle(active ? .black : .white.opacity(0.82))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Glass & Material Switcher
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(KIWIVisualStyle.allCases) { style in
+                        let active = (store.theme.style == style)
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                store.theme.style = style
+                                store.saveAndReloadWidgets()
+                            }
+                        } label: {
+                            Text(style.shortName)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6.5)
+                                .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.06)))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0 : 0.14), lineWidth: 0.8))
+                                .foregroundStyle(active ? .black : .white.opacity(0.78))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
     }

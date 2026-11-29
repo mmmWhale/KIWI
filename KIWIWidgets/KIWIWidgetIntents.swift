@@ -1,7 +1,7 @@
 import AppIntents
 import Foundation
 
-// MARK: - Per-Widget Long-Press Style & Chart Mode Configuration (iOS 17+ AppIntents)
+// MARK: - Per-Widget Style & AI Platform Selection (iOS 17 - iOS 27 AppIntents)
 
 public enum WidgetStyleOverride: String, AppEnum {
     case followApp = "followApp"
@@ -15,7 +15,7 @@ public enum WidgetStyleOverride: String, AppEnum {
     public static var caseDisplayRepresentations: [WidgetStyleOverride: DisplayRepresentation] = [
         .followApp: "跟随 KIWI 主应用",
         .liquidGlass: "Liquid Glass 极透明",
-        .frostedBlur: "高斯模糊毛玻璃",
+        .frostedBlur: "高斯磨砂毛玻璃",
         .materialYou: "Google MD3 动态色",
         .dotMatrixPure: "纯粹点阵极简"
     ]
@@ -23,34 +23,60 @@ public enum WidgetStyleOverride: String, AppEnum {
 
 public enum WidgetChartOverride: String, AppEnum {
     case followApp = "followApp"
-    case ring = "ring"
     case progressBar = "progressBar"
-    case hybrid = "hybrid"
+    case ring = "ring"
 
-    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "图表形态"
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "右侧周用形态"
 
     public static var caseDisplayRepresentations: [WidgetChartOverride: DisplayRepresentation] = [
-        .followApp: "跟随 KIWI 主应用",
-        .ring: "环形 UI (Ring)",
-        .progressBar: "进度条 UI (Bar)",
-        .hybrid: "环 + 进度条混合"
+        .followApp: "圆点矩形点阵 (默认)",
+        .progressBar: "圆点矩形点阵",
+        .ring: "精密刻度圆环"
     ]
 }
 
+public enum WidgetAIPlatformOption: String, AppEnum {
+    case antigravity = "antigravity"
+    case codex = "codex"
+    case claudeCode = "claudeCode"
+    case cursor = "cursor"
+    case openRouter = "openRouter"
+    case deepSeek = "deepSeek"
+
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "AI 平台"
+
+    public static var caseDisplayRepresentations: [WidgetAIPlatformOption: DisplayRepresentation] = [
+        .antigravity: "Antigravity",
+        .codex: "OpenAI Codex",
+        .claudeCode: "Claude Code",
+        .cursor: "Cursor Pro",
+        .openRouter: "OpenRouter",
+        .deepSeek: "DeepSeek API"
+    ]
+
+    public var toModelPlatform: AIQuotaPlatform {
+        AIQuotaPlatform(rawValue: rawValue) ?? .antigravity
+    }
+}
+
 public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
-    public static var title: LocalizedStringResource = "配置 KIWI 小组件风格"
-    public static var description = IntentDescription("可单独为该小组件指定 Liquid Glass、毛玻璃、Google MD3 风格与环形/进度条模式")
+    public static var title: LocalizedStringResource = "配置 KIWI 小组件"
+    public static var description = IntentDescription("单独指定 AI 平台、透明玻璃材质与圆点矩形点阵样式")
+
+    @Parameter(title: "AI 平台", default: .antigravity)
+    public var platformOption: WidgetAIPlatformOption
 
     @Parameter(title: "UI 风格", default: .followApp)
     public var styleOverride: WidgetStyleOverride
 
-    @Parameter(title: "进度展示", default: .followApp)
+    @Parameter(title: "右侧图表形态", default: .followApp)
     public var chartOverride: WidgetChartOverride
 
     @Parameter(title: "文件夹/倒计时序号 (1-3)", default: 1)
     public var slotIndex: Int
 
     public init() {
+        self.platformOption = .antigravity
         self.styleOverride = .followApp
         self.chartOverride = .followApp
         self.slotIndex = 1
@@ -67,9 +93,8 @@ public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
         }
         switch chartOverride {
         case .followApp: break
-        case .ring: copy.chartMode = .ring
         case .progressBar: copy.chartMode = .progressBar
-        case .hybrid: copy.chartMode = .hybrid
+        case .ring: copy.chartMode = .ring
         }
         return copy
     }
