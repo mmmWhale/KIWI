@@ -1,0 +1,48 @@
+name: DuoMatrix
+options:
+  bundleIdPrefix: com.duomatrix
+  deploymentTarget:
+    iOS: "27.0"
+  xcodeVersion: "27.1"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+
+targets:
+  DuoMatrixApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: DuoMatrixApp
+    info:
+      path: DuoMatrixApp/Info.plist
+    entitlements:
+      path: Shared/DuoMatrix.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.duomatrix.vtimer
+        CODE_SIGN_ENTITLEMENTS: Shared/DuoMatrix.entitlements
+    dependencies:
+      - target: DuoMatrixWidgets
+        embed: true
+
+  DuoMatrixWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: DuoMatrixWidgets
+    info:
+      path: DuoMatrixWidgets/Info.plist
+    entitlements:
+      path: Shared/DuoMatrix.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.duomatrix.vtimer.widgets
+        CODE_SIGN_ENTITLEMENTS: Shared/DuoMatrix.entitlements
+        SKIP_INSTALL: YES
