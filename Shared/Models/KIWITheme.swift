@@ -196,40 +196,23 @@ public enum iPhoneDuoPosture: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
-// MARK: - Semantic Remaining-Quota Color System (Low Quota = Orange-Red!)
-
-public enum KIWIQuotaColor {
-    /// Maps remaining quota fraction (0.0 ... 1.0) to intuitive status color:
-    /// - < 25%: Vibrant Orange-Red (#FF4D2A) warning glow
-    /// - 25% ..< 50%: Warm Amber (#FFB020) moderate glow
-    /// - >= 50%: Abundant Luminous Mint/Cyan (or Material You accent)
-    public static func color(forRemaining fraction: Double, theme: KIWIThemeConfiguration) -> Color {
-        let clamped = min(max(fraction, 0.0), 1.0)
-        if clamped < 0.25 {
-            return Color(red: 1.00, green: 0.30, blue: 0.16) // #FF4D2A Orange-Red
-        } else if clamped < 0.50 {
-            return Color(red: 1.00, green: 0.69, blue: 0.13) // #FFB020 Warm Amber
-        } else {
-            return theme.style == .materialYou
-                ? theme.accent.primaryColor
-                : Color(red: 0.30, green: 0.90, blue: 0.68)  // #4DE6AD Luminous Mint-Cyan
-        }
-    }
-}
-
-// MARK: - Unified Design Tokens (1:1 Matched Dot-Matrix Pitch & Strict Typography Scale)
+// MARK: - Unified Design Tokens (1:1 Locked Dot-Matrix Pitch & Strict Typography Scale)
 
 public enum KIWIDesignTokens {
-    // Standard / Medium-Large Card Matrix Grid (7 rows shared 1:1 by Font & Full-Span Matrix!)
+    // Standard Card Matrix Grid (7 rows shared 1:1 by Left 5H Font & Right Full-Span Matrix!)
     public static let matrixRows: Int = 7
-    public static let stdDotSize: CGFloat = 4.4
-    public static let stdDotGap: CGFloat = 1.6
-    public static let stdMatrixHeight: CGFloat = CGFloat(matrixRows) * stdDotSize + CGFloat(matrixRows - 1) * stdDotGap // 40.4pt
+    public static let stdDotSize: CGFloat = 4.0
+    public static let stdDotGap: CGFloat = 1.5
+    public static let stdMatrixHeight: CGFloat = CGFloat(matrixRows) * stdDotSize + CGFloat(matrixRows - 1) * stdDotGap // 37.0pt
 
-    // Small Card Matrix Grid (7 rows shared 1:1 by Font, Full-Span Matrix & Weather Glyph!)
-    public static let compactDotSize: CGFloat = 3.6
-    public static let compactDotGap: CGFloat = 1.35
-    public static let compactMatrixHeight: CGFloat = CGFloat(matrixRows) * compactDotSize + CGFloat(matrixRows - 1) * compactDotGap // 33.3pt
+    // Compact / Multi-Platform / Small Card Matrix Grid (7 rows shared 1:1!)
+    public static let compactDotSize: CGFloat = 3.2
+    public static let compactDotGap: CGFloat = 1.25
+    public static let compactMatrixHeight: CGFloat = CGFloat(matrixRows) * compactDotSize + CGFloat(matrixRows - 1) * compactDotGap // 29.9pt
+
+    // Generous breathing space between Left 5H dot-matrix readout and Right Weekly dot matrix
+    public static let matrixCenterGap: CGFloat = 28
+    public static let compactMatrixCenterGap: CGFloat = 20
 
     // Strict Unified Font Sizes Across All Cards & Views
     public static let pageTitleFont: Font = .system(size: 20, weight: .bold, design: .rounded)
@@ -266,6 +249,8 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var showInactiveMatrixDots: Bool
     public var cornerRadiusScale: Double
     public var duoPosture: iPhoneDuoPosture
+    /// When true, displays multiple enabled AI platforms stacked cleanly inside ONE single widget card
+    public var combinePlatformsInOneCard: Bool
 
     public init(
         style: KIWIVisualStyle = .liquidGlass,
@@ -273,12 +258,13 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         chartMode: KIWIMetricChartMode = .progressBar,
         blockShape: KIWITimeBlockShape = .dotMatrix,
         useDotMatrixDigits: Bool = true,
-        dotGlowIntensity: Double = 0.85,
+        dotGlowIntensity: Double = 0.72,
         glassOpacityLevel: Double = 0.04,
         specularRimIntensity: Double = 0.92,
         showInactiveMatrixDots: Bool = true,
         cornerRadiusScale: Double = 1.0,
-        duoPosture: iPhoneDuoPosture = .auto
+        duoPosture: iPhoneDuoPosture = .auto,
+        combinePlatformsInOneCard: Bool = false
     ) {
         self.style = style
         self.accent = accent
@@ -291,6 +277,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         self.showInactiveMatrixDots = showInactiveMatrixDots
         self.cornerRadiusScale = cornerRadiusScale
         self.duoPosture = duoPosture
+        self.combinePlatformsInOneCard = combinePlatformsInOneCard
     }
 
     public init(from decoder: Decoder) throws {
@@ -300,11 +287,12 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         chartMode = try c.decodeIfPresent(KIWIMetricChartMode.self, forKey: .chartMode) ?? .progressBar
         blockShape = try c.decodeIfPresent(KIWITimeBlockShape.self, forKey: .blockShape) ?? .dotMatrix
         useDotMatrixDigits = try c.decodeIfPresent(Bool.self, forKey: .useDotMatrixDigits) ?? true
-        dotGlowIntensity = try c.decodeIfPresent(Double.self, forKey: .dotGlowIntensity) ?? 0.85
+        dotGlowIntensity = try c.decodeIfPresent(Double.self, forKey: .dotGlowIntensity) ?? 0.72
         glassOpacityLevel = try c.decodeIfPresent(Double.self, forKey: .glassOpacityLevel) ?? 0.04
         specularRimIntensity = try c.decodeIfPresent(Double.self, forKey: .specularRimIntensity) ?? 0.92
         showInactiveMatrixDots = try c.decodeIfPresent(Bool.self, forKey: .showInactiveMatrixDots) ?? true
         cornerRadiusScale = try c.decodeIfPresent(Double.self, forKey: .cornerRadiusScale) ?? 1.0
         duoPosture = try c.decodeIfPresent(iPhoneDuoPosture.self, forKey: .duoPosture) ?? .auto
+        combinePlatformsInOneCard = try c.decodeIfPresent(Bool.self, forKey: .combinePlatformsInOneCard) ?? false
     }
 }

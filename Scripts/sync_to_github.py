@@ -101,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "feat(ui): full-span 1:1 weekly dot matrix, unified remaining-quota semantic colors (orange-red low alert), and zero-clutter cards",
+            "message": "feat(ui): neutral monochrome 1:1 pixel-identical dot matrix, 28pt center gap, WK xx% badges, and multi-platform single widget",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

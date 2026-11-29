@@ -44,13 +44,9 @@ struct WidgetGalleryView: View {
 
     private var unfoldedBookCanvas: some View {
         HStack(alignment: .top, spacing: 22) {
-            // Left Book Page: Standalone Minimalist Cards for Each AI Platform
-            VStack(spacing: 14) {
-                ForEach(enabledPlatforms) { account in
-                    standalonePlatformCard(account: account)
-                }
-            }
-            .frame(maxWidth: .infinity)
+            // Left Book Page: Standalone Cards OR Combined Multi-Platform Single Widget
+            quotaSection
+                .frame(maxWidth: .infinity)
 
             // Right Book Page: Independent Large Folder + Minimalist Status Pair
             VStack(spacing: 14) {
@@ -65,11 +61,17 @@ struct WidgetGalleryView: View {
 
     private var tabletopFlexCanvas: some View {
         VStack(spacing: 16) {
-            // Upper Screen (angled toward user on desk): Side-by-side AI Platform Cards
-            let cols = Array(repeating: GridItem(.flexible(), spacing: 14), count: min(2, max(1, enabledPlatforms.count)))
-            LazyVGrid(columns: cols, spacing: 14) {
-                ForEach(enabledPlatforms.prefix(4)) { account in
-                    standalonePlatformCard(account: account)
+            // Upper Screen (angled toward user on desk): Combined Single Widget or Side-by-Side Platform Cards
+            if store.theme.combinePlatformsInOneCard {
+                KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
+                    MultiPlatformQuotaCardView(accounts: enabledPlatforms, theme: store.theme, size: .extraLarge)
+                }
+            } else {
+                let cols = Array(repeating: GridItem(.flexible(), spacing: 14), count: min(2, max(1, enabledPlatforms.count)))
+                LazyVGrid(columns: cols, spacing: 14) {
+                    ForEach(enabledPlatforms.prefix(4)) { account in
+                        standalonePlatformCard(account: account)
+                    }
                 }
             }
 
@@ -90,11 +92,11 @@ struct WidgetGalleryView: View {
                 VStack(spacing: 14) {
                     KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                         WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
-                            .frame(height: 126)
+                            .frame(height: 102)
                     }
                     KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                         SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
-                            .frame(height: 126)
+                            .frame(height: 102)
                     }
                 }
                 .frame(width: 176)
@@ -106,20 +108,33 @@ struct WidgetGalleryView: View {
 
     private var foldedOuterCanvas: some View {
         VStack(spacing: 14) {
-            ForEach(enabledPlatforms) { account in
-                standalonePlatformCard(account: account)
-            }
+            quotaSection
             independentLargeFolderCard
             minimalUtilityPair
         }
     }
 
-    // MARK: - Reusable Minimalist Cards
+    // MARK: - Reusable Quota Section (Standalone Cards vs Multi-Platform Single Widget)
+
+    @ViewBuilder
+    private var quotaSection: some View {
+        if store.theme.combinePlatformsInOneCard {
+            KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
+                MultiPlatformQuotaCardView(accounts: enabledPlatforms, theme: store.theme, size: .large)
+            }
+        } else {
+            VStack(spacing: 14) {
+                ForEach(enabledPlatforms) { account in
+                    standalonePlatformCard(account: account)
+                }
+            }
+        }
+    }
 
     private func standalonePlatformCard(account: AIQuotaAccount) -> some View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
             SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
-                .frame(height: 82)
+                .frame(height: 76)
         }
     }
 
@@ -228,9 +243,29 @@ struct WidgetGalleryView: View {
                 }
             }
 
-            // Glass & Material Switcher
+            // Glass Material + Standalone / Multi-Platform Widget Mode Switcher
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            store.theme.combinePlatformsInOneCard.toggle()
+                            store.saveAndReloadWidgets()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: store.theme.combinePlatformsInOneCard ? "rectangle.stack.fill" : "square.grid.2x2")
+                                .font(.system(size: 11))
+                            Text(store.theme.combinePlatformsInOneCard ? "多平台同屏" : "独立分卡")
+                                .font(KIWIDesignTokens.pillActiveFont)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6.5)
+                        .background(Capsule().fill(store.theme.combinePlatformsInOneCard ? Color.white : Color.white.opacity(0.11)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+                        .foregroundStyle(store.theme.combinePlatformsInOneCard ? .black : .white.opacity(0.90))
+                    }
+                    .buttonStyle(.plain)
+
                     ForEach(KIWIVisualStyle.allCases) { style in
                         let active = (store.theme.style == style)
                         Button {

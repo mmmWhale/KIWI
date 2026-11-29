@@ -59,11 +59,26 @@ public enum WidgetAIPlatformOption: String, AppEnum {
     }
 }
 
+public enum WidgetQuotaLayoutMode: String, AppEnum {
+    case multiPlatform = "multiPlatform"
+    case singlePlatform = "singlePlatform"
+
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "平台展示模式"
+
+    public static var caseDisplayRepresentations: [WidgetQuotaLayoutMode: DisplayRepresentation] = [
+        .multiPlatform: "多平台同屏显示",
+        .singlePlatform: "仅显示单个平台"
+    ]
+}
+
 public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
     public static var title: LocalizedStringResource = "配置 KIWI 小组件"
-    public static var description = IntentDescription("单独指定 AI 平台、透明玻璃材质与圆点矩形点阵样式")
+    public static var description = IntentDescription("可选择单平台独立显示或多平台同屏聚合，并自定义玻璃材质风格")
 
-    @Parameter(title: "AI 平台", default: .antigravity)
+    @Parameter(title: "展示模式", default: .multiPlatform)
+    public var quotaLayoutMode: WidgetQuotaLayoutMode
+
+    @Parameter(title: "AI 平台 (单平台模式)", default: .antigravity)
     public var platformOption: WidgetAIPlatformOption
 
     @Parameter(title: "UI 风格", default: .followApp)
@@ -76,6 +91,7 @@ public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
     public var slotIndex: Int
 
     public init() {
+        self.quotaLayoutMode = .multiPlatform
         self.platformOption = .antigravity
         self.styleOverride = .followApp
         self.chartOverride = .followApp

@@ -12,10 +12,10 @@ struct QuotaConfigView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("独立平台额度控件")
+                        Text("AI 平台额度控件")
                             .font(KIWIDesignTokens.pageTitleFont)
                             .foregroundStyle(.white)
-                        Text("开启的平台将作为独立卡片显示在主页，也可在桌面单独添加对应平台小组件")
+                        Text("支持独立单平台控件，也支持多平台聚合在同一个小组件中同屏显示")
                             .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.56))
                     }
@@ -39,6 +39,32 @@ struct QuotaConfigView: View {
                             .foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
+                }
+
+                // Multi-Platform Single-Widget Live Preview Card
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            Text("多平台同屏单控件预览")
+                                .font(KIWIDesignTokens.sectionTitleFont)
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Toggle("主页同屏聚合", isOn: Binding(
+                                get: { store.theme.combinePlatformsInOneCard },
+                                set: { store.theme.combinePlatformsInOneCard = $0; store.saveAndReloadWidgets() }
+                            ))
+                            .font(.system(size: 11.5))
+                            .tint(store.theme.accent.primaryColor)
+                        }
+
+                        MultiPlatformQuotaCardView(
+                            accounts: store.quotaAccounts,
+                            theme: store.theme,
+                            size: .large
+                        )
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
+                    }
                 }
 
                 // Bridge URL Card
@@ -82,20 +108,20 @@ struct QuotaConfigView: View {
 
                             // Exact 1:1 Standalone Card Preview
                             SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
-                                .frame(height: 82)
+                                .frame(height: 76)
                                 .padding(16)
                                 .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
 
-                            // 5H Remaining % Slider (Color changes automatically: Green/Cyan -> Amber -> Orange-Red!)
+                            // 5H Remaining % Slider
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("左侧 5H 剩余额度 (低余量自动变橙红色)")
+                                    Text("左侧 5H 额度百分比")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.white.opacity(0.7))
                                     Spacer()
                                     Text("\(account.remainingPercentInt)%")
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(KIWIQuotaColor.color(forRemaining: account.remainingFraction, theme: store.theme))
+                                        .foregroundStyle(.white)
                                 }
                                 Slider(
                                     value: Binding(
@@ -105,19 +131,19 @@ struct QuotaConfigView: View {
                                     in: 0...max(1, account.totalLimit),
                                     step: 1
                                 )
-                                .tint(KIWIQuotaColor.color(forRemaining: account.remainingFraction, theme: store.theme))
+                                .tint(.white)
                             }
 
                             // Weekly Remaining % Slider
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("右侧周剩余额度 (铺满圆点矩阵)")
+                                    Text("右侧 WK 百分比（1:1 等大圆点矩阵）")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.white.opacity(0.7))
                                     Spacer()
-                                    Text("\(account.weeklyRemainingPercentInt)%")
+                                    Text("WK \(account.weeklyRemainingPercentInt)%")
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(KIWIQuotaColor.color(forRemaining: account.weeklyRemainingFraction, theme: store.theme))
+                                        .foregroundStyle(.white.opacity(0.9))
                                 }
                                 Slider(
                                     value: Binding(
@@ -127,7 +153,7 @@ struct QuotaConfigView: View {
                                     in: 0...max(1, account.weeklyTotalLimit),
                                     step: 1
                                 )
-                                .tint(KIWIQuotaColor.color(forRemaining: account.weeklyRemainingFraction, theme: store.theme))
+                                .tint(store.theme.accent.primaryColor)
                             }
                         }
                     }

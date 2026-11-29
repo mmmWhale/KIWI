@@ -59,7 +59,41 @@ public enum DotMatrixGlyphs {
     ]
 }
 
-// MARK: - 3-Layer Luminous Phosphor Glow Dot-Matrix Text
+// MARK: - Single Shared Pixel Renderer (Guarantees 1:1 Identical Dot Size & Optical Glow Between Left Digits & Right Matrix!)
+
+public enum DotMatrixPixel {
+    /// Renders one LED dot at its EXACT geometric diameter (`rect.width`) with a subtle non-inflating diffuse halo.
+    /// Both `DotMatrixText` and `FullSpanWeeklyDotMatrix` call this exact method so circles are pixel-for-pixel identical!
+    public static func draw(
+        in context: inout GraphicsContext,
+        rect: CGRect,
+        isLit: Bool,
+        activeColor: Color,
+        glowColor: Color,
+        glowIntensity: Double,
+        inactiveOpacity: Double
+    ) {
+        let dotSize = rect.width
+        let coreCircle = Circle().path(in: rect)
+
+        if isLit {
+            if glowIntensity > 0.02 {
+                // Soft diffuse ambient bloom only (never an opaque expanded ring that inflates apparent dot diameter!)
+                let bloomRect = rect.insetBy(dx: -dotSize * 0.48, dy: -dotSize * 0.48)
+                context.fill(
+                    Circle().path(in: bloomRect),
+                    with: .color(glowColor.opacity(0.16 * glowIntensity))
+                )
+            }
+            // Exact geometric LED circle (identical radius = dotSize / 2 on both sides!)
+            context.fill(coreCircle, with: .color(activeColor))
+        } else if inactiveOpacity > 0.005 {
+            context.fill(coreCircle, with: .color(.white.opacity(inactiveOpacity)))
+        }
+    }
+}
+
+// MARK: - Unified Phosphor Glow Dot-Matrix Text
 
 public struct DotMatrixText: View {
     public var text: String
@@ -75,13 +109,13 @@ public struct DotMatrixText: View {
 
     public init(
         _ text: String,
-        dotSize: CGFloat = 3.6,
-        dotSpacing: CGFloat = 1.35,
+        dotSize: CGFloat = KIWIDesignTokens.stdDotSize,
+        dotSpacing: CGFloat = KIWIDesignTokens.stdDotGap,
         activeColor: Color = .white,
         accentPunctuationColor: Color? = nil,
         glowColor: Color? = nil,
-        glowIntensity: Double = 0.85,
-        inactiveOpacity: Double = 0.065,
+        glowIntensity: Double = 0.72,
+        inactiveOpacity: Double = 0.075,
         enabled: Bool = true,
         glow: Bool = true
     ) {
@@ -116,7 +150,7 @@ public struct DotMatrixText: View {
 
     public var body: some View {
         let bloomTint = glowColor ?? accentPunctuationColor ?? activeColor
-        let bleedPad: CGFloat = glow ? dotSize * 1.2 : 0
+        let bleedPad: CGFloat = glow ? dotSize * 1.1 : 0
 
         if enabled {
             let chars = Array(text)
@@ -152,26 +186,15 @@ public struct DotMatrixText: View {
                                 width: dotSize,
                                 height: dotSize
                             )
-                            if isLit {
-                                if glow && glowIntensity > 0.02 {
-                                    // Layer 1: Wide Phosphor Halation Bloom
-                                    let outerHalo = rect.insetBy(dx: -dotSize * 0.85, dy: -dotSize * 0.85)
-                                    context.fill(
-                                        Circle().path(in: outerHalo),
-                                        with: .color(haloTint.opacity(0.18 * glowIntensity))
-                                    )
-                                    // Layer 2: Tight Corona Glow
-                                    let innerHalo = rect.insetBy(dx: -dotSize * 0.36, dy: -dotSize * 0.36)
-                                    context.fill(
-                                        Circle().path(in: innerHalo),
-                                        with: .color(litColor.opacity(0.38 * glowIntensity))
-                                    )
-                                }
-                                // Layer 3: Crisp Incandescent LED Core
-                                context.fill(Circle().path(in: rect), with: .color(litColor))
-                            } else if inactiveOpacity > 0.005 {
-                                context.fill(Circle().path(in: rect), with: .color(.white.opacity(inactiveOpacity)))
-                            }
+                            DotMatrixPixel.draw(
+                                in: &context,
+                                rect: rect,
+                                isLit: isLit,
+                                activeColor: litColor,
+                                glowColor: haloTint,
+                                glowIntensity: glow ? glowIntensity : 0,
+                                inactiveOpacity: inactiveOpacity
+                            )
                         }
                     }
                     cursorX += CGFloat(cols) * dotSize + CGFloat(max(0, cols - 1)) * dotSpacing + charGap
@@ -180,8 +203,8 @@ public struct DotMatrixText: View {
             .frame(width: max(1, coreWidth + bleedPad * 2), height: coreHeight + bleedPad * 2)
             .padding(-bleedPad)
             .shadow(
-                color: glow ? bloomTint.opacity(0.45 * glowIntensity) : .clear,
-                radius: glow ? dotSize * 2.1 : 0
+                color: glow ? bloomTint.opacity(0.32 * glowIntensity) : .clear,
+                radius: glow ? dotSize * 1.55 : 0
             )
             .accessibilityLabel(text)
         } else {
@@ -191,8 +214,8 @@ public struct DotMatrixText: View {
                 .tracking(-0.4)
                 .foregroundStyle(activeColor)
                 .shadow(
-                    color: glow ? bloomTint.opacity(0.35 * glowIntensity) : .clear,
-                    radius: glow ? 8 : 0
+                    color: glow ? bloomTint.opacity(0.30 * glowIntensity) : .clear,
+                    radius: glow ? 6 : 0
                 )
         }
     }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KIWI · iPhone Duo 极简满铺点阵与语义辉光预览</title>
+  <title>KIWI · iPhone Duo 极简 1:1 点阵与多平台同屏预览</title>
   <style>
     :root {
       --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Rounded", "PingFang SC", sans-serif;
@@ -38,9 +38,9 @@
     .duo-badge {
       font-size: 11px; font-family: var(--font-mono); font-weight: 500;
       padding: 3px 9px; border-radius: 99px;
-      background: rgba(77, 230, 173, 0.14);
-      border: 1px solid rgba(77, 230, 173, 0.36);
-      color: #4de6ad;
+      background: rgba(92, 225, 245, 0.13);
+      border: 1px solid rgba(92, 225, 245, 0.34);
+      color: #7ee7f8;
     }
     .header p { color: rgba(255,255,255,0.48); font-size: var(--fs-pill); margin-top: 6px; }
 
@@ -141,18 +141,18 @@
       align-self: center;
     }
     .rail-dot { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; color: rgba(255,255,255,0.52); font-size: 14px; }
-    .rail-dot.on { background: rgba(255,255,255,0.14); color: #4de6ad; }
+    .rail-dot.on { background: rgba(255,255,255,0.14); color: #7ee7f8; }
 
     .content-stage { flex: 1; min-width: 0; }
     .duo-device[data-posture="unfolded"] .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
     .duo-device[data-posture="folded"] .main-grid { display: flex; flex-direction: column; gap: 14px; }
     .duo-device[data-posture="flex"] .main-grid { display: flex; flex-direction: column; }
-    .duo-device[data-posture="flex"] .platforms-stack { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .duo-device[data-posture="flex"] .platforms-stack.split-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .duo-device[data-posture="flex"] .right-stack { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; align-items: stretch; }
     .platforms-stack, .right-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
     /* =========================================================
-       PURE MINIMALIST CARDS (NO FOOTER TEXT CLUTTER!)
+       PURE MONOCHROME LIQUID GLASS CARDS
        ========================================================= */
     .w-card {
       position: relative; border-radius: var(--card-radius); padding: var(--card-pad);
@@ -192,6 +192,14 @@
       border: 1px solid rgba(255,255,255,0.12); border-radius: 24px;
     }
 
+    /* Multi-Platform Combined Single Widget Rows */
+    .multi-row { display: flex; flex-direction: column; gap: 11px; }
+    .multi-sep { height: 1px; background: rgba(255,255,255,0.09); margin: 2px 0; }
+    .duo-device[data-posture="flex"] .multi-grid-inner {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 20px 28px;
+    }
+    .duo-device[data-posture="flex"] .multi-grid-inner .multi-sep { display: none; }
+
     /* Unified Top Header */
     .card-header {
       display: flex; justify-content: space-between; align-items: baseline;
@@ -202,18 +210,28 @@
       font-family: var(--font-sans); font-size: var(--fs-card-title); font-weight: 600;
       color: rgba(255,255,255,0.92);
     }
-    .dot-ind { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-    .card-pct {
+    .dot-ind {
+      width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0;
+      background: #5ce1f5; box-shadow: 0 0 7px rgba(92,225,245,0.75);
+    }
+    .w-card[data-card-style="md3"] .dot-ind {
+      background: #d0bcff; box-shadow: 0 0 7px rgba(208,188,255,0.7);
+    }
+    .wk-badge {
+      display: inline-flex; align-items: baseline; gap: 4px;
       font-family: var(--font-mono); font-size: var(--fs-card-trailing); font-weight: 600;
     }
+    .wk-prefix { color: rgba(255,255,255,0.46); }
+    .wk-val { color: rgba(255,255,255,0.92); }
 
-    /* Full-Span 7-Row Matrix Band (Left = 5H Font, Right = Flex-1 Full-Span Matrix!) */
+    /* 7-Row Matrix Band with Generous Center Breathing Gap (28px!) */
     .matrix-band {
-      display: flex; align-items: center; gap: 14px;
+      display: flex; align-items: center; gap: 28px;
       position: relative; z-index: 2; width: 100%;
     }
+    .w-card.sm-pad .matrix-band { gap: 18px; }
     .matrix-fill-host {
-      flex: 1; min-width: 40px; display: flex; justify-content: flex-end; align-items: center;
+      flex: 1; min-width: 36px; display: flex; justify-content: flex-end; align-items: center;
     }
 
     /* Independent Folder */
@@ -248,17 +266,23 @@
 
     .mini-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     canvas { display: block; flex-shrink: 0; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
 
   <div class="header">
-    <h1>KIWI <span class="duo-badge">语义色彩余量 · 1:1 满铺矩阵</span></h1>
-    <p>充足翠青 · 中等暖珀 · 低余量橙红告警 · 周剩余圆点与 5H 数字同尺寸铺满组件</p>
+    <h1>KIWI <span class="duo-badge">1:1 纯净点阵 · 支持单/多平台控件</span></h1>
+    <p>去除状态着色 · 左右完全同一像素管线绘制 · 中间 28pt 留白 · 右上角 WK 百分比 · 一键切换多平台同屏</p>
   </div>
 
   <div class="controls">
     <div class="pill-row">
+      <div class="pill-group" id="quotaModeGroup">
+        <button class="pill active" data-qmode="split">独立分卡</button>
+        <button class="pill" data-qmode="combined">多平台同屏单控件</button>
+      </div>
+
       <div class="pill-group" id="postureGroup">
         <button class="pill active" data-posture="unfolded">7.6″ 展开双屏态</button>
         <button class="pill" data-posture="folded">5.4″ 闭合外屏态</button>
@@ -266,8 +290,8 @@
       </div>
 
       <div class="pill-group" id="styleGroup">
-        <button class="pill active" data-style="liquid">Liquid Glass 极透明</button>
-        <button class="pill" data-style="frosted">高斯磨砂毛玻璃</button>
+        <button class="pill active" data-style="liquid">Liquid Glass</button>
+        <button class="pill" data-style="frosted">毛玻璃</button>
         <button class="pill" data-style="md3">Google MD3</button>
         <button class="pill" data-style="matrix">纯粹点阵</button>
       </div>
@@ -299,15 +323,12 @@
 
         <div class="content-stage">
           <div class="main-grid">
-            <!-- STANDALONE AI PLATFORM CARDS:
-                 1. Antigravity (78% 5H, 81% Weekly -> Abundant Mint-Cyan)
-                 2. OpenAI Codex (42% 5H, 59% Weekly -> Moderate Amber / Mint)
-                 3. Claude Code (16% 5H, 18% Weekly -> Low Quota Orange-Red!) -->
-            <div class="platforms-stack">
-              <div class="w-card global-card quota-card" data-card-style="liquid" data-r5="0.78" data-rw="0.81">
+            <!-- MODE A: Standalone Per-Platform Cards -->
+            <div class="platforms-stack split-mode" id="splitPlatforms">
+              <div class="w-card global-card q-unit" data-card-style="liquid" data-r5="0.78" data-rw="0.81">
                 <div class="card-header">
                   <span class="card-title"><i class="dot-ind"></i>Antigravity</span>
-                  <span class="card-pct">81%</span>
+                  <span class="wk-badge"><span class="wk-prefix">WK</span><span class="wk-val">81%</span></span>
                 </div>
                 <div class="matrix-band">
                   <canvas class="dm-5h" data-scale="std"></canvas>
@@ -315,10 +336,10 @@
                 </div>
               </div>
 
-              <div class="w-card global-card quota-card" data-card-style="liquid" data-r5="0.42" data-rw="0.59">
+              <div class="w-card global-card q-unit" data-card-style="liquid" data-r5="0.42" data-rw="0.59">
                 <div class="card-header">
                   <span class="card-title"><i class="dot-ind"></i>OpenAI Codex</span>
-                  <span class="card-pct">59%</span>
+                  <span class="wk-badge"><span class="wk-prefix">WK</span><span class="wk-val">59%</span></span>
                 </div>
                 <div class="matrix-band">
                   <canvas class="dm-5h" data-scale="std"></canvas>
@@ -326,14 +347,54 @@
                 </div>
               </div>
 
-              <div class="w-card global-card quota-card" data-card-style="liquid" data-r5="0.16" data-rw="0.18">
+              <div class="w-card global-card q-unit" data-card-style="liquid" data-r5="0.16" data-rw="0.18">
                 <div class="card-header">
                   <span class="card-title"><i class="dot-ind"></i>Claude Code</span>
-                  <span class="card-pct">18%</span>
+                  <span class="wk-badge"><span class="wk-prefix">WK</span><span class="wk-val">18%</span></span>
                 </div>
                 <div class="matrix-band">
                   <canvas class="dm-5h" data-scale="std"></canvas>
                   <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- MODE B: Multi-Platform Combined Inside ONE Single Widget Card! -->
+            <div class="platforms-stack hidden" id="combinedPlatformCard">
+              <div class="w-card global-card" data-card-style="liquid" style="gap:16px;">
+                <div class="multi-grid-inner" style="display:flex;flex-direction:column;gap:14px;">
+                  <div class="multi-row q-unit" data-r5="0.78" data-rw="0.81">
+                    <div class="card-header">
+                      <span class="card-title"><i class="dot-ind"></i>Antigravity</span>
+                      <span class="wk-badge"><span class="wk-prefix">WK</span><span class="wk-val">81%</span></span>
+                    </div>
+                    <div class="matrix-band">
+                      <canvas class="dm-5h" data-scale="std"></canvas>
+                      <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
+                    </div>
+                  </div>
+                  <div class="multi-sep"></div>
+                  <div class="multi-row q-unit" data-r5="0.42" data-rw="0.59">
+                    <div class="card-header">
+                      <span class="card-title"><i class="dot-ind"></i>OpenAI Codex</span>
+                      <span class="wk-badge"><span class="wk-prefix">WK</span><span class="wk-val">59%</span></span>
+                    </div>
+                    <div class="matrix-band">
+                      <canvas class="dm-5h" data-scale="std"></canvas>
+                      <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
+                    </div>
+                  </div>
+                  <div class="multi-sep"></div>
+                  <div class="multi-row q-unit" data-r5="0.16" data-rw="0.18">
+                    <div class="card-header">
+                      <span class="card-title"><i class="dot-ind"></i>Claude Code</span>
+                      <span class="wk-badge"><span class="wk-prefix">WK</span><span class="wk-val">18%</span></span>
+                    </div>
+                    <div class="matrix-band">
+                      <canvas class="dm-5h" data-scale="std"></canvas>
+                      <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -344,7 +405,7 @@
             <div class="right-stack">
               <div class="w-card" id="folderCard" data-card-style="liquid">
                 <div class="card-header">
-                  <span class="card-title"><i class="dot-ind" style="background:#4de6ad;box-shadow:0 0 8px #4de6ad"></i>大文件夹</span>
+                  <span class="card-title"><i class="dot-ind"></i>大文件夹</span>
                   <div class="folder-chips" id="folderStyleGroup">
                     <button class="f-chip on" data-fstyle="liquid">极透</button>
                     <button class="f-chip" data-fstyle="frameless">无框</button>
@@ -365,10 +426,10 @@
               </div>
 
               <div class="mini-pair">
-                <div class="w-card sm-pad global-card quota-card" data-card-style="liquid" data-r5="0.78" data-rw="0.56" data-fixed-left="22%">
+                <div class="w-card sm-pad global-card q-unit" data-card-style="liquid" data-r5="0.22" data-rw="0.56">
                   <div class="card-header">
                     <span class="card-title"><i class="dot-ind"></i>CPU · 内存</span>
-                    <span class="card-pct">56%</span>
+                    <span class="wk-badge"><span class="wk-prefix">RAM</span><span class="wk-val">56%</span></span>
                   </div>
                   <div class="matrix-band">
                     <canvas class="dm-5h" data-scale="compact"></canvas>
@@ -378,10 +439,10 @@
 
                 <div class="w-card sm-pad global-card" data-card-style="liquid">
                   <div class="card-header">
-                    <span class="card-title"><i class="dot-ind" style="background:#4de6ad;box-shadow:0 0 8px #4de6ad"></i>Shanghai</span>
-                    <span class="card-pct" style="color:rgba(255,255,255,0.68)">多云</span>
+                    <span class="card-title"><i class="dot-ind"></i>Shanghai</span>
+                    <span class="wk-badge"><span class="wk-prefix">多云</span></span>
                   </div>
-                  <div class="matrix-band" style="justify-content:space-between;">
+                  <div class="matrix-band" style="justify-content:space-between;gap:12px;">
                     <canvas class="dm-static" data-text="18°" data-scale="compact"></canvas>
                     <canvas class="wglyph" data-scale="compact"></canvas>
                   </div>
@@ -397,8 +458,8 @@
   <script>
     const TOKENS = {
       rows: 7,
-      std: { dot: 4.1, gap: 1.55 },
-      compact: { dot: 3.5, gap: 1.3 }
+      std: { dot: 3.8, gap: 1.45 },
+      compact: { dot: 3.1, gap: 1.2 }
     };
 
     const GLYPHS = {
@@ -410,15 +471,9 @@
 
     let globalStyle = 'liquid';
 
-    // Semantic Remaining-Quota Color Function:
-    // < 25% -> Orange-Red (#FF4D2A)
-    // 25%..49% -> Warm Amber (#FFB020)
-    // >= 50% -> Luminous Mint-Cyan (#4DE6AD) or MD3 Iris
-    function quotaColor(remainingFraction) {
-      if (remainingFraction < 0.25) return '#ff4d2a';
-      if (remainingFraction < 0.50) return '#ffb020';
-      return globalStyle === 'md3' ? '#d0bcff' : '#4de6ad';
-    }
+    // Neutral Uniform Monochrome Color (Zero traffic-light status coloring!)
+    function activeDotColor() { return globalStyle === 'md3' ? '#d0bcff' : '#ffffff'; }
+    function activeGlowColor() { return globalStyle === 'md3' ? 'rgba(208,188,255,0.65)' : 'rgba(92,225,245,0.58)'; }
 
     function setupHiDPI(canvas, w, h) {
       const dpr = window.devicePixelRatio || 2;
@@ -435,10 +490,30 @@
       return el.dataset.scale === 'compact' ? TOKENS.compact : TOKENS.std;
     }
 
-    // Renders unified-color glowing 5x7 dot-matrix string (ALL characters including % share ONE identical color!)
-    function drawDotString(cv, text, color) {
+    // SINGLE SHARED LED PIXEL RENDERER:
+    // Both Left 5H digits AND Right 7-row Weekly Matrix draw circles through THIS exact function -> 100% pixel-identical diameter & bloom!
+    function drawLedDot(ctx, cx, cy, dot, isLit, activeCol, glowCol, inactiveAlpha) {
+      const r = dot / 2;
+      if (isLit) {
+        ctx.save();
+        ctx.shadowColor = glowCol;
+        ctx.shadowBlur = dot * 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = activeCol;
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${inactiveAlpha})`;
+        ctx.fill();
+      }
+    }
+
+    function drawDotString(cv, text) {
       const { dot, gap } = getScale(cv);
-      const pitch = dot + gap, charGap = dot * 1.25, pad = Math.ceil(dot * 2.0);
+      const pitch = dot + gap, charGap = dot * 1.25, pad = Math.ceil(dot * 1.6);
       const chars = [...text];
       let coreW = 0;
       chars.forEach((ch, idx) => {
@@ -449,6 +524,7 @@
       const ctx = setupHiDPI(cv, Math.ceil(coreW + pad * 2), Math.ceil(coreH + pad * 2));
       cv.style.margin = (-pad) + 'px';
 
+      const col = activeDotColor(), glow = activeGlowColor();
       let x = pad;
       chars.forEach(ch => {
         const rows = GLYPHS[ch] || GLYPHS['0'];
@@ -456,30 +532,18 @@
         for (let r = 0; r < TOKENS.rows; r++) {
           for (let c = 0; c < cols; c++) {
             const cx = x + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
-            if ((rows[r] >> (4 - c)) & 1) {
-              ctx.save();
-              ctx.shadowColor = color;
-              ctx.shadowBlur = dot * 2.6;
-              ctx.beginPath(); ctx.arc(cx, cy, dot * 0.62, 0, Math.PI * 2);
-              ctx.fillStyle = color; ctx.fill();
-              ctx.restore();
-
-              ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-              ctx.fillStyle = color; ctx.fill();
-            } else {
-              ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fill();
-            }
+            const isLit = !!((rows[r] >> (4 - c)) & 1);
+            drawLedDot(ctx, cx, cy, dot, isLit, col, glow, 0.08);
           }
         }
         x += cols * dot + (cols - 1) * gap + charGap;
       });
     }
 
-    // Renders Full-Span 7-Row Rectangular Dot Matrix with IDENTICAL circle diameter & gap, filling the remaining width!
-    function drawFullSpanMatrix(cv, remainingFraction, color) {
+    function drawFullSpanMatrix(cv, fraction) {
       const host = cv.parentElement;
-      const availW = Math.max(36, host.clientWidth);
+      const availW = host.clientWidth;
+      if (availW <= 0) return;
       const { dot, gap } = getScale(cv);
       const pitch = dot + gap, rows = TOKENS.rows;
       const cols = Math.max(4, Math.floor((availW + gap) / pitch));
@@ -490,58 +554,35 @@
       const ctx = setupHiDPI(cv, Math.ceil(coreW + pad * 2), Math.ceil(coreH + pad * 2));
       cv.style.margin = (-pad) + 'px';
 
-      const total = rows * cols, lit = Math.round(remainingFraction * total);
+      const col = activeDotColor(), glow = activeGlowColor();
+      const total = rows * cols, lit = Math.round(fraction * total);
       for (let c = 0; c < cols; c++) {
         for (let r = 0; r < rows; r++) {
           const idx = c * rows + r;
           const cx = pad + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
-          if (idx < lit) {
-            ctx.save();
-            ctx.shadowColor = color;
-            ctx.shadowBlur = dot * 1.6;
-            ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-            ctx.fillStyle = color;
-            ctx.fill();
-            ctx.restore();
-          } else {
-            ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(255,255,255,0.13)';
-            ctx.fill();
-          }
+          drawLedDot(ctx, cx, cy, dot, idx < lit, col, glow, 0.14);
         }
       }
     }
 
     function renderAll() {
-      // 1. Render all Quota & Telemetry Cards (Pass 1 draws left 5H digits so flex host gets exact remaining width; Pass 2 fills right matrix!)
-      const cards = document.querySelectorAll('.quota-card');
-      cards.forEach(card => {
-        const r5 = parseFloat(card.dataset.r5 || '0.75');
-        const rw = parseFloat(card.dataset.rw || '0.80');
-        const col5 = quotaColor(r5);
-        const colW = quotaColor(rw);
-
-        const dotInd = card.querySelector('.dot-ind');
-        dotInd.style.background = col5;
-        dotInd.style.boxShadow = `0 0 8px ${col5}`;
-
-        const pctEl = card.querySelector('.card-pct');
-        pctEl.style.color = colW;
-
-        const leftText = card.dataset.fixedLeft || `${Math.round(r5 * 100)}%`;
-        drawDotString(card.querySelector('canvas.dm-5h'), leftText, col5);
+      const units = document.querySelectorAll('.q-unit');
+      // Pass 1: Draw left 5H readout so flex container measures exact remaining width
+      units.forEach(unit => {
+        if (unit.offsetParent === null) return;
+        const r5 = parseFloat(unit.dataset.r5 || '0.75');
+        drawDotString(unit.querySelector('canvas.dm-5h'), `${Math.round(r5 * 100)}%`);
       });
 
-      // Pass 2: Now that left canvas widths are set, measure exact remaining width and fill edge-to-edge!
-      cards.forEach(card => {
-        const rw = parseFloat(card.dataset.rw || '0.80');
-        const colW = quotaColor(rw);
-        drawFullSpanMatrix(card.querySelector('canvas.full-matrix'), rw, colW);
+      // Pass 2: Draw right 7-row full-span matrix with IDENTICAL dot diameter & renderer
+      units.forEach(unit => {
+        if (unit.offsetParent === null) return;
+        const rw = parseFloat(unit.dataset.rw || '0.80');
+        drawFullSpanMatrix(unit.querySelector('canvas.full-matrix'), rw);
       });
 
-      // Weather static card
       document.querySelectorAll('canvas.dm-static').forEach(cv => {
-        drawDotString(cv, cv.dataset.text, '#ffffff');
+        drawDotString(cv, cv.dataset.text);
       });
 
       const wm = [
@@ -553,16 +594,18 @@
         [0,1,1,1,1,1,1,0,0],
         [0,0,0,0,0,0,0,0,0]
       ];
-      const wAcc = globalStyle === 'md3' ? '#d0bcff' : '#4de6ad';
+      const wAcc = globalStyle === 'md3' ? '#d0bcff' : '#5ce1f5';
       document.querySelectorAll('canvas.wglyph').forEach(cv => {
         const { dot, gap } = getScale(cv);
-        const pitch = dot + gap, cols = 9, rows = TOKENS.rows;
-        const ctx = setupHiDPI(cv, Math.ceil(cols * dot + (cols - 1) * gap), Math.ceil(rows * dot + (rows - 1) * gap));
+        const pitch = dot + gap, cols = 9, rows = TOKENS.rows, pad = Math.ceil(dot * 1.6);
+        const ctx = setupHiDPI(cv, Math.ceil(cols * dot + (cols - 1) * gap + pad * 2), Math.ceil(rows * dot + (rows - 1) * gap + pad * 2));
+        cv.style.margin = (-pad) + 'px';
         for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
           const v = wm[r][c];
-          ctx.beginPath(); ctx.arc(c * pitch + dot / 2, r * pitch + dot / 2, dot / 2, 0, Math.PI * 2);
-          ctx.fillStyle = v === 2 ? wAcc : (v === 1 ? '#ffffff' : 'rgba(255,255,255,0.07)');
-          ctx.fill();
+          const cx = pad + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
+          if (v === 2) drawLedDot(ctx, cx, cy, dot, true, wAcc, wAcc, 0.08);
+          else if (v === 1) drawLedDot(ctx, cx, cy, dot, true, '#ffffff', activeGlowColor(), 0.08);
+          else drawLedDot(ctx, cx, cy, dot, false, '#ffffff', activeGlowColor(), 0.08);
         }
       });
     }
@@ -573,6 +616,17 @@
       flex: '09:41 · iPhone Duo (90° 悬停支架态)'
     };
 
+    document.querySelectorAll('#quotaModeGroup .pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#quotaModeGroup .pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const combined = btn.dataset.qmode === 'combined';
+        document.getElementById('splitPlatforms').classList.toggle('hidden', combined);
+        document.getElementById('combinedPlatformCard').classList.toggle('hidden', !combined);
+        requestAnimationFrame(renderAll);
+      });
+    });
+
     document.querySelectorAll('#postureGroup .pill').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('#postureGroup .pill').forEach(b => b.classList.remove('active'));
@@ -580,6 +634,8 @@
         const p = btn.dataset.posture;
         document.getElementById('duoDevice').dataset.posture = p;
         document.getElementById('postureLabel').textContent = postureTitles[p];
+        const inner = document.querySelector('#combinedPlatformCard .multi-grid-inner');
+        if (inner) inner.style.display = (p === 'flex') ? 'grid' : 'flex';
         setTimeout(renderAll, 400);
       });
     });

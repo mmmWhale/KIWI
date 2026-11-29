@@ -112,7 +112,7 @@ struct StandalonePlatformWidgetEntryView: View {
                 HStack {
                     Text(acc.platform.displayName).font(.caption.bold())
                     Spacer()
-                    Text("\(acc.weeklyRemainingPercentInt)%")
+                    Text("WK \(acc.weeklyRemainingPercentInt)%")
                         .font(.caption2.monospacedDigit())
                 }
                 HStack(spacing: 6) {
@@ -142,8 +142,8 @@ struct KIWIAntigravityWidget: Widget {
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .antigravity)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("Antigravity 额度组件")
-        .description("左侧辉光点阵显示剩余额度，右侧等大圆点矩阵铺满展示周剩余额度，低余量橙红预警。")
+        .configurationDisplayName("Antigravity 独立控件")
+        .description("极简点阵显示 Antigravity 额度，右上角 WK 百分比配 1:1 等大圆点矩阵。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -158,8 +158,8 @@ struct KIWICodexWidget: Widget {
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .codex)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("OpenAI Codex 额度组件")
-        .description("左侧辉光点阵显示 Codex 剩余额度，右侧等大圆点矩阵铺满展示周剩余额度，低余量橙红预警。")
+        .configurationDisplayName("OpenAI Codex 独立控件")
+        .description("极简点阵显示 Codex 额度，右上角 WK 百分比配 1:1 等大圆点矩阵。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -174,13 +174,43 @@ struct KIWIClaudeWidget: Widget {
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .claudeCode)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("Claude Code 额度组件")
-        .description("左侧辉光点阵显示 Claude 剩余额度，右侧等大圆点矩阵铺满展示周剩余额度，低余量橙红预警。")
+        .configurationDisplayName("Claude Code 独立控件")
+        .description("极简点阵显示 Claude 额度，右上角 WK 百分比配 1:1 等大圆点矩阵。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
 
-// MARK: - 1D. Configurable Custom AI Platform / Multi-Platform Overview Widget
+// MARK: - 1D. Dedicated Multi-Platform Combined Single Widget (2–4 AI Platforms in ONE Card!)
+
+struct KIWIMultiPlatformWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        MultiPlatformQuotaCardView(
+            accounts: entry.snapshot.quotaAccounts,
+            theme: entry.effectiveTheme,
+            size: mapFamilyToSize(family),
+            now: entry.date
+        )
+    }
+}
+
+struct KIWIMultiPlatformWidget: Widget {
+    let kind: String = "KIWIMultiPlatformWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+            KIWIMultiPlatformWidgetEntryView(entry: entry)
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("多平台同屏聚合控件")
+        .description("在同一个透明小组件内同时显示多个 AI 平台（中号 2 平台、大号 3-4 平台、Duo 超大号 2×2 四平台）。")
+        .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge])
+    }
+}
+
+// MARK: - 1E. Configurable AI Platform Widget (Switchable Between Multi-Platform & Any Single Platform)
 
 struct KIWIQuotaWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -188,17 +218,18 @@ struct KIWIQuotaWidgetEntryView: View {
 
     var body: some View {
         let size = mapFamilyToSize(family)
-        if size == .large || size == .extraLarge {
-            QuotaWidgetContentView(
-                accounts: entry.snapshot.quotaAccounts,
-                theme: entry.effectiveTheme,
-                size: size,
-                selectedPlatform: entry.configuration.platformOption.toModelPlatform,
-                now: entry.date
-            )
-        } else {
-            StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: nil)
-        }
+        let isMulti = (entry.configuration.quotaLayoutMode == .multiPlatform && size != .small)
+            || size == .large
+            || size == .extraLarge
+
+        QuotaWidgetContentView(
+            accounts: entry.snapshot.quotaAccounts,
+            theme: entry.effectiveTheme,
+            size: size,
+            selectedPlatform: entry.configuration.platformOption.toModelPlatform,
+            multiPlatform: isMulti,
+            now: entry.date
+        )
     }
 }
 
@@ -210,8 +241,8 @@ struct KIWIQuotaWidget: Widget {
             KIWIQuotaWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("自选 AI 平台额度组件")
-        .description("长按可任选 Cursor、OpenRouter、DeepSeek 等平台作为独立控件，大尺寸支持多平台总览。")
+        .configurationDisplayName("AI 额度灵活控件（单/多平台）")
+        .description("长按自由切换多平台同屏显示或任选单一平台（Cursor / OpenRouter / DeepSeek 等）。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
@@ -381,6 +412,7 @@ struct KIWILargeFolderWidget: Widget {
 @main
 struct KIWIWidgetBundle: WidgetBundle {
     var body: some Widget {
+        KIWIMultiPlatformWidget()
         KIWIAntigravityWidget()
         KIWICodexWidget()
         KIWIClaudeWidget()
