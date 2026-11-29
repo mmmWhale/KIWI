@@ -101,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "style(ui): lock 1:1 7-row dot-matrix pitch between digits and rectangular matrices & unify all typography scales",
+            "message": "feat(ui): full-span 1:1 weekly dot matrix, unified remaining-quota semantic colors (orange-red low alert), and zero-clutter cards",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

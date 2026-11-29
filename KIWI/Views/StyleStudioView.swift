@@ -24,8 +24,8 @@ struct StyleStudioView: View {
                         HStack(alignment: .center) {
                             DotMatrixText(
                                 "09:41",
-                                dotSize: 4.6,
-                                dotSpacing: 1.45,
+                                dotSize: KIWIDesignTokens.stdDotSize,
+                                dotSpacing: KIWIDesignTokens.stdDotGap,
                                 activeColor: .white,
                                 accentPunctuationColor: store.theme.accent.primaryColor,
                                 glowColor: store.theme.accent.primaryColor,

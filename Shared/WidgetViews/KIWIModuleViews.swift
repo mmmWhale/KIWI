@@ -1,14 +1,16 @@
 import SwiftUI
 import AppIntents
 
-// MARK: - KIWI Unified Grid & Typography Widget Views (iPhone Duo · iOS 27 SDK)
-// Strict Geometric & Typographic Consistency Rules:
-// 1. Left Dot-Matrix Font (5x7) and Right Rectangular Dot Matrix (7xN) share the EXACT SAME
-//    7-row count, dotSize, dotSpacing, and vertical baseline alignment!
-// 2. Every card across the entire app & WidgetKit uses KIWIDesignTokens fonts:
-//    - Card Title: 13pt Semibold Rounded
-//    - Card Top-Right Metric: 12pt Medium Label + 12pt Semibold Monospaced Value
-//    - Card Bottom Caption & App Labels: 11pt Medium Monospaced / Rounded
+// MARK: - KIWI Pure Minimalist Full-Span 1:1 Matrix Widget Views (iPhone Duo · iOS 27 SDK)
+// Key Visual Rules:
+// 1. Zero verbose footer labels ("5H用量", "重置..." removed completely).
+// 2. Remaining quota is communicated directly via luminous semantic color:
+//    - >= 50% remaining: Luminous Mint-Cyan
+//    - 25% ..< 50% remaining: Warm Amber
+//    - < 25% remaining: Glowing Orange-Red (#FF4D2A)
+// 3. All characters of the 5H `x%` dot-matrix readout share ONE unified color (digits + `%` identical).
+// 4. Right-side Weekly 7-row dot matrix uses the EXACT SAME circle diameter & gap as the 5H digits,
+//    and dynamically computes column count via GeometryReader to FILL the entire remaining width of the card!
 
 public enum KIWICardSize: String, CaseIterable, Identifiable, Sendable {
     case small = "Small"
@@ -19,77 +21,74 @@ public enum KIWICardSize: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-// MARK: - 1:1 Pitch-Matched 7-Row Rectangular Dot Matrix
+// MARK: - Auto-Filling Full-Span 7-Row Rectangular Dot Matrix (Exact Same Circle Size as 5H Font!)
 
-public struct RectangularQuotaDotMatrix: View {
-    public var progress: Double          // 0.0 ... 1.0 (Weekly Usage fraction)
-    public var rows: Int
-    public var columns: Int
+public struct FullSpanWeeklyDotMatrix: View {
+    public var remainingFraction: Double   // 0.0 ... 1.0 (Remaining weekly quota)
     public var dotSize: CGFloat
     public var dotSpacing: CGFloat
-    public var accentColor: Color
+    public var activeColor: Color
     public var glowIntensity: Double
 
     public init(
-        progress: Double,
-        rows: Int = KIWIDesignTokens.matrixRows,
-        columns: Int = 16,
-        dotSize: CGFloat = KIWIDesignTokens.stdDotSize,
-        dotSpacing: CGFloat = KIWIDesignTokens.stdDotGap,
-        accentColor: Color,
+        remainingFraction: Double,
+        dotSize: CGFloat,
+        dotSpacing: CGFloat,
+        activeColor: Color,
         glowIntensity: Double = 0.85
     ) {
-        self.progress = min(max(progress, 0.0), 1.0)
-        self.rows = max(2, rows)
-        self.columns = max(4, columns)
+        self.remainingFraction = min(max(remainingFraction, 0.0), 1.0)
         self.dotSize = dotSize
         self.dotSpacing = dotSpacing
-        self.accentColor = accentColor
+        self.activeColor = activeColor
         self.glowIntensity = glowIntensity
     }
 
     public var body: some View {
-        let total = rows * columns
-        let litCount = Int((progress * Double(total)).rounded())
-        let pitch = dotSize + dotSpacing
-        let exactWidth = CGFloat(columns) * dotSize + CGFloat(columns - 1) * dotSpacing
+        let rows = KIWIDesignTokens.matrixRows // 7 rows, matching 5x7 font 1:1!
         let exactHeight = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
+        let pitch = dotSize + dotSpacing
 
-        Canvas { context, _ in
-            for c in 0..<columns {
-                for r in 0..<rows {
-                    // Column-by-column fill from left to right across the 7-row rectangle
-                    let idx = c * rows + r
-                    let rect = CGRect(
-                        x: CGFloat(c) * pitch,
-                        y: CGFloat(r) * pitch,
-                        width: dotSize,
-                        height: dotSize
-                    )
-                    let circle = Circle().path(in: rect)
+        GeometryReader { geo in
+            let cols = max(4, Int((geo.size.width + dotSpacing) / pitch))
+            let totalDots = rows * cols
+            let litDots = Int((remainingFraction * Double(totalDots)).rounded())
+            let gridW = CGFloat(cols) * dotSize + CGFloat(cols - 1) * dotSpacing
+            let originX = max(0, geo.size.width - gridW)
 
-                    if idx < litCount {
-                        let isFrontier = (idx >= litCount - rows)
-                        let fillCol: Color = isFrontier ? accentColor : .white.opacity(0.94)
-                        if glowIntensity > 0.05 {
-                            let halo = rect.insetBy(dx: -dotSize * 0.40, dy: -dotSize * 0.40)
-                            context.fill(
-                                Circle().path(in: halo),
-                                with: .color((isFrontier ? accentColor : .white).opacity(0.24 * glowIntensity))
-                            )
+            Canvas { context, _ in
+                for c in 0..<cols {
+                    for r in 0..<rows {
+                        let idx = c * rows + r
+                        let rect = CGRect(
+                            x: originX + CGFloat(c) * pitch,
+                            y: CGFloat(r) * pitch,
+                            width: dotSize,
+                            height: dotSize
+                        )
+                        let circle = Circle().path(in: rect)
+
+                        if idx < litDots {
+                            if glowIntensity > 0.05 {
+                                let halo = rect.insetBy(dx: -dotSize * 0.36, dy: -dotSize * 0.36)
+                                context.fill(
+                                    Circle().path(in: halo),
+                                    with: .color(activeColor.opacity(0.24 * glowIntensity))
+                                )
+                            }
+                            context.fill(circle, with: .color(activeColor))
+                        } else {
+                            context.fill(circle, with: .color(.white.opacity(0.13)))
                         }
-                        context.fill(circle, with: .color(fillCol))
-                    } else {
-                        context.fill(circle, with: .color(.white.opacity(0.13)))
                     }
                 }
             }
         }
-        .frame(width: exactWidth, height: exactHeight)
+        .frame(height: exactHeight)
     }
 }
 
-// MARK: - 1. Standalone Single-Platform AI Quota Card (Exact 3-Band Unified Grid)
+// MARK: - 1. Pure Minimalist Single-Platform AI Quota Card
 
 public struct SinglePlatformQuotaView: View {
     public var account: AIQuotaAccount
@@ -102,129 +101,81 @@ public struct SinglePlatformQuotaView: View {
         self.size = size
     }
 
-    private var used5HPct: Int {
-        account.usagePercentInt
+    private var remain5HPct: Int {
+        account.remainingPercentInt
     }
 
-    private var usedWeekPct: Int {
-        Int((account.weeklyUsageFraction * 100.0).rounded())
+    private var remainWeekPct: Int {
+        account.weeklyRemainingPercentInt
     }
 
-    private var platformTint: Color {
-        theme.style == .materialYou ? theme.accent.primaryColor : account.platform.brandColor
+    private var color5H: Color {
+        KIWIQuotaColor.color(forRemaining: account.remainingFraction, theme: theme)
+    }
+
+    private var colorWeek: Color {
+        KIWIQuotaColor.color(forRemaining: account.weeklyRemainingFraction, theme: theme)
     }
 
     public var body: some View {
-        switch size {
-        case .small:
-            smallUnifiedCard
-        case .medium, .large, .extraLarge:
-            mediumUnifiedSplitCard
-        }
-    }
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
 
-    /// Small Card: Uses Compact Unified Scale (dot=3.5, gap=1.3, 7 rows) + Unified Header & Caption Fonts
-    private var smallUnifiedCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            KIWIHeaderBadge(
-                title: account.platform.displayName,
-                theme: theme,
-                trailingLabel: "周",
-                trailingText: "\(usedWeekPct)%",
-                dotColorOverride: platformTint
-            )
-
-            Spacer(minLength: 0)
-
-            DotMatrixText(
-                "\(used5HPct)%",
-                dotSize: KIWIDesignTokens.compactDotSize,
-                dotSpacing: KIWIDesignTokens.compactDotGap,
-                activeColor: .white,
-                accentPunctuationColor: platformTint,
-                glowColor: platformTint,
-                glowIntensity: theme.dotGlowIntensity,
-                enabled: theme.useDotMatrixDigits
-            )
-
-            HStack {
-                Text("5H 用量")
-                Spacer()
-                Text(account.formattedResetCountdown())
-            }
-            .font(KIWIDesignTokens.cardCaptionFont)
-            .foregroundStyle(.white.opacity(0.50))
-        }
-    }
-
-    /// Signature Medium Split Card:
-    /// - Band 1 (Top): Unified KIWIHeaderBadge (Left = Platform Title 13pt, Right = `周用 y%` 12pt)
-    /// - Band 2 (Middle): Left = 5x7 DotMatrixText (dot=4.0, gap=1.5, height=37pt) | Right = 7x16 RectangularQuotaDotMatrix (dot=4.0, gap=1.5, height=37pt) — 1:1 PIXEL ALIGNED!
-    /// - Band 3 (Bottom): Unified 11pt Monospaced Captions (`5H 用量` | `7D 周期`)
-    private var mediumUnifiedSplitCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Band 1: Unified Header
-            KIWIHeaderBadge(
-                title: account.platform.displayName,
-                theme: theme,
-                trailingLabel: "周用",
-                trailingText: "\(usedWeekPct)%",
-                dotColorOverride: platformTint
-            )
+            // Top Row: Platform Name on Left | Weekly Remaining % on Right (Zero verbose labels!)
+            HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Circle()
+                        .fill(color5H)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: color5H.opacity(0.75), radius: 4)
+                        .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.bottom] - 2 }
 
-            Spacer(minLength: 0)
-
-            // Band 2: 1:1 Proportion-Locked 7-Row Matrix Band
-            HStack(alignment: .center, spacing: 16) {
-                DotMatrixText(
-                    "\(used5HPct)%",
-                    dotSize: KIWIDesignTokens.stdDotSize,
-                    dotSpacing: KIWIDesignTokens.stdDotGap,
-                    activeColor: .white,
-                    accentPunctuationColor: platformTint,
-                    glowColor: platformTint,
-                    glowIntensity: theme.dotGlowIntensity,
-                    enabled: theme.useDotMatrixDigits
-                )
+                    Text(account.platform.displayName)
+                        .font(KIWIDesignTokens.cardTitleFont)
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                }
 
                 Spacer(minLength: 8)
 
-                if theme.chartMode == .ring {
-                    KIWIRingGauge(
-                        progress: account.weeklyUsageFraction,
-                        theme: theme,
-                        tint: platformTint,
-                        size: 56,
-                        lineWidth: 4.8,
-                        centerText: "\(usedWeekPct)%",
-                        subtitleText: nil
-                    )
-                } else {
-                    RectangularQuotaDotMatrix(
-                        progress: account.weeklyUsageFraction,
-                        rows: KIWIDesignTokens.matrixRows,
-                        columns: 16,
-                        dotSize: KIWIDesignTokens.stdDotSize,
-                        dotSpacing: KIWIDesignTokens.stdDotGap,
-                        accentColor: platformTint,
-                        glowIntensity: theme.dotGlowIntensity
-                    )
-                }
+                Text("\(remainWeekPct)%")
+                    .font(KIWIDesignTokens.cardTrailingValueFont)
+                    .foregroundStyle(colorWeek)
+                    .shadow(color: colorWeek.opacity(0.35), radius: 4)
             }
 
-            // Band 3: Unified Bottom Caption Row
-            HStack {
-                Text("5H 用量")
-                Spacer()
-                Text("重置 \(account.formattedResetCountdown())")
+            Spacer(minLength: 0)
+
+            // Main Full-Bleed 7-Row Matrix Band:
+            // Left: Unified-color 5H Remaining `x%` | Right: Full-Span 7-Row Weekly Dot Matrix with IDENTICAL circle size!
+            HStack(alignment: .center, spacing: 14) {
+                DotMatrixText(
+                    "\(remain5HPct)%",
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: color5H,
+                    accentPunctuationColor: nil, // Digits and `%` share 100% IDENTICAL color!
+                    glowColor: color5H,
+                    glowIntensity: theme.dotGlowIntensity,
+                    enabled: theme.useDotMatrixDigits
+                )
+                .fixedSize()
+
+                FullSpanWeeklyDotMatrix(
+                    remainingFraction: account.weeklyRemainingFraction,
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: colorWeek,
+                    glowIntensity: theme.dotGlowIntensity
+                )
+                .frame(maxWidth: .infinity)
             }
-            .font(KIWIDesignTokens.cardCaptionFont)
-            .foregroundStyle(.white.opacity(0.50))
         }
     }
 }
 
-// MARK: - Multi-Platform Overview Wrapper
+// MARK: - Multi-Platform Stack Wrapper
 
 public struct QuotaWidgetContentView: View {
     public var accounts: [AIQuotaAccount]
@@ -262,7 +213,7 @@ public struct QuotaWidgetContentView: View {
 
         case .large:
             let list = Array((accounts.filter(\.isEnabled).isEmpty ? KIWIStore.defaultSnapshot(now: now).quotaAccounts : accounts.filter(\.isEnabled)).prefix(3))
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 ForEach(Array(list.enumerated()), id: \.element.id) { idx, acc in
                     SinglePlatformQuotaView(account: acc, theme: theme, size: .medium)
                     if idx < list.count - 1 {
@@ -276,14 +227,14 @@ public struct QuotaWidgetContentView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)], spacing: 18) {
                 ForEach(list) { acc in
                     SinglePlatformQuotaView(account: acc, theme: theme, size: .medium)
-                        .frame(height: 108)
+                        .frame(height: 86)
                 }
             }
         }
     }
 }
 
-// MARK: - 2. Countdown & Month Matrix Widget (Exact Same 1:1 Scale & Typography!)
+// MARK: - 2. Countdown & Month Matrix Widget (Full-Span 1:1 Scale)
 
 public struct CountdownMatrixContentView: View {
     public var event: CountdownEvent
@@ -301,78 +252,44 @@ public struct CountdownMatrixContentView: View {
     public var body: some View {
         let metrics = CalendarService.computeTimeProgress(for: now)
         let hms = event.hmsComponents(from: now)
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
 
-        switch size {
-        case .small:
-            VStack(alignment: .leading, spacing: 12) {
-                KIWIHeaderBadge(title: event.title, theme: theme)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 14) {
+            KIWIHeaderBadge(
+                title: event.title,
+                theme: theme,
+                trailingText: "\(metrics.dayOfMonth)/\(metrics.totalDaysInMonth)"
+            )
+
+            Spacer(minLength: 0)
+
+            HStack(alignment: .center, spacing: 14) {
                 DotMatrixText(
                     "\(hms.days)D",
-                    dotSize: KIWIDesignTokens.compactDotSize,
-                    dotSpacing: KIWIDesignTokens.compactDotGap,
+                    dotSize: dot,
+                    dotSpacing: gap,
                     activeColor: .white,
                     glowColor: theme.accent.primaryColor,
                     glowIntensity: theme.dotGlowIntensity,
                     enabled: theme.useDotMatrixDigits
                 )
-                HStack {
-                    Text("倒计时")
-                    Spacer()
-                    Text("\(Int((event.progressFraction(at: now) * 100).rounded()))%")
-                }
-                .font(KIWIDesignTokens.cardCaptionFont)
-                .foregroundStyle(.white.opacity(0.50))
-            }
+                .fixedSize()
 
-        case .medium, .large, .extraLarge:
-            VStack(alignment: .leading, spacing: 14) {
-                KIWIHeaderBadge(
-                    title: event.title,
-                    theme: theme,
-                    trailingLabel: "本月",
-                    trailingText: "\(metrics.dayOfMonth)/\(metrics.totalDaysInMonth)"
+                FullSpanWeeklyDotMatrix(
+                    remainingFraction: 1.0 - metrics.monthFraction,
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: theme.accent.primaryColor,
+                    glowIntensity: theme.dotGlowIntensity
                 )
-
-                Spacer(minLength: 0)
-
-                HStack(alignment: .center, spacing: 16) {
-                    DotMatrixText(
-                        String(format: "%02dD", min(99, hms.days)),
-                        dotSize: KIWIDesignTokens.stdDotSize,
-                        dotSpacing: KIWIDesignTokens.stdDotGap,
-                        activeColor: .white,
-                        glowColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity,
-                        enabled: theme.useDotMatrixDigits
-                    )
-
-                    Spacer(minLength: 8)
-
-                    RectangularQuotaDotMatrix(
-                        progress: metrics.monthFraction,
-                        rows: KIWIDesignTokens.matrixRows,
-                        columns: 16,
-                        dotSize: KIWIDesignTokens.stdDotSize,
-                        dotSpacing: KIWIDesignTokens.stdDotGap,
-                        accentColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity
-                    )
-                }
-
-                HStack {
-                    Text("剩余天数")
-                    Spacer()
-                    Text(String(format: "%02dh %02dm", hms.hours, hms.minutes))
-                }
-                .font(KIWIDesignTokens.cardCaptionFont)
-                .foregroundStyle(.white.opacity(0.50))
+                .frame(maxWidth: .infinity)
             }
         }
     }
 }
 
-// MARK: - 3. System CPU / Memory Telemetry Widget (Exact Same 1:1 Scale & Typography!)
+// MARK: - 3. System CPU / Memory Telemetry Widget (Full-Span 1:1 Scale)
 
 public struct SystemTelemetryContentView: View {
     public var telemetry: TelemetrySnapshot
@@ -388,100 +305,47 @@ public struct SystemTelemetryContentView: View {
     public var body: some View {
         let cpuPct = Int((telemetry.cpuUsage * 100).rounded())
         let ramPct = Int((telemetry.memoryUsage * 100).rounded())
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
+        let cpuColor = KIWIQuotaColor.color(forRemaining: 1.0 - telemetry.cpuUsage, theme: theme)
+        let ramColor = KIWIQuotaColor.color(forRemaining: 1.0 - telemetry.memoryUsage, theme: theme)
 
-        switch size {
-        case .small:
-            VStack(alignment: .leading, spacing: 12) {
-                KIWIHeaderBadge(
-                    title: "硬件遥测",
-                    theme: theme,
-                    trailingLabel: "RAM",
-                    trailingText: "\(ramPct)%"
+        VStack(alignment: .leading, spacing: 14) {
+            KIWIHeaderBadge(
+                title: "CPU · 内存",
+                theme: theme,
+                trailingText: "\(ramPct)%",
+                dotColorOverride: cpuColor
+            )
+
+            Spacer(minLength: 0)
+
+            HStack(alignment: .center, spacing: 14) {
+                DotMatrixText(
+                    "\(cpuPct)%",
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: cpuColor,
+                    glowColor: cpuColor,
+                    glowIntensity: theme.dotGlowIntensity,
+                    enabled: theme.useDotMatrixDigits
                 )
+                .fixedSize()
 
-                Spacer(minLength: 0)
-
-                HStack(alignment: .center) {
-                    DotMatrixText(
-                        "\(cpuPct)%",
-                        dotSize: KIWIDesignTokens.compactDotSize,
-                        dotSpacing: KIWIDesignTokens.compactDotGap,
-                        activeColor: .white,
-                        accentPunctuationColor: theme.accent.primaryColor,
-                        glowColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity,
-                        enabled: theme.useDotMatrixDigits
-                    )
-                    Spacer()
-                    RectangularQuotaDotMatrix(
-                        progress: telemetry.memoryUsage,
-                        rows: KIWIDesignTokens.matrixRows,
-                        columns: 7,
-                        dotSize: KIWIDesignTokens.compactDotSize,
-                        dotSpacing: KIWIDesignTokens.compactDotGap,
-                        accentColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity
-                    )
-                }
-
-                HStack {
-                    Text("CPU 负载")
-                    Spacer()
-                    Text(String(format: "%.1f/%.0fG", telemetry.memoryUsedGB, telemetry.memoryTotalGB))
-                }
-                .font(KIWIDesignTokens.cardCaptionFont)
-                .foregroundStyle(.white.opacity(0.50))
-            }
-
-        default:
-            VStack(alignment: .leading, spacing: 14) {
-                KIWIHeaderBadge(
-                    title: "硬件遥测",
-                    theme: theme,
-                    trailingLabel: "内存",
-                    trailingText: "\(ramPct)%"
+                FullSpanWeeklyDotMatrix(
+                    remainingFraction: telemetry.memoryUsage,
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: ramColor,
+                    glowIntensity: theme.dotGlowIntensity
                 )
-
-                Spacer(minLength: 0)
-
-                HStack(alignment: .center, spacing: 16) {
-                    DotMatrixText(
-                        "\(cpuPct)%",
-                        dotSize: KIWIDesignTokens.stdDotSize,
-                        dotSpacing: KIWIDesignTokens.stdDotGap,
-                        activeColor: .white,
-                        accentPunctuationColor: theme.accent.primaryColor,
-                        glowColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity,
-                        enabled: theme.useDotMatrixDigits
-                    )
-
-                    Spacer(minLength: 8)
-
-                    RectangularQuotaDotMatrix(
-                        progress: telemetry.memoryUsage,
-                        rows: KIWIDesignTokens.matrixRows,
-                        columns: 16,
-                        dotSize: KIWIDesignTokens.stdDotSize,
-                        dotSpacing: KIWIDesignTokens.stdDotGap,
-                        accentColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity
-                    )
-                }
-
-                HStack {
-                    Text("CPU 负载")
-                    Spacer()
-                    Text(String(format: "%.1f / %.0f GB", telemetry.memoryUsedGB, telemetry.memoryTotalGB))
-                }
-                .font(KIWIDesignTokens.cardCaptionFont)
-                .foregroundStyle(.white.opacity(0.50))
+                .frame(maxWidth: .infinity)
             }
         }
     }
 }
 
-// MARK: - 4. Luminous Dot-Matrix Weather Widget (Exact Same 7-Row Dot Pitch & Fonts!)
+// MARK: - 4. Luminous Dot-Matrix Weather Widget
 
 public struct WeatherMatrixContentView: View {
     public var weather: WeatherSnapshot
@@ -495,10 +359,10 @@ public struct WeatherMatrixContentView: View {
     }
 
     public var body: some View {
-        let dot = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
-        let gap = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             KIWIHeaderBadge(
                 title: weather.cityName,
                 theme: theme,
@@ -513,7 +377,6 @@ public struct WeatherMatrixContentView: View {
                     dotSize: dot,
                     dotSpacing: gap,
                     activeColor: .white,
-                    accentPunctuationColor: theme.accent.primaryColor,
                     glowColor: theme.accent.primaryColor,
                     glowIntensity: theme.dotGlowIntensity,
                     enabled: theme.useDotMatrixDigits
@@ -526,19 +389,11 @@ public struct WeatherMatrixContentView: View {
                     dotSpacing: gap
                 )
             }
-
-            HStack {
-                Text("\(weather.lowTemp)° ~ \(weather.highTemp)°")
-                Spacer()
-                Text("湿度 \(weather.humidity)%")
-            }
-            .font(KIWIDesignTokens.cardCaptionFont)
-            .foregroundStyle(.white.opacity(0.50))
         }
     }
 }
 
-// MARK: - 5. Minimalist Month Calendar Widget (Unified Scale & Fonts)
+// MARK: - 5. Minimalist Month Calendar Widget
 
 public struct CalendarMatrixContentView: View {
     public var events: [CalendarEventSummary]
@@ -558,10 +413,10 @@ public struct CalendarMatrixContentView: View {
         let monthTitle = CalendarService.monthHeaderTitle(for: now)
         let weekday = CalendarService.weekdayShortTitle(for: now)
         let metrics = CalendarService.computeTimeProgress(for: now)
-        let dot = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
-        let gap = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             KIWIHeaderBadge(
                 title: monthTitle,
                 theme: theme,
@@ -570,7 +425,7 @@ public struct CalendarMatrixContentView: View {
 
             Spacer(minLength: 0)
 
-            HStack(alignment: .center, spacing: 16) {
+            HStack(alignment: .center, spacing: 14) {
                 DotMatrixText(
                     String(format: "%02d", dayNum),
                     dotSize: dot,
@@ -580,37 +435,22 @@ public struct CalendarMatrixContentView: View {
                     glowIntensity: theme.dotGlowIntensity,
                     enabled: theme.useDotMatrixDigits
                 )
+                .fixedSize()
 
-                if size != .small {
-                    Spacer(minLength: 8)
-                    RectangularQuotaDotMatrix(
-                        progress: metrics.monthFraction,
-                        rows: KIWIDesignTokens.matrixRows,
-                        columns: 16,
-                        dotSize: dot,
-                        dotSpacing: gap,
-                        accentColor: theme.accent.primaryColor,
-                        glowIntensity: theme.dotGlowIntensity
-                    )
-                }
+                FullSpanWeeklyDotMatrix(
+                    remainingFraction: metrics.monthFraction,
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: theme.accent.primaryColor,
+                    glowIntensity: theme.dotGlowIntensity
+                )
+                .frame(maxWidth: .infinity)
             }
-
-            HStack {
-                if let first = events.first {
-                    Text("\(first.timeText) \(first.title)")
-                        .lineLimit(1)
-                } else {
-                    Text("今日无待办日程")
-                }
-                Spacer()
-            }
-            .font(KIWIDesignTokens.cardCaptionFont)
-            .foregroundStyle(.white.opacity(0.50))
         }
     }
 }
 
-// MARK: - 6. Independently Customizable Large Folder Widget (Unified Header & App Label Fonts)
+// MARK: - 6. Independently Customizable Large Folder Widget
 
 public struct LargeFolderContentView: View {
     public var folder: LauncherFolder

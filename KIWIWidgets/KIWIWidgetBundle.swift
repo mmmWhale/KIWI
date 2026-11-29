@@ -100,23 +100,26 @@ struct StandalonePlatformWidgetEntryView: View {
         let acc = resolvedAccount
         switch family {
         case .accessoryCircular:
-            Gauge(value: acc.usageFraction) {
+            Gauge(value: acc.remainingFraction) {
                 Text(acc.platform.shortCode)
             } currentValueLabel: {
-                Text("\(acc.usagePercentInt)%")
+                Text("\(acc.remainingPercentInt)%")
             }
             .gaugeStyle(.accessoryCircular)
 
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 3) {
-                Text(acc.platform.displayName).font(.caption.bold())
                 HStack {
-                    Text("5H \(acc.usagePercentInt)%")
+                    Text(acc.platform.displayName).font(.caption.bold())
                     Spacer()
-                    Text("周 \(Int((acc.weeklyUsageFraction * 100).rounded()))%")
+                    Text("\(acc.weeklyRemainingPercentInt)%")
+                        .font(.caption2.monospacedDigit())
                 }
-                .font(.caption2.monospacedDigit())
-                ProgressView(value: acc.weeklyUsageFraction)
+                HStack(spacing: 6) {
+                    Text("\(acc.remainingPercentInt)%")
+                        .font(.caption.bold().monospacedDigit())
+                    ProgressView(value: acc.weeklyRemainingFraction)
+                }
             }
 
         default:
@@ -140,7 +143,7 @@ struct KIWIAntigravityWidget: Widget {
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Antigravity 额度组件")
-        .description("左侧辉光点阵显示 5H 用量百分比，右侧圆点矩形点阵显示周用百分比。")
+        .description("左侧辉光点阵显示剩余额度，右侧等大圆点矩阵铺满展示周剩余额度，低余量橙红预警。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -156,7 +159,7 @@ struct KIWICodexWidget: Widget {
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("OpenAI Codex 额度组件")
-        .description("左侧辉光点阵显示 Codex 5H 用量百分比，右侧圆点矩形点阵显示周用百分比。")
+        .description("左侧辉光点阵显示 Codex 剩余额度，右侧等大圆点矩阵铺满展示周剩余额度，低余量橙红预警。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -172,7 +175,7 @@ struct KIWIClaudeWidget: Widget {
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Claude Code 额度组件")
-        .description("左侧辉光点阵显示 Claude 5H 用量百分比，右侧圆点矩形点阵显示周用百分比。")
+        .description("左侧辉光点阵显示 Claude 剩余额度，右侧等大圆点矩阵铺满展示周剩余额度，低余量橙红预警。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }

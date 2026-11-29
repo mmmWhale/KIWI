@@ -82,52 +82,52 @@ struct QuotaConfigView: View {
 
                             // Exact 1:1 Standalone Card Preview
                             SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
-                                .frame(height: 96)
-                                .padding(14)
-                                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
+                                .frame(height: 82)
+                                .padding(16)
+                                .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
 
-                            // 5H Usage % Slider
+                            // 5H Remaining % Slider (Color changes automatically: Green/Cyan -> Amber -> Orange-Red!)
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("左侧 5H 用量百分比")
+                                    Text("左侧 5H 剩余额度 (低余量自动变橙红色)")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.white.opacity(0.7))
                                     Spacer()
-                                    Text("\(account.usagePercentInt)%")
+                                    Text("\(account.remainingPercentInt)%")
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(account.platform.brandColor)
+                                        .foregroundStyle(KIWIQuotaColor.color(forRemaining: account.remainingFraction, theme: store.theme))
                                 }
                                 Slider(
                                     value: Binding(
-                                        get: { account.usedValue },
-                                        set: { account.usedValue = $0; store.saveAndReloadWidgets() }
+                                        get: { max(0, account.totalLimit - account.usedValue) },
+                                        set: { remain in account.usedValue = max(0, account.totalLimit - remain); store.saveAndReloadWidgets() }
                                     ),
                                     in: 0...max(1, account.totalLimit),
                                     step: 1
                                 )
-                                .tint(account.platform.brandColor)
+                                .tint(KIWIQuotaColor.color(forRemaining: account.remainingFraction, theme: store.theme))
                             }
 
-                            // Weekly Usage % Slider
+                            // Weekly Remaining % Slider
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("右侧周用百分比 (矩形点阵)")
+                                    Text("右侧周剩余额度 (铺满圆点矩阵)")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.white.opacity(0.7))
                                     Spacer()
-                                    Text("\(Int((account.weeklyUsageFraction * 100).rounded()))%")
+                                    Text("\(account.weeklyRemainingPercentInt)%")
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(KIWIQuotaColor.color(forRemaining: account.weeklyRemainingFraction, theme: store.theme))
                                 }
                                 Slider(
                                     value: Binding(
-                                        get: { account.weeklyUsedValue },
-                                        set: { account.weeklyUsedValue = $0; store.saveAndReloadWidgets() }
+                                        get: { max(0, account.weeklyTotalLimit - account.weeklyUsedValue) },
+                                        set: { remain in account.weeklyUsedValue = max(0, account.weeklyTotalLimit - remain); store.saveAndReloadWidgets() }
                                     ),
                                     in: 0...max(1, account.weeklyTotalLimit),
                                     step: 1
                                 )
-                                .tint(.white)
+                                .tint(KIWIQuotaColor.color(forRemaining: account.weeklyRemainingFraction, theme: store.theme))
                             }
                         }
                     }

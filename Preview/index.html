@@ -3,11 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KIWI · iPhone Duo 统一比例点阵与多形态极透明预览</title>
+  <title>KIWI · iPhone Duo 极简满铺点阵与语义辉光预览</title>
   <style>
-    /* =========================================================
-       STRICT UNIFIED DESIGN TOKENS (1:1 Typography & Grid Scale)
-       ========================================================= */
     :root {
       --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Rounded", "PingFang SC", sans-serif;
       --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -16,7 +13,6 @@
       --fs-pill: 12px;
       --fs-card-title: 13px;
       --fs-card-trailing: 12px;
-      --fs-card-caption: 11px;
       --fs-app-label: 11px;
 
       --card-radius: 28px;
@@ -40,11 +36,11 @@
       display: inline-flex; align-items: center; gap: 10px;
     }
     .duo-badge {
-      font-size: var(--fs-card-caption); font-family: var(--font-mono); font-weight: 500;
+      font-size: 11px; font-family: var(--font-mono); font-weight: 500;
       padding: 3px 9px; border-radius: 99px;
-      background: rgba(92, 225, 245, 0.14);
-      border: 1px solid rgba(92, 225, 245, 0.36);
-      color: #5ce1f5;
+      background: rgba(77, 230, 173, 0.14);
+      border: 1px solid rgba(77, 230, 173, 0.36);
+      color: #4de6ad;
     }
     .header p { color: rgba(255,255,255,0.48); font-size: var(--fs-pill); margin-top: 6px; }
 
@@ -71,14 +67,14 @@
     }
 
     /* =========================================================
-       iPhone Duo 3-Posture Hardware Chassis
+       iPhone Duo 3-Posture Foldable Chassis
        ========================================================= */
     .duo-device {
       width: 900px; max-width: 100%;
       border-radius: 48px; padding: 13px;
       background: linear-gradient(145deg, #32363f 0%, #16181d 50%, #292d36 100%);
       box-shadow: 0 0 0 1.2px rgba(255,255,255,0.28), 0 0 0 4px #090b0f, 0 40px 100px rgba(0,0,0,0.82);
-      transition: all 0.42s cubic-bezier(0.2, 0.8, 0.2, 1);
+      transition: width 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
       position: relative;
     }
     .duo-device[data-posture="folded"] { width: 404px; border-radius: 54px; }
@@ -103,16 +99,15 @@
       margin: 16px -20px; padding: 7px 24px;
       background: linear-gradient(180deg, rgba(0,0,0,0.32), rgba(255,255,255,0.05), rgba(0,0,0,0.26));
       border-top: 1px solid rgba(255,255,255,0.13); border-bottom: 1px solid rgba(255,255,255,0.08);
-      font-family: var(--font-mono); font-size: var(--fs-card-caption); color: rgba(255,255,255,0.44);
+      font-family: var(--font-mono); font-size: 11px; color: rgba(255,255,255,0.42);
     }
     .duo-device[data-posture="flex"] .h-hinge-bar { display: flex; }
 
-    /* Wallpapers */
     .duo-screen.wp-aurora {
       background:
-        radial-gradient(65% 58% at 18% 18%, rgba(56, 189, 248, 0.62) 0%, transparent 62%),
-        radial-gradient(58% 55% at 84% 24%, rgba(168, 85, 247, 0.54) 0%, transparent 60%),
-        radial-gradient(65% 62% at 52% 88%, rgba(20, 184, 166, 0.48) 0%, transparent 64%),
+        radial-gradient(65% 58% at 18% 18%, rgba(56, 189, 248, 0.60) 0%, transparent 62%),
+        radial-gradient(58% 55% at 84% 24%, rgba(168, 85, 247, 0.52) 0%, transparent 60%),
+        radial-gradient(65% 62% at 52% 88%, rgba(20, 184, 166, 0.46) 0%, transparent 64%),
         linear-gradient(160deg, #071226 0%, #0c1e38 52%, #050914 100%);
     }
     .duo-screen.wp-crystal {
@@ -146,23 +141,24 @@
       align-self: center;
     }
     .rail-dot { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; color: rgba(255,255,255,0.52); font-size: 14px; }
-    .rail-dot.on { background: rgba(255,255,255,0.14); color: #5ce1f5; }
+    .rail-dot.on { background: rgba(255,255,255,0.14); color: #4de6ad; }
 
-    .content-stage { flex: 1; }
+    .content-stage { flex: 1; min-width: 0; }
     .duo-device[data-posture="unfolded"] .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
     .duo-device[data-posture="folded"] .main-grid { display: flex; flex-direction: column; gap: 14px; }
     .duo-device[data-posture="flex"] .main-grid { display: flex; flex-direction: column; }
     .duo-device[data-posture="flex"] .platforms-stack { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .duo-device[data-posture="flex"] .right-stack { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; align-items: stretch; }
-    .platforms-stack, .right-stack { display: flex; flex-direction: column; gap: 14px; }
+    .platforms-stack, .right-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
     /* =========================================================
-       UNIFIED CARDS & STRICT 3-BAND TYPOGRAPHY HIERARCHY
+       PURE MINIMALIST CARDS (NO FOOTER TEXT CLUTTER!)
        ========================================================= */
     .w-card {
       position: relative; border-radius: var(--card-radius); padding: var(--card-pad);
       overflow: hidden; transition: all 0.28s ease;
       display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+      min-width: 0;
     }
     .w-card.sm-pad { padding: var(--card-pad-sm); gap: 12px; }
 
@@ -170,11 +166,11 @@
       background: linear-gradient(145deg, rgba(255,255,255,0.062) 0%, rgba(255,255,255,0.015) 50%, rgba(255,255,255,0.038) 100%);
       backdrop-filter: blur(9px) saturate(195%) brightness(1.07);
       -webkit-backdrop-filter: blur(9px) saturate(195%) brightness(1.07);
-      box-shadow: 0 18px 36px rgba(0,0,0,0.18), inset 0 1px 0.5px rgba(255,255,255,0.72), inset 0 -1.5px 6px rgba(92,225,245,0.08);
+      box-shadow: 0 18px 36px rgba(0,0,0,0.18), inset 0 1px 0.5px rgba(255,255,255,0.72);
     }
     .w-card[data-card-style="liquid"]::before {
       content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.15px;
-      background: linear-gradient(135deg, rgba(255,255,255,0.85) 0%, rgba(92,225,245,0.30) 18%, rgba(255,255,255,0.05) 54%, rgba(255,255,255,0.36) 100%);
+      background: linear-gradient(135deg, rgba(255,255,255,0.85) 0%, rgba(92,225,245,0.28) 18%, rgba(255,255,255,0.05) 54%, rgba(255,255,255,0.36) 100%);
       -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none;
@@ -196,7 +192,7 @@
       border: 1px solid rgba(255,255,255,0.12); border-radius: 24px;
     }
 
-    /* Band 1: Unified Card Header (Identical on EVERY card!) */
+    /* Unified Top Header */
     .card-header {
       display: flex; justify-content: space-between; align-items: baseline;
       position: relative; z-index: 2;
@@ -204,40 +200,30 @@
     .card-title {
       display: inline-flex; align-items: center; gap: 7px;
       font-family: var(--font-sans); font-size: var(--fs-card-title); font-weight: 600;
-      color: rgba(255,255,255,0.90);
-    }
-    .dot-ind { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-    .card-trailing {
-      display: inline-flex; align-items: baseline; gap: 4px;
-      font-family: var(--font-sans); font-size: var(--fs-card-trailing); font-weight: 500;
-      color: rgba(255,255,255,0.54);
-    }
-    .card-trailing b {
-      font-family: var(--font-mono); font-size: var(--fs-card-trailing); font-weight: 600;
       color: rgba(255,255,255,0.92);
     }
+    .dot-ind { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+    .card-pct {
+      font-family: var(--font-mono); font-size: var(--fs-card-trailing); font-weight: 600;
+    }
 
-    /* Band 2: 1:1 Proportion-Locked 7-Row Matrix Band */
+    /* Full-Span 7-Row Matrix Band (Left = 5H Font, Right = Flex-1 Full-Span Matrix!) */
     .matrix-band {
-      display: flex; justify-content: space-between; align-items: center; gap: 14px;
-      position: relative; z-index: 2;
+      display: flex; align-items: center; gap: 14px;
+      position: relative; z-index: 2; width: 100%;
+    }
+    .matrix-fill-host {
+      flex: 1; min-width: 40px; display: flex; justify-content: flex-end; align-items: center;
     }
 
-    /* Band 3: Unified Bottom Caption Row (Identical 11px Monospace on EVERY card!) */
-    .card-footer {
-      display: flex; justify-content: space-between; align-items: center;
-      font-family: var(--font-mono); font-size: var(--fs-card-caption); font-weight: 500;
-      color: rgba(255,255,255,0.50); position: relative; z-index: 2;
-    }
-
-    /* Independent Folder Chips & Icons */
+    /* Independent Folder */
     .folder-chips {
       display: inline-flex; gap: 3px; background: rgba(0,0,0,0.22);
       border: 1px solid rgba(255,255,255,0.14); border-radius: 99px; padding: 2px;
     }
     .f-chip {
       border: none; background: transparent; color: rgba(255,255,255,0.58);
-      font-family: var(--font-sans); font-size: var(--fs-card-caption); font-weight: 500;
+      font-family: var(--font-sans); font-size: 11px; font-weight: 500;
       padding: 2.5px 8px; border-radius: 99px; cursor: pointer;
     }
     .f-chip.on { background: #fff; color: #06080d; font-weight: 600; }
@@ -261,14 +247,14 @@
     .app-sq svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
     .mini-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    canvas { display: block; }
+    canvas { display: block; flex-shrink: 0; }
   </style>
 </head>
 <body>
 
   <div class="header">
-    <h1>KIWI <span class="duo-badge">iPhone Duo · 1:1 比例锁定</span></h1>
-    <p>左侧 7 行辉光点阵字体与右侧 7 行圆点矩形矩阵严格同比例 · 全局四级字号完全统一</p>
+    <h1>KIWI <span class="duo-badge">语义色彩余量 · 1:1 满铺矩阵</span></h1>
+    <p>充足翠青 · 中等暖珀 · 低余量橙红告警 · 周剩余圆点与 5H 数字同尺寸铺满组件</p>
   </div>
 
   <div class="controls">
@@ -313,61 +299,52 @@
 
         <div class="content-stage">
           <div class="main-grid">
-            <!-- SEPARATE MINIMALIST AI PLATFORM CARDS (1:1 Matched 7-Row Dot Scale!) -->
+            <!-- STANDALONE AI PLATFORM CARDS:
+                 1. Antigravity (78% 5H, 81% Weekly -> Abundant Mint-Cyan)
+                 2. OpenAI Codex (42% 5H, 59% Weekly -> Moderate Amber / Mint)
+                 3. Claude Code (16% 5H, 18% Weekly -> Low Quota Orange-Red!) -->
             <div class="platforms-stack">
-              <!-- Card 1: Antigravity -->
-              <div class="w-card global-card" data-card-style="liquid">
+              <div class="w-card global-card quota-card" data-card-style="liquid" data-r5="0.78" data-rw="0.81">
                 <div class="card-header">
-                  <span class="card-title"><i class="dot-ind" style="background:#5ce1f5;box-shadow:0 0 8px #5ce1f5"></i>Antigravity</span>
-                  <span class="card-trailing">周用 <b>19%</b></span>
+                  <span class="card-title"><i class="dot-ind"></i>Antigravity</span>
+                  <span class="card-pct">81%</span>
                 </div>
                 <div class="matrix-band">
-                  <canvas class="dm-glow" data-text="28%" data-scale="std" data-glow="#5ce1f5"></canvas>
-                  <canvas class="rect-matrix" data-p="0.19" data-cols="16" data-scale="std" data-accent="#5ce1f5"></canvas>
-                </div>
-                <div class="card-footer">
-                  <span>5H 用量</span><span>重置 02:18</span>
+                  <canvas class="dm-5h" data-scale="std"></canvas>
+                  <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
                 </div>
               </div>
 
-              <!-- Card 2: OpenAI Codex -->
-              <div class="w-card global-card" data-card-style="liquid">
+              <div class="w-card global-card quota-card" data-card-style="liquid" data-r5="0.42" data-rw="0.59">
                 <div class="card-header">
-                  <span class="card-title"><i class="dot-ind" style="background:#38dc9e;box-shadow:0 0 8px #38dc9e"></i>OpenAI Codex</span>
-                  <span class="card-trailing">周用 <b>41%</b></span>
+                  <span class="card-title"><i class="dot-ind"></i>OpenAI Codex</span>
+                  <span class="card-pct">59%</span>
                 </div>
                 <div class="matrix-band">
-                  <canvas class="dm-glow" data-text="36%" data-scale="std" data-glow="#38dc9e"></canvas>
-                  <canvas class="rect-matrix" data-p="0.41" data-cols="16" data-scale="std" data-accent="#38dc9e"></canvas>
-                </div>
-                <div class="card-footer">
-                  <span>5H 用量</span><span>重置 03:42</span>
+                  <canvas class="dm-5h" data-scale="std"></canvas>
+                  <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
                 </div>
               </div>
 
-              <!-- Card 3: Claude Code -->
-              <div class="w-card global-card" data-card-style="liquid">
+              <div class="w-card global-card quota-card" data-card-style="liquid" data-r5="0.16" data-rw="0.18">
                 <div class="card-header">
-                  <span class="card-title"><i class="dot-ind" style="background:#ff9e64;box-shadow:0 0 8px #ff9e64"></i>Claude Code</span>
-                  <span class="card-trailing">周用 <b>32%</b></span>
+                  <span class="card-title"><i class="dot-ind"></i>Claude Code</span>
+                  <span class="card-pct">18%</span>
                 </div>
                 <div class="matrix-band">
-                  <canvas class="dm-glow" data-text="22%" data-scale="std" data-glow="#ff9e64"></canvas>
-                  <canvas class="rect-matrix" data-p="0.32" data-cols="16" data-scale="std" data-accent="#ff9e64"></canvas>
-                </div>
-                <div class="card-footer">
-                  <span>5H 用量</span><span>重置 04:10</span>
+                  <canvas class="dm-5h" data-scale="std"></canvas>
+                  <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="std"></canvas></div>
                 </div>
               </div>
             </div>
 
             <div class="h-hinge-bar"><span>─── DUO HINGE · 90° TABLETOP FLEX ───</span></div>
 
-            <!-- RIGHT / LOWER: Independent Large Folder + Proportion-Matched Telemetry & Weather -->
+            <!-- RIGHT / LOWER: Independent Large Folder + Telemetry & Weather -->
             <div class="right-stack">
               <div class="w-card" id="folderCard" data-card-style="liquid">
                 <div class="card-header">
-                  <span class="card-title"><i class="dot-ind" style="background:#5ce1f5;box-shadow:0 0 8px #5ce1f5"></i>大文件夹</span>
+                  <span class="card-title"><i class="dot-ind" style="background:#4de6ad;box-shadow:0 0 8px #4de6ad"></i>大文件夹</span>
                   <div class="folder-chips" id="folderStyleGroup">
                     <button class="f-chip on" data-fstyle="liquid">极透</button>
                     <button class="f-chip" data-fstyle="frameless">无框</button>
@@ -388,33 +365,25 @@
               </div>
 
               <div class="mini-pair">
-                <!-- Small Card 1: Telemetry (Uses unified compact scale on BOTH font & 7x7 matrix!) -->
-                <div class="w-card sm-pad global-card" data-card-style="liquid">
+                <div class="w-card sm-pad global-card quota-card" data-card-style="liquid" data-r5="0.78" data-rw="0.56" data-fixed-left="22%">
                   <div class="card-header">
-                    <span class="card-title"><i class="dot-ind" style="background:#5ce1f5;box-shadow:0 0 8px #5ce1f5"></i>硬件遥测</span>
-                    <span class="card-trailing">RAM <b>56%</b></span>
+                    <span class="card-title"><i class="dot-ind"></i>CPU · 内存</span>
+                    <span class="card-pct">56%</span>
                   </div>
                   <div class="matrix-band">
-                    <canvas class="dm-glow" data-text="22%" data-scale="compact" data-glow="#5ce1f5"></canvas>
-                    <canvas class="rect-matrix" data-p="0.56" data-cols="7" data-scale="compact" data-accent="#5ce1f5"></canvas>
-                  </div>
-                  <div class="card-footer">
-                    <span>CPU 负载</span><span>6.7/12G</span>
+                    <canvas class="dm-5h" data-scale="compact"></canvas>
+                    <div class="matrix-fill-host"><canvas class="full-matrix" data-scale="compact"></canvas></div>
                   </div>
                 </div>
 
-                <!-- Small Card 2: Weather (Uses unified compact scale on BOTH 18° font & 7x9 weather glyph!) -->
                 <div class="w-card sm-pad global-card" data-card-style="liquid">
                   <div class="card-header">
-                    <span class="card-title"><i class="dot-ind" style="background:#5ce1f5;box-shadow:0 0 8px #5ce1f5"></i>Shanghai</span>
-                    <span class="card-trailing">多云</span>
+                    <span class="card-title"><i class="dot-ind" style="background:#4de6ad;box-shadow:0 0 8px #4de6ad"></i>Shanghai</span>
+                    <span class="card-pct" style="color:rgba(255,255,255,0.68)">多云</span>
                   </div>
-                  <div class="matrix-band">
-                    <canvas class="dm-glow" data-text="18°" data-scale="compact" data-glow="#5ce1f5"></canvas>
+                  <div class="matrix-band" style="justify-content:space-between;">
+                    <canvas class="dm-static" data-text="18°" data-scale="compact"></canvas>
                     <canvas class="wglyph" data-scale="compact"></canvas>
-                  </div>
-                  <div class="card-footer">
-                    <span>12° ~ 21°</span><span>湿度 54%</span>
                   </div>
                 </div>
               </div>
@@ -426,11 +395,10 @@
   </div>
 
   <script>
-    // Unified 7-Row Dot-Matrix Design Tokens (Shared 1:1 across Font, Rectangular Matrix & Weather Icon!)
     const TOKENS = {
       rows: 7,
-      std: { dot: 3.9, gap: 1.5 },
-      compact: { dot: 3.4, gap: 1.3 }
+      std: { dot: 4.1, gap: 1.55 },
+      compact: { dot: 3.5, gap: 1.3 }
     };
 
     const GLYPHS = {
@@ -441,6 +409,16 @@
     };
 
     let globalStyle = 'liquid';
+
+    // Semantic Remaining-Quota Color Function:
+    // < 25% -> Orange-Red (#FF4D2A)
+    // 25%..49% -> Warm Amber (#FFB020)
+    // >= 50% -> Luminous Mint-Cyan (#4DE6AD) or MD3 Iris
+    function quotaColor(remainingFraction) {
+      if (remainingFraction < 0.25) return '#ff4d2a';
+      if (remainingFraction < 0.50) return '#ffb020';
+      return globalStyle === 'md3' ? '#d0bcff' : '#4de6ad';
+    }
 
     function setupHiDPI(canvas, w, h) {
       const dpr = window.devicePixelRatio || 2;
@@ -457,91 +435,115 @@
       return el.dataset.scale === 'compact' ? TOKENS.compact : TOKENS.std;
     }
 
-    function renderGlowingDigits() {
-      document.querySelectorAll('canvas.dm-glow').forEach(cv => {
-        const text = cv.dataset.text || '00';
-        const { dot, gap } = getScale(cv);
-        const glowHex = globalStyle === 'md3' ? '#d0bcff' : (cv.dataset.glow || '#5ce1f5');
-        const pitch = dot + gap, charGap = dot * 1.25, pad = Math.ceil(dot * 2.2);
-
-        let coreW = 0;
-        const chars = [...text];
-        chars.forEach((ch, idx) => {
-          const cols = (ch === '°') ? 4 : 5;
-          coreW += cols * dot + (cols - 1) * gap + (idx < chars.length - 1 ? charGap : 0);
-        });
-        const coreH = TOKENS.rows * dot + (TOKENS.rows - 1) * gap;
-        const ctx = setupHiDPI(cv, Math.ceil(coreW + pad * 2), Math.ceil(coreH + pad * 2));
-        cv.style.margin = (-pad) + 'px';
-
-        let x = pad;
-        chars.forEach(ch => {
-          const rows = GLYPHS[ch] || GLYPHS['0'];
-          const cols = (ch === '°') ? 4 : 5;
-          const isPunct = (ch === '%' || ch === '°');
-          for (let r = 0; r < TOKENS.rows; r++) {
-            for (let c = 0; c < cols; c++) {
-              const cx = x + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
-              if ((rows[r] >> (4 - c)) & 1) {
-                ctx.save();
-                ctx.shadowColor = glowHex;
-                ctx.shadowBlur = dot * 2.6;
-                ctx.beginPath(); ctx.arc(cx, cy, dot * 0.62, 0, Math.PI * 2);
-                ctx.fillStyle = isPunct ? glowHex : 'rgba(255,255,255,0.58)'; ctx.fill();
-                ctx.restore();
-
-                ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-                ctx.fillStyle = isPunct ? glowHex : '#ffffff'; ctx.fill();
-              } else {
-                ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-                ctx.fillStyle = 'rgba(255,255,255,0.065)'; ctx.fill();
-              }
-            }
-          }
-          x += cols * dot + (cols - 1) * gap + charGap;
-        });
+    // Renders unified-color glowing 5x7 dot-matrix string (ALL characters including % share ONE identical color!)
+    function drawDotString(cv, text, color) {
+      const { dot, gap } = getScale(cv);
+      const pitch = dot + gap, charGap = dot * 1.25, pad = Math.ceil(dot * 2.0);
+      const chars = [...text];
+      let coreW = 0;
+      chars.forEach((ch, idx) => {
+        const cols = (ch === '°') ? 4 : 5;
+        coreW += cols * dot + (cols - 1) * gap + (idx < chars.length - 1 ? charGap : 0);
       });
-    }
+      const coreH = TOKENS.rows * dot + (TOKENS.rows - 1) * gap;
+      const ctx = setupHiDPI(cv, Math.ceil(coreW + pad * 2), Math.ceil(coreH + pad * 2));
+      cv.style.margin = (-pad) + 'px';
 
-    // Renders a 7-Row Rectangular Dot Matrix with the EXACT SAME dot diameter & gap as renderGlowingDigits!
-    function renderRectMatrices() {
-      document.querySelectorAll('canvas.rect-matrix').forEach(cv => {
-        const p = parseFloat(cv.dataset.p || '0.35');
-        const cols = parseInt(cv.dataset.cols || '16', 10);
-        const rows = TOKENS.rows;
-        const { dot, gap } = getScale(cv);
-        const pitch = dot + gap;
-        const pad = Math.ceil(dot * 1.6);
-        const coreW = cols * dot + (cols - 1) * gap;
-        const coreH = rows * dot + (rows - 1) * gap;
-        const accent = globalStyle === 'md3' ? '#d0bcff' : (cv.dataset.accent || '#5ce1f5');
-
-        const ctx = setupHiDPI(cv, Math.ceil(coreW + pad * 2), Math.ceil(coreH + pad * 2));
-        cv.style.margin = (-pad) + 'px';
-
-        const total = rows * cols, lit = Math.round(p * total);
-        for (let c = 0; c < cols; c++) {
-          for (let r = 0; r < rows; r++) {
-            const idx = c * rows + r;
-            const cx = pad + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
-            if (idx < lit) {
-              const isFront = idx >= lit - rows;
+      let x = pad;
+      chars.forEach(ch => {
+        const rows = GLYPHS[ch] || GLYPHS['0'];
+        const cols = (ch === '°') ? 4 : 5;
+        for (let r = 0; r < TOKENS.rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const cx = x + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
+            if ((rows[r] >> (4 - c)) & 1) {
               ctx.save();
-              ctx.shadowColor = accent; ctx.shadowBlur = isFront ? dot * 2.0 : dot * 1.0;
+              ctx.shadowColor = color;
+              ctx.shadowBlur = dot * 2.6;
+              ctx.beginPath(); ctx.arc(cx, cy, dot * 0.62, 0, Math.PI * 2);
+              ctx.fillStyle = color; ctx.fill();
+              ctx.restore();
+
               ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-              ctx.fillStyle = isFront ? accent : 'rgba(255,255,255,0.94)';
-              ctx.fill(); ctx.restore();
+              ctx.fillStyle = color; ctx.fill();
             } else {
               ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(255,255,255,0.13)'; ctx.fill();
+              ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fill();
             }
           }
         }
+        x += cols * dot + (cols - 1) * gap + charGap;
       });
     }
 
-    // 7x9 Weather Pixel Glyph using the EXACT SAME dot diameter & gap!
-    function renderWeather() {
+    // Renders Full-Span 7-Row Rectangular Dot Matrix with IDENTICAL circle diameter & gap, filling the remaining width!
+    function drawFullSpanMatrix(cv, remainingFraction, color) {
+      const host = cv.parentElement;
+      const availW = Math.max(36, host.clientWidth);
+      const { dot, gap } = getScale(cv);
+      const pitch = dot + gap, rows = TOKENS.rows;
+      const cols = Math.max(4, Math.floor((availW + gap) / pitch));
+      const pad = Math.ceil(dot * 1.6);
+      const coreW = cols * dot + (cols - 1) * gap;
+      const coreH = rows * dot + (rows - 1) * gap;
+
+      const ctx = setupHiDPI(cv, Math.ceil(coreW + pad * 2), Math.ceil(coreH + pad * 2));
+      cv.style.margin = (-pad) + 'px';
+
+      const total = rows * cols, lit = Math.round(remainingFraction * total);
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows; r++) {
+          const idx = c * rows + r;
+          const cx = pad + c * pitch + dot / 2, cy = pad + r * pitch + dot / 2;
+          if (idx < lit) {
+            ctx.save();
+            ctx.shadowColor = color;
+            ctx.shadowBlur = dot * 1.6;
+            ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.restore();
+          } else {
+            ctx.beginPath(); ctx.arc(cx, cy, dot / 2, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255,255,255,0.13)';
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    function renderAll() {
+      // 1. Render all Quota & Telemetry Cards (Pass 1 draws left 5H digits so flex host gets exact remaining width; Pass 2 fills right matrix!)
+      const cards = document.querySelectorAll('.quota-card');
+      cards.forEach(card => {
+        const r5 = parseFloat(card.dataset.r5 || '0.75');
+        const rw = parseFloat(card.dataset.rw || '0.80');
+        const col5 = quotaColor(r5);
+        const colW = quotaColor(rw);
+
+        const dotInd = card.querySelector('.dot-ind');
+        dotInd.style.background = col5;
+        dotInd.style.boxShadow = `0 0 8px ${col5}`;
+
+        const pctEl = card.querySelector('.card-pct');
+        pctEl.style.color = colW;
+
+        const leftText = card.dataset.fixedLeft || `${Math.round(r5 * 100)}%`;
+        drawDotString(card.querySelector('canvas.dm-5h'), leftText, col5);
+      });
+
+      // Pass 2: Now that left canvas widths are set, measure exact remaining width and fill edge-to-edge!
+      cards.forEach(card => {
+        const rw = parseFloat(card.dataset.rw || '0.80');
+        const colW = quotaColor(rw);
+        drawFullSpanMatrix(card.querySelector('canvas.full-matrix'), rw, colW);
+      });
+
+      // Weather static card
+      document.querySelectorAll('canvas.dm-static').forEach(cv => {
+        drawDotString(cv, cv.dataset.text, '#ffffff');
+      });
+
       const wm = [
         [0,0,0,0,0,2,0,2,0],
         [0,0,1,1,0,2,2,2,0],
@@ -551,27 +553,18 @@
         [0,1,1,1,1,1,1,0,0],
         [0,0,0,0,0,0,0,0,0]
       ];
-      const accent = globalStyle === 'md3' ? '#d0bcff' : '#5ce1f5';
+      const wAcc = globalStyle === 'md3' ? '#d0bcff' : '#4de6ad';
       document.querySelectorAll('canvas.wglyph').forEach(cv => {
         const { dot, gap } = getScale(cv);
         const pitch = dot + gap, cols = 9, rows = TOKENS.rows;
-        const w = cols * dot + (cols - 1) * gap, h = rows * dot + (rows - 1) * gap;
-        const ctx = setupHiDPI(cv, Math.ceil(w), Math.ceil(h));
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
-            const v = wm[r][c];
-            ctx.beginPath(); ctx.arc(c * pitch + dot / 2, r * pitch + dot / 2, dot / 2, 0, Math.PI * 2);
-            ctx.fillStyle = v === 2 ? accent : (v === 1 ? '#ffffff' : 'rgba(255,255,255,0.065)');
-            ctx.fill();
-          }
+        const ctx = setupHiDPI(cv, Math.ceil(cols * dot + (cols - 1) * gap), Math.ceil(rows * dot + (rows - 1) * gap));
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+          const v = wm[r][c];
+          ctx.beginPath(); ctx.arc(c * pitch + dot / 2, r * pitch + dot / 2, dot / 2, 0, Math.PI * 2);
+          ctx.fillStyle = v === 2 ? wAcc : (v === 1 ? '#ffffff' : 'rgba(255,255,255,0.07)');
+          ctx.fill();
         }
       });
-    }
-
-    function renderAll() {
-      renderGlowingDigits();
-      renderRectMatrices();
-      renderWeather();
     }
 
     const postureTitles = {
@@ -587,6 +580,7 @@
         const p = btn.dataset.posture;
         document.getElementById('duoDevice').dataset.posture = p;
         document.getElementById('postureLabel').textContent = postureTitles[p];
+        setTimeout(renderAll, 400);
       });
     });
 
@@ -616,6 +610,7 @@
       });
     });
 
+    new ResizeObserver(renderAll).observe(document.getElementById('duoDevice'));
     renderAll();
   </script>
 </body>

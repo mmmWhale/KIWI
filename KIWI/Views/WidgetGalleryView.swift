@@ -119,7 +119,7 @@ struct WidgetGalleryView: View {
     private func standalonePlatformCard(account: AIQuotaAccount) -> some View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
             SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
-                .frame(height: 106)
+                .frame(height: 82)
         }
     }
 
@@ -136,11 +136,11 @@ struct WidgetGalleryView: View {
         HStack(spacing: 14) {
             KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
                 SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
-                    .frame(height: 118)
+                    .frame(height: 88)
             }
             KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
                 WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
-                    .frame(height: 118)
+                    .frame(height: 88)
             }
         }
     }

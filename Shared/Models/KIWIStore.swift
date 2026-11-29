@@ -122,11 +122,11 @@ public final class KIWIStore: ObservableObject {
             AIQuotaAccount(
                 platform: .antigravity,
                 planLabel: "Google AI Ultra",
-                usedValue: 28,
+                usedValue: 22, // 78% Remaining -> Healthy Mint-Cyan
                 totalLimit: 100,
                 unit: "%",
                 resetDate: now.addingTimeInterval(2 * 3600 + 18 * 60),
-                weeklyUsedValue: 19,
+                weeklyUsedValue: 19, // 81% Remaining
                 weeklyTotalLimit: 100,
                 weeklyResetDate: now.addingTimeInterval(4 * 86400 + 11 * 3600),
                 secondaryLabel: "Gemini 4 · Claude"
@@ -134,11 +134,11 @@ public final class KIWIStore: ObservableObject {
             AIQuotaAccount(
                 platform: .codex,
                 planLabel: "Codex Pro · CLI",
-                usedValue: 36,
+                usedValue: 58, // 42% Remaining -> Moderate Warm Amber
                 totalLimit: 100,
                 unit: "%",
                 resetDate: now.addingTimeInterval(3 * 3600 + 42 * 60),
-                weeklyUsedValue: 41,
+                weeklyUsedValue: 41, // 59% Remaining
                 weeklyTotalLimit: 100,
                 weeklyResetDate: now.addingTimeInterval(3 * 86400 + 16 * 3600),
                 secondaryLabel: "codex-1 · o3"
@@ -146,13 +146,13 @@ public final class KIWIStore: ObservableObject {
             AIQuotaAccount(
                 platform: .claudeCode,
                 planLabel: "Max 20x",
-                usedValue: 22,
+                usedValue: 84, // 16% Remaining -> Low Quota Orange-Red!
                 totalLimit: 100,
                 unit: "%",
-                resetDate: now.addingTimeInterval(4 * 3600 + 10 * 60),
-                weeklyUsedValue: 32,
+                resetDate: now.addingTimeInterval(1 * 3600 + 12 * 60),
+                weeklyUsedValue: 82, // 18% Remaining -> Low Quota Orange-Red!
                 weeklyTotalLimit: 100,
-                weeklyResetDate: now.addingTimeInterval(5 * 86400 + 4 * 3600),
+                weeklyResetDate: now.addingTimeInterval(1 * 86400 + 4 * 3600),
                 secondaryLabel: "Opus · Sonnet"
             ),
             AIQuotaAccount(
@@ -162,7 +162,7 @@ public final class KIWIStore: ObservableObject {
                 totalLimit: 100,
                 unit: "%",
                 resetDate: now.addingTimeInterval(4 * 3600 + 50 * 60),
-                weeklyUsedValue: 46,
+                weeklyUsedValue: 36,
                 weeklyTotalLimit: 100,
                 weeklyResetDate: now.addingTimeInterval(6 * 86400),
                 secondaryLabel: "Fast Requests"

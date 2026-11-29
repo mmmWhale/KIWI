@@ -196,19 +196,40 @@ public enum iPhoneDuoPosture: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
+// MARK: - Semantic Remaining-Quota Color System (Low Quota = Orange-Red!)
+
+public enum KIWIQuotaColor {
+    /// Maps remaining quota fraction (0.0 ... 1.0) to intuitive status color:
+    /// - < 25%: Vibrant Orange-Red (#FF4D2A) warning glow
+    /// - 25% ..< 50%: Warm Amber (#FFB020) moderate glow
+    /// - >= 50%: Abundant Luminous Mint/Cyan (or Material You accent)
+    public static func color(forRemaining fraction: Double, theme: KIWIThemeConfiguration) -> Color {
+        let clamped = min(max(fraction, 0.0), 1.0)
+        if clamped < 0.25 {
+            return Color(red: 1.00, green: 0.30, blue: 0.16) // #FF4D2A Orange-Red
+        } else if clamped < 0.50 {
+            return Color(red: 1.00, green: 0.69, blue: 0.13) // #FFB020 Warm Amber
+        } else {
+            return theme.style == .materialYou
+                ? theme.accent.primaryColor
+                : Color(red: 0.30, green: 0.90, blue: 0.68)  // #4DE6AD Luminous Mint-Cyan
+        }
+    }
+}
+
 // MARK: - Unified Design Tokens (1:1 Matched Dot-Matrix Pitch & Strict Typography Scale)
 
 public enum KIWIDesignTokens {
-    // Standard / Medium-Large Card Matrix Grid (7 rows shared by Font & Rectangular Matrix!)
+    // Standard / Medium-Large Card Matrix Grid (7 rows shared 1:1 by Font & Full-Span Matrix!)
     public static let matrixRows: Int = 7
-    public static let stdDotSize: CGFloat = 4.0
-    public static let stdDotGap: CGFloat = 1.5
-    public static let stdMatrixHeight: CGFloat = CGFloat(matrixRows) * stdDotSize + CGFloat(matrixRows - 1) * stdDotGap // 37.0pt
+    public static let stdDotSize: CGFloat = 4.4
+    public static let stdDotGap: CGFloat = 1.6
+    public static let stdMatrixHeight: CGFloat = CGFloat(matrixRows) * stdDotSize + CGFloat(matrixRows - 1) * stdDotGap // 40.4pt
 
-    // Small Card Matrix Grid (7 rows shared by Font & Small Rectangular Matrix / Weather Glyph!)
-    public static let compactDotSize: CGFloat = 3.5
-    public static let compactDotGap: CGFloat = 1.3
-    public static let compactMatrixHeight: CGFloat = CGFloat(matrixRows) * compactDotSize + CGFloat(matrixRows - 1) * compactDotGap // 32.3pt
+    // Small Card Matrix Grid (7 rows shared 1:1 by Font, Full-Span Matrix & Weather Glyph!)
+    public static let compactDotSize: CGFloat = 3.6
+    public static let compactDotGap: CGFloat = 1.35
+    public static let compactMatrixHeight: CGFloat = CGFloat(matrixRows) * compactDotSize + CGFloat(matrixRows - 1) * compactDotGap // 33.3pt
 
     // Strict Unified Font Sizes Across All Cards & Views
     public static let pageTitleFont: Font = .system(size: 20, weight: .bold, design: .rounded)

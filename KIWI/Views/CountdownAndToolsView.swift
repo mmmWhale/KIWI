@@ -18,6 +18,7 @@ struct CountdownAndToolsView: View {
                 // 1. Live Hardware Telemetry Card
                 KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                     SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .medium)
+                        .frame(height: 82)
                 }
 
                 // 2. Weather City Selector
