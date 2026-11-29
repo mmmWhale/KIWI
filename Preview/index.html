@@ -224,14 +224,18 @@
     .wk-prefix { color: rgba(255,255,255,0.46); }
     .wk-val { color: rgba(255,255,255,0.92); }
 
-    /* 7-Row Matrix Band with Generous Center Breathing Gap (28px!) */
+    /* 7-Row Matrix Band: Strict 50% / 50% Split (Right Matrix Starts Strictly at the Vertical Centerline!) */
     .matrix-band {
-      display: flex; align-items: center; gap: 28px;
+      display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 0;
       position: relative; z-index: 2; width: 100%;
     }
-    .w-card.sm-pad .matrix-band { gap: 18px; }
+    .matrix-band > canvas.dm-5h { justify-self: start; }
     .matrix-fill-host {
-      flex: 1; min-width: 36px; display: flex; justify-content: flex-end; align-items: center;
+      width: 100%; min-width: 0; display: flex; justify-content: flex-start; align-items: center;
+    }
+    .weather-band {
+      display: flex; align-items: center; justify-content: space-between;
+      position: relative; z-index: 2; width: 100%;
     }
 
     /* Independent Folder */
@@ -273,7 +277,7 @@
 
   <div class="header">
     <h1>KIWI <span class="duo-badge">1:1 纯净点阵 · 支持单/多平台控件</span></h1>
-    <p>去除状态着色 · 左右完全同一像素管线绘制 · 中间 28pt 留白 · 右上角 WK 百分比 · 一键切换多平台同屏</p>
+    <p>去除状态着色 · 左右完全同一像素管线绘制 · 右侧矩阵严格从 50% 中线起排 · 右上角 WK 百分比 · 一键切换多平台同屏</p>
   </div>
 
   <div class="controls">
@@ -442,7 +446,7 @@
                     <span class="card-title"><i class="dot-ind"></i>Shanghai</span>
                     <span class="wk-badge"><span class="wk-prefix">多云</span></span>
                   </div>
-                  <div class="matrix-band" style="justify-content:space-between;gap:12px;">
+                  <div class="weather-band">
                     <canvas class="dm-static" data-text="18°" data-scale="compact"></canvas>
                     <canvas class="wglyph" data-scale="compact"></canvas>
                   </div>
@@ -459,7 +463,7 @@
     const TOKENS = {
       rows: 7,
       std: { dot: 3.8, gap: 1.45 },
-      compact: { dot: 3.1, gap: 1.2 }
+      compact: { dot: 2.7, gap: 1.05 }
     };
 
     const GLYPHS = {

@@ -59,8 +59,8 @@ public struct FullSpanWeeklyDotMatrix: View {
             let cols = max(4, Int((availW + dotSpacing) / pitch))
             let totalDots = rows * cols
             let litDots = Int((remainingFraction * Double(totalDots)).rounded())
-            let gridW = CGFloat(cols) * dotSize + CGFloat(cols - 1) * dotSpacing
-            let originX = max(0, availW - gridW) + bleedPad
+            // Starts strictly at the leading edge (50% vertical centerline of the card!)
+            let originX = bleedPad
 
             Canvas { context, _ in
                 for c in 0..<cols {
@@ -95,6 +95,56 @@ public struct FullSpanWeeklyDotMatrix: View {
     }
 }
 
+// MARK: - Reusable 50% Centerline-Locked Matrix Band (Left 0..50% Readout | Right 50..100% Matrix)
+
+private struct CenterlineMatrixBand: View {
+    var leftText: String
+    var rightFraction: Double
+    var dotSize: CGFloat
+    var dotSpacing: CGFloat
+    var activeColor: Color
+    var glowColor: Color
+    var glowIntensity: Double
+    var useDotMatrixDigits: Bool
+
+    var body: some View {
+        let exactHeight = CGFloat(KIWIDesignTokens.matrixRows) * dotSize + CGFloat(KIWIDesignTokens.matrixRows - 1) * dotSpacing
+
+        GeometryReader { geo in
+            let halfW = max(24, geo.size.width * 0.5)
+            HStack(alignment: .center, spacing: 0) {
+                // Left Half (0% ... 50%): Leading-aligned 5H dot-matrix readout
+                DotMatrixText(
+                    leftText,
+                    dotSize: dotSize,
+                    dotSpacing: dotSpacing,
+                    activeColor: activeColor,
+                    accentPunctuationColor: nil, // Digits & `%` share 100% identical color!
+                    glowColor: glowColor,
+                    glowIntensity: glowIntensity,
+                    inactiveOpacity: 0.08,
+                    enabled: useDotMatrixDigits
+                )
+                .fixedSize()
+                .frame(width: halfW, alignment: .leading)
+
+                // Right Half (50% ... 100%): Weekly matrix starts strictly at the 50% vertical centerline!
+                FullSpanWeeklyDotMatrix(
+                    remainingFraction: rightFraction,
+                    dotSize: dotSize,
+                    dotSpacing: dotSpacing,
+                    activeColor: activeColor,
+                    glowColor: glowColor,
+                    glowIntensity: glowIntensity,
+                    inactiveOpacity: 0.14
+                )
+                .frame(width: halfW, alignment: .leading)
+            }
+        }
+        .frame(height: exactHeight)
+    }
+}
+
 // MARK: - 1A. Pure Minimalist Single-Platform AI Quota View (Also Reusable as a Row in Multi-Platform Widgets)
 
 public struct SinglePlatformQuotaView: View {
@@ -103,7 +153,6 @@ public struct SinglePlatformQuotaView: View {
     public var size: KIWICardSize
     public var dotOverride: CGFloat?
     public var gapOverride: CGFloat?
-    public var centerGapOverride: CGFloat?
     public var rowSpacing: CGFloat
 
     public init(
@@ -112,7 +161,6 @@ public struct SinglePlatformQuotaView: View {
         size: KIWICardSize = .medium,
         dotOverride: CGFloat? = nil,
         gapOverride: CGFloat? = nil,
-        centerGapOverride: CGFloat? = nil,
         rowSpacing: CGFloat = 14
     ) {
         self.account = account
@@ -120,7 +168,6 @@ public struct SinglePlatformQuotaView: View {
         self.size = size
         self.dotOverride = dotOverride
         self.gapOverride = gapOverride
-        self.centerGapOverride = centerGapOverride
         self.rowSpacing = rowSpacing
     }
 
@@ -137,13 +184,12 @@ public struct SinglePlatformQuotaView: View {
     }
 
     private var glowTint: Color {
-        theme.style == .materialYou ? theme.accent.primaryColor : theme.accent.primaryColor
+        theme.accent.primaryColor
     }
 
     public var body: some View {
-        let dot: CGFloat = dotOverride ?? ((size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize)
-        let gap: CGFloat = gapOverride ?? ((size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap)
-        let centerGap: CGFloat = centerGapOverride ?? ((size == .small) ? KIWIDesignTokens.compactMatrixCenterGap : KIWIDesignTokens.matrixCenterGap)
+        let dot: CGFloat = dotOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize)
+        let gap: CGFloat = gapOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap)
 
         VStack(alignment: .leading, spacing: rowSpacing) {
             // Top Row: Platform Name (Left) | `WK xx%` (Right)
@@ -175,33 +221,17 @@ public struct SinglePlatformQuotaView: View {
 
             Spacer(minLength: 0)
 
-            // Main 7-Row Matrix Band:
-            // Left: Pure Luminous 5H `x%` | Generous Middle Gap | Right: Pixel-Identical Full-Span Weekly Dot Matrix!
-            HStack(alignment: .center, spacing: centerGap) {
-                DotMatrixText(
-                    "\(remain5HPct)%",
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: dotColor,
-                    accentPunctuationColor: nil, // Digits and `%` share 100% identical color!
-                    glowColor: glowTint,
-                    glowIntensity: theme.dotGlowIntensity,
-                    inactiveOpacity: 0.08,
-                    enabled: theme.useDotMatrixDigits
-                )
-                .fixedSize()
-
-                FullSpanWeeklyDotMatrix(
-                    remainingFraction: account.weeklyRemainingFraction,
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: dotColor,
-                    glowColor: glowTint,
-                    glowIntensity: theme.dotGlowIntensity,
-                    inactiveOpacity: 0.14
-                )
-                .frame(maxWidth: .infinity)
-            }
+            // Main 7-Row Matrix Band: Left half = 5H `x%`, Right half = Weekly Matrix starting strictly at 50% centerline!
+            CenterlineMatrixBand(
+                leftText: "\(remain5HPct)%",
+                rightFraction: account.weeklyRemainingFraction,
+                dotSize: dot,
+                dotSpacing: gap,
+                activeColor: dotColor,
+                glowColor: glowTint,
+                glowIntensity: theme.dotGlowIntensity,
+                useDotMatrixDigits: theme.useDotMatrixDigits
+            )
         }
     }
 }
@@ -230,13 +260,9 @@ public struct MultiPlatformQuotaCardView: View {
         let enabled = accounts.filter(\.isEnabled)
         let pool = enabled.isEmpty ? KIWIStore.defaultSnapshot(now: now).quotaAccounts : enabled
         switch size {
-        case .small:
+        case .small, .medium:
             return Array(pool.prefix(2))
-        case .medium:
-            return Array(pool.prefix(2))
-        case .large:
-            return Array(pool.prefix(4))
-        case .extraLarge:
+        case .large, .extraLarge:
             return Array(pool.prefix(4))
         }
     }
@@ -256,7 +282,6 @@ public struct MultiPlatformQuotaCardView: View {
                         size: .medium,
                         dotOverride: KIWIDesignTokens.stdDotSize,
                         gapOverride: KIWIDesignTokens.stdDotGap,
-                        centerGapOverride: KIWIDesignTokens.matrixCenterGap,
                         rowSpacing: 12
                     )
                     .frame(height: 76)
@@ -264,7 +289,7 @@ public struct MultiPlatformQuotaCardView: View {
             }
 
         case .medium, .small:
-            // Fits 2 platforms cleanly inside one Medium widget with 100% identical compact dot pitch
+            // Fits 2 platforms cleanly inside one Medium widget with every row's matrix aligned to exact 50% centerline!
             VStack(spacing: 11) {
                 ForEach(Array(list.enumerated()), id: \.element.id) { idx, acc in
                     SinglePlatformQuotaView(
@@ -273,7 +298,6 @@ public struct MultiPlatformQuotaCardView: View {
                         size: .small,
                         dotOverride: KIWIDesignTokens.compactDotSize,
                         gapOverride: KIWIDesignTokens.compactDotGap,
-                        centerGapOverride: 22,
                         rowSpacing: 7
                     )
                     if idx < list.count - 1 {
@@ -288,7 +312,6 @@ public struct MultiPlatformQuotaCardView: View {
             let useCompact = list.count >= 4
             let rowDot = useCompact ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
             let rowGap = useCompact ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
-            let rowMidGap: CGFloat = useCompact ? 22 : KIWIDesignTokens.matrixCenterGap
 
             VStack(spacing: useCompact ? 13 : 16) {
                 ForEach(Array(list.enumerated()), id: \.element.id) { idx, acc in
@@ -298,7 +321,6 @@ public struct MultiPlatformQuotaCardView: View {
                         size: .medium,
                         dotOverride: rowDot,
                         gapOverride: rowGap,
-                        centerGapOverride: rowMidGap,
                         rowSpacing: useCompact ? 8 : 11
                     )
                     if idx < list.count - 1 {
@@ -373,9 +395,8 @@ public struct CountdownMatrixContentView: View {
     public var body: some View {
         let metrics = CalendarService.computeTimeProgress(for: now)
         let hms = event.hmsComponents(from: now)
-        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
-        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
-        let midGap: CGFloat = (size == .small) ? KIWIDesignTokens.compactMatrixCenterGap : KIWIDesignTokens.matrixCenterGap
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
         let activeCol: Color = theme.style == .materialYou ? theme.accent.primaryColor : .white
 
         VStack(alignment: .leading, spacing: 14) {
@@ -387,33 +408,21 @@ public struct CountdownMatrixContentView: View {
 
             Spacer(minLength: 0)
 
-            HStack(alignment: .center, spacing: midGap) {
-                DotMatrixText(
-                    "\(hms.days)D",
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: activeCol,
-                    glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity,
-                    enabled: theme.useDotMatrixDigits
-                )
-                .fixedSize()
-
-                FullSpanWeeklyDotMatrix(
-                    remainingFraction: 1.0 - metrics.monthFraction,
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: activeCol,
-                    glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity
-                )
-                .frame(maxWidth: .infinity)
-            }
+            CenterlineMatrixBand(
+                leftText: "\(hms.days)D",
+                rightFraction: 1.0 - metrics.monthFraction,
+                dotSize: dot,
+                dotSpacing: gap,
+                activeColor: activeCol,
+                glowColor: theme.accent.primaryColor,
+                glowIntensity: theme.dotGlowIntensity,
+                useDotMatrixDigits: theme.useDotMatrixDigits
+            )
         }
     }
 }
 
-// MARK: - 3. System CPU / Memory Telemetry Widget (1:1 Monochrome Pixel Pitch)
+// MARK: - 3. System CPU / Memory Telemetry Widget (1:1 Monochrome Centerline Pitch)
 
 public struct SystemTelemetryContentView: View {
     public var telemetry: TelemetrySnapshot
@@ -429,9 +438,8 @@ public struct SystemTelemetryContentView: View {
     public var body: some View {
         let cpuPct = Int((telemetry.cpuUsage * 100).rounded())
         let ramPct = Int((telemetry.memoryUsage * 100).rounded())
-        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
-        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
-        let midGap: CGFloat = (size == .small) ? KIWIDesignTokens.compactMatrixCenterGap : KIWIDesignTokens.matrixCenterGap
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
         let activeCol: Color = theme.style == .materialYou ? theme.accent.primaryColor : .white
 
         VStack(alignment: .leading, spacing: 14) {
@@ -444,28 +452,16 @@ public struct SystemTelemetryContentView: View {
 
             Spacer(minLength: 0)
 
-            HStack(alignment: .center, spacing: midGap) {
-                DotMatrixText(
-                    "\(cpuPct)%",
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: activeCol,
-                    glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity,
-                    enabled: theme.useDotMatrixDigits
-                )
-                .fixedSize()
-
-                FullSpanWeeklyDotMatrix(
-                    remainingFraction: telemetry.memoryUsage,
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: activeCol,
-                    glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity
-                )
-                .frame(maxWidth: .infinity)
-            }
+            CenterlineMatrixBand(
+                leftText: "\(cpuPct)%",
+                rightFraction: telemetry.memoryUsage,
+                dotSize: dot,
+                dotSpacing: gap,
+                activeColor: activeCol,
+                glowColor: theme.accent.primaryColor,
+                glowIntensity: theme.dotGlowIntensity,
+                useDotMatrixDigits: theme.useDotMatrixDigits
+            )
         }
     }
 }
@@ -484,8 +480,8 @@ public struct WeatherMatrixContentView: View {
     }
 
     public var body: some View {
-        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
-        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
 
         VStack(alignment: .leading, spacing: 14) {
             KIWIHeaderBadge(
@@ -538,9 +534,8 @@ public struct CalendarMatrixContentView: View {
         let monthTitle = CalendarService.monthHeaderTitle(for: now)
         let weekday = CalendarService.weekdayShortTitle(for: now)
         let metrics = CalendarService.computeTimeProgress(for: now)
-        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotSize : KIWIDesignTokens.stdDotSize
-        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.compactDotGap : KIWIDesignTokens.stdDotGap
-        let midGap: CGFloat = (size == .small) ? KIWIDesignTokens.compactMatrixCenterGap : KIWIDesignTokens.matrixCenterGap
+        let dot: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize
+        let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
         let activeCol: Color = theme.style == .materialYou ? theme.accent.primaryColor : .white
 
         VStack(alignment: .leading, spacing: 14) {
@@ -552,28 +547,16 @@ public struct CalendarMatrixContentView: View {
 
             Spacer(minLength: 0)
 
-            HStack(alignment: .center, spacing: midGap) {
-                DotMatrixText(
-                    String(format: "%02d", dayNum),
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: activeCol,
-                    glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity,
-                    enabled: theme.useDotMatrixDigits
-                )
-                .fixedSize()
-
-                FullSpanWeeklyDotMatrix(
-                    remainingFraction: metrics.monthFraction,
-                    dotSize: dot,
-                    dotSpacing: gap,
-                    activeColor: activeCol,
-                    glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity
-                )
-                .frame(maxWidth: .infinity)
-            }
+            CenterlineMatrixBand(
+                leftText: String(format: "%02d", dayNum),
+                rightFraction: metrics.monthFraction,
+                dotSize: dot,
+                dotSpacing: gap,
+                activeColor: activeCol,
+                glowColor: theme.accent.primaryColor,
+                glowIntensity: theme.dotGlowIntensity,
+                useDotMatrixDigits: theme.useDotMatrixDigits
+            )
         }
     }
 }

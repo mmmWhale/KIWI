@@ -205,14 +205,15 @@ public enum KIWIDesignTokens {
     public static let stdDotGap: CGFloat = 1.5
     public static let stdMatrixHeight: CGFloat = CGFloat(matrixRows) * stdDotSize + CGFloat(matrixRows - 1) * stdDotGap // 37.0pt
 
-    // Compact / Multi-Platform / Small Card Matrix Grid (7 rows shared 1:1!)
+    // Compact / Multi-Platform Card Matrix Grid (7 rows shared 1:1!)
     public static let compactDotSize: CGFloat = 3.2
     public static let compactDotGap: CGFloat = 1.25
     public static let compactMatrixHeight: CGFloat = CGFloat(matrixRows) * compactDotSize + CGFloat(matrixRows - 1) * compactDotGap // 29.9pt
 
-    // Generous breathing space between Left 5H dot-matrix readout and Right Weekly dot matrix
-    public static let matrixCenterGap: CGFloat = 28
-    public static let compactMatrixCenterGap: CGFloat = 20
+    // Small Card Matrix Grid (sized cleanly so 3-char left readout stays left of 50% centerline!)
+    public static let smallDotSize: CGFloat = 2.6
+    public static let smallDotGap: CGFloat = 1.0
+    public static let smallMatrixHeight: CGFloat = CGFloat(matrixRows) * smallDotSize + CGFloat(matrixRows - 1) * smallDotGap // 24.2pt
 
     // Strict Unified Font Sizes Across All Cards & Views
     public static let pageTitleFont: Font = .system(size: 20, weight: .bold, design: .rounded)
