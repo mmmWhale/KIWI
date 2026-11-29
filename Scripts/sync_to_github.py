@@ -101,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "style(ui): lock right 7-row dot matrix start strictly to 50% vertical centerline across standalone and multi-platform widgets",
+            "message": "feat(preview): add complete 10-widget single-canvas gallery preview with 1:1 locked dot pitch and unified weather glyph pixel renderer",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

@@ -415,31 +415,54 @@ public struct DotMatrixWeatherGlyph: View {
         let pitch = dotSize + dotSpacing
         let totalW = CGFloat(cols) * dotSize + CGFloat(cols - 1) * dotSpacing
         let totalH = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
+        let bleedPad: CGFloat = dotSize * 1.1
 
         Canvas { context, _ in
             for r in 0..<rows {
                 for c in 0..<cols {
                     let cell = matrix[r][c]
                     let rect = CGRect(
-                        x: CGFloat(c) * pitch,
-                        y: CGFloat(r) * pitch,
+                        x: bleedPad + CGFloat(c) * pitch,
+                        y: bleedPad + CGFloat(r) * pitch,
                         width: dotSize,
                         height: dotSize
                     )
-                    let circle = Circle().path(in: rect)
                     if cell == 2 {
-                        let halo = rect.insetBy(dx: -dotSize * 0.45, dy: -dotSize * 0.45)
-                        context.fill(Circle().path(in: halo), with: .color(accentColor.opacity(0.28)))
-                        context.fill(circle, with: .color(accentColor))
+                        DotMatrixPixel.draw(
+                            in: &context,
+                            rect: rect,
+                            isLit: true,
+                            activeColor: accentColor,
+                            glowColor: accentColor,
+                            glowIntensity: 0.72,
+                            inactiveOpacity: 0.08
+                        )
                     } else if cell == 1 {
-                        context.fill(circle, with: .color(.white.opacity(0.95)))
+                        DotMatrixPixel.draw(
+                            in: &context,
+                            rect: rect,
+                            isLit: true,
+                            activeColor: .white,
+                            glowColor: accentColor,
+                            glowIntensity: 0.72,
+                            inactiveOpacity: 0.08
+                        )
                     } else {
-                        context.fill(circle, with: .color(.white.opacity(0.065)))
+                        DotMatrixPixel.draw(
+                            in: &context,
+                            rect: rect,
+                            isLit: false,
+                            activeColor: .white,
+                            glowColor: accentColor,
+                            glowIntensity: 0,
+                            inactiveOpacity: 0.08
+                        )
                     }
                 }
             }
         }
-        .frame(width: totalW, height: totalH)
-        .shadow(color: accentColor.opacity(0.28), radius: 5)
+        .frame(width: totalW + bleedPad * 2, height: totalH + bleedPad * 2)
+        .padding(-bleedPad)
+        .shadow(color: accentColor.opacity(0.24), radius: dotSize * 1.55)
     }
 }
