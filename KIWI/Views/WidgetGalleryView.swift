@@ -40,7 +40,6 @@ struct WidgetGalleryView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
-        .scrollContentBackground(.hidden)
         .sheet(isPresented: $showWeatherEditor) {
             WeatherQuickEditorSheet()
                 .environmentObject(store)

@@ -262,7 +262,6 @@ struct CountdownAndToolsView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
-        .scrollContentBackground(.hidden)
     }
 
     private func performCitySearch() {

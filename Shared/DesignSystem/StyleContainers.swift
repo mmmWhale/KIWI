@@ -33,31 +33,22 @@ public struct KIWISurfaceCard<Content: View>: View {
     }
 
     public var body: some View {
-        let baseCard = content()
+        baseCard
+            .kiwiSystemLiquidGlass(isLiquidGlass: theme.style == .liquidGlass, cornerRadius: effectiveRadius)
+    }
+
+    private var baseCard: some View {
+        content()
             .padding(padding)
             .background { surfaceBackground }
             .overlay { surfaceRimOverlay }
             .clipShape(RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
             .shadow(
-                color: .black.opacity(theme.style == .liquidGlass ? 0.18 : 0.16),
+                color: Color.black.opacity(theme.style == .liquidGlass ? 0.18 : 0.16),
                 radius: theme.style == .liquidGlass ? 26 : 16,
                 x: 0,
                 y: 12
             )
-
-        #if compiler(>=6.2) && !KIWI_WIDGET_EXTENSION
-        if #available(iOS 26.0, *) {
-            if theme.style == .liquidGlass {
-                baseCard.glassEffect(.clear, in: RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
-            } else {
-                baseCard
-            }
-        } else {
-            baseCard
-        }
-        #else
-        baseCard
-        #endif
     }
 
     @ViewBuilder
@@ -163,6 +154,29 @@ public struct KIWISurfaceCard<Content: View>: View {
         case .dotMatrixPure:
             shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.9)
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func kiwiSystemLiquidGlass(isLiquidGlass: Bool, cornerRadius: CGFloat) -> some View {
+        #if !KIWI_WIDGET_EXTENSION
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            if isLiquidGlass {
+                self.glassEffect(.clear, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            } else {
+                self
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+        #else
+        self
+        #endif
     }
 }
 

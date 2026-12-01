@@ -232,6 +232,5 @@ struct StyleStudioView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
-        .scrollContentBackground(.hidden)
     }
 }

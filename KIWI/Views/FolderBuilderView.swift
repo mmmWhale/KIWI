@@ -74,7 +74,6 @@ struct FolderBuilderView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
-        .scrollContentBackground(.hidden)
         .onAppear {
             syncTitleDraft(index: safeIdx)
             installedSchemes = LocalAppDiscoveryService.scanInstalledPresetSchemes()

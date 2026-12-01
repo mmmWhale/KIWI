@@ -281,6 +281,12 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         self.combinePlatformsInOneCard = combinePlatformsInOneCard
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case style, accent, chartMode, blockShape, useDotMatrixDigits
+        case dotGlowIntensity, glassOpacityLevel, specularRimIntensity
+        case showInactiveMatrixDots, cornerRadiusScale, duoPosture, combinePlatformsInOneCard
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         style = try c.decodeIfPresent(KIWIVisualStyle.self, forKey: .style) ?? .liquidGlass

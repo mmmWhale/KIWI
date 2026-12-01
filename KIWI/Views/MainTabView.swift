@@ -45,37 +45,24 @@ struct MainTabView: View {
     @State private var selectedWallpaperIndex: Int = 0
 
     var body: some View {
-        if #available(iOS 18.0, *) {
-            TabView(selection: $selectedTab) {
-                Tab("主页", systemImage: KIWITab.gallery.symbol, value: KIWITab.gallery) {
-                    tabContent(for: .gallery)
-                }
-                Tab("文件夹", systemImage: KIWITab.folders.symbol, value: KIWITab.folders) {
-                    tabContent(for: .folders)
-                }
-                Tab("额度", systemImage: KIWITab.quota.symbol, value: KIWITab.quota) {
-                    tabContent(for: .quota)
-                }
-                Tab("风格", systemImage: KIWITab.studio.symbol, value: KIWITab.studio) {
-                    tabContent(for: .studio)
-                }
-                Tab("工具", systemImage: KIWITab.tools.symbol, value: KIWITab.tools) {
-                    tabContent(for: .tools)
-                }
+        TabView(selection: $selectedTab) {
+            Tab("主页", systemImage: KIWITab.gallery.symbol, value: KIWITab.gallery) {
+                tabContent(for: .gallery)
             }
-            .tint(store.theme.accent.primaryColor)
-        } else {
-            TabView(selection: $selectedTab) {
-                ForEach(KIWITab.allCases) { tab in
-                    tabContent(for: tab)
-                        .tabItem {
-                            Label(tab.rawValue, systemImage: tab.symbol)
-                        }
-                        .tag(tab)
-                }
+            Tab("文件夹", systemImage: KIWITab.folders.symbol, value: KIWITab.folders) {
+                tabContent(for: .folders)
             }
-            .tint(store.theme.accent.primaryColor)
+            Tab("额度", systemImage: KIWITab.quota.symbol, value: KIWITab.quota) {
+                tabContent(for: .quota)
+            }
+            Tab("风格", systemImage: KIWITab.studio.symbol, value: KIWITab.studio) {
+                tabContent(for: .studio)
+            }
+            Tab("工具", systemImage: KIWITab.tools.symbol, value: KIWITab.tools) {
+                tabContent(for: .tools)
+            }
         }
+        .tint(store.theme.accent.primaryColor)
     }
 
     @ViewBuilder

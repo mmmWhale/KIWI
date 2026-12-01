@@ -663,30 +663,40 @@ public struct LargeFolderContentView: View {
                         )
                 )
 
-            #if canImport(UIKit)
-            if let data = app.customIconData, let uiImg = UIImage(data: data) {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: boxSize, height: boxSize)
-                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
-                    )
-            } else {
-                Image(systemName: app.symbolName)
-                    .font(.system(size: boxSize * 0.38, weight: .medium))
-                    .foregroundStyle(glyphColor)
-                    .shadow(color: glyphColor.opacity(0.28), radius: 4)
-            }
-            #else
+            appSquircleIconContent(app: app, boxSize: boxSize, radius: radius, glyphColor: glyphColor)
+        }
+        .frame(width: boxSize, height: boxSize)
+    }
+
+    @ViewBuilder
+    private func appSquircleIconContent(
+        app: LauncherAppItem,
+        boxSize: CGFloat,
+        radius: CGFloat,
+        glyphColor: Color
+    ) -> some View {
+        #if canImport(UIKit)
+        if let data = app.customIconData, let uiImg = UIImage(data: data) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .scaledToFill()
+                .frame(width: boxSize, height: boxSize)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                )
+        } else {
             Image(systemName: app.symbolName)
                 .font(.system(size: boxSize * 0.38, weight: .medium))
                 .foregroundStyle(glyphColor)
                 .shadow(color: glyphColor.opacity(0.28), radius: 4)
-            #endif
         }
-        .frame(width: boxSize, height: boxSize)
+        #else
+        Image(systemName: app.symbolName)
+            .font(.system(size: boxSize * 0.38, weight: .medium))
+            .foregroundStyle(glyphColor)
+            .shadow(color: glyphColor.opacity(0.28), radius: 4)
+        #endif
     }
 }

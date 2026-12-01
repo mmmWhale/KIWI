@@ -177,6 +177,14 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         self.lastSyncedAt = lastSyncedAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, platform, planLabel
+        case usedValue, totalLimit, unit, resetDate
+        case weeklyUsedValue, weeklyTotalLimit, weeklyResetDate
+        case connectionMode, syncState, lastSyncMessage, secondaryLabel
+        case endpointURL, apiKeyHint, isEnabled, lastSyncedAt
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -534,6 +542,11 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         self.customIconData = customIconData
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, name, urlScheme, bundleIdentifier, shortcutName
+        case symbolName, tintHex, category, customIconData
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -619,6 +632,11 @@ public struct LauncherFolder: Codable, Identifiable, Equatable, Hashable, Sendab
         self.showAppLabels = showAppLabels
         self.styleSettings = styleSettings
         self.apps = apps
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, iconName
+        case gridLayout, showAppLabels, styleSettings, apps
     }
 
     public init(from decoder: Decoder) throws {

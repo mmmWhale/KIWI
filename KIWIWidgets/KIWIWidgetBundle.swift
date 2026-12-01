@@ -30,6 +30,19 @@ struct KIWITimelineEntry: TimelineEntry {
                 secondaryLabel: platform.displayName
             )
     }
+
+    var resolvedFolder: LauncherFolder {
+        let folders = snapshot.folders
+        if folders.isEmpty {
+            return KIWIStore.defaultSnapshot(now: date).folders[0]
+        }
+        let idx = max(0, min(folders.count - 1, configuration.slotIndex - 1))
+        return folders[idx]
+    }
+
+    var resolvedFolderTheme: KIWIThemeConfiguration {
+        resolvedFolder.resolvedTheme(fallback: effectiveTheme)
+    }
 }
 
 struct KIWITimelineProvider: AppIntentTimelineProvider {
@@ -382,12 +395,8 @@ struct KIWILargeFolderWidgetEntryView: View {
     let entry: KIWITimelineEntry
 
     var body: some View {
-        let folders = entry.snapshot.folders
-        let idx = max(0, min(folders.count - 1, entry.configuration.slotIndex - 1))
-        let folder = folders.isEmpty ? KIWIStore.defaultSnapshot().folders[0] : folders[idx]
-
         LargeFolderContentView(
-            folder: folder,
+            folder: entry.resolvedFolder,
             theme: entry.effectiveTheme,
             size: mapFamilyToSize(family)
         )
@@ -399,13 +408,8 @@ struct KIWILargeFolderWidget: Widget {
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
-            let folders = entry.snapshot.folders
-            let idx = max(0, min(folders.count - 1, entry.configuration.slotIndex - 1))
-            let folder = folders.isEmpty ? KIWIStore.defaultSnapshot().folders[0] : folders[idx]
-            let folderTheme = folder.resolvedTheme(fallback: entry.effectiveTheme)
-
             KIWILargeFolderWidgetEntryView(entry: entry)
-                .kiwiWidgetContainer(theme: folderTheme)
+                .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)
         }
         .configurationDisplayName("透明大文件夹 · 独立外观")
         .description("支持单独配置透明底色与材质风格，点击图标直达对应应用。")

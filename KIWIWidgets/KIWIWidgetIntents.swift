@@ -10,7 +10,7 @@ public enum WidgetStyleOverride: String, AppEnum {
     case materialYou = "materialYou"
     case dotMatrixPure = "dotMatrixPure"
 
-    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "视觉风格"
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "视觉风格")
 
     public static var caseDisplayRepresentations: [WidgetStyleOverride: DisplayRepresentation] = [
         .followApp: "跟随 KIWI 主应用",
@@ -26,7 +26,7 @@ public enum WidgetChartOverride: String, AppEnum {
     case progressBar = "progressBar"
     case ring = "ring"
 
-    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "右侧周用形态"
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "右侧周用形态")
 
     public static var caseDisplayRepresentations: [WidgetChartOverride: DisplayRepresentation] = [
         .followApp: "圆点矩形点阵 (默认)",
@@ -43,7 +43,7 @@ public enum WidgetAIPlatformOption: String, AppEnum {
     case openRouter = "openRouter"
     case deepSeek = "deepSeek"
 
-    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "AI 平台"
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "AI 平台")
 
     public static var caseDisplayRepresentations: [WidgetAIPlatformOption: DisplayRepresentation] = [
         .antigravity: "Antigravity",
@@ -63,7 +63,7 @@ public enum WidgetQuotaLayoutMode: String, AppEnum {
     case multiPlatform = "multiPlatform"
     case singlePlatform = "singlePlatform"
 
-    public static var typeDisplayRepresentation: TypeDisplayRepresentation = "平台展示模式"
+    public static var typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "平台展示模式")
 
     public static var caseDisplayRepresentations: [WidgetQuotaLayoutMode: DisplayRepresentation] = [
         .multiPlatform: "多平台同屏显示",
@@ -90,13 +90,7 @@ public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
     @Parameter(title: "文件夹/倒计时序号 (1-3)", default: 1)
     public var slotIndex: Int
 
-    public init() {
-        self.quotaLayoutMode = .multiPlatform
-        self.platformOption = .antigravity
-        self.styleOverride = .followApp
-        self.chartOverride = .followApp
-        self.slotIndex = 1
-    }
+    public init() {}
 
     public func resolvedTheme(from base: KIWIThemeConfiguration) -> KIWIThemeConfiguration {
         var copy = base
