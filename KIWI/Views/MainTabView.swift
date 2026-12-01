@@ -45,13 +45,14 @@ struct MainTabView: View {
 
                 switch formFactor {
                 case .unfoldedBook:
+                    // iPhone Duo 7.6" Full-Screen Mode: Navigation Rail anchored ergonomically on the RIGHT side!
                     HStack(spacing: 0) {
-                        duoSideRail
-                            .padding(.leading, 14)
-                            .padding(.vertical, 16)
-
                         activePage(formFactor: .unfoldedBook)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        duoSideRail
+                            .padding(.trailing, 14)
+                            .padding(.vertical, 16)
                     }
 
                 case .tabletopFlex:

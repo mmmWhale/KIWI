@@ -1,5 +1,8 @@
 import SwiftUI
 import AppIntents
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - KIWI Pure Minimalist 1:1 Monochrome Dot-Matrix Widget Views (iPhone Duo · iOS 27 SDK)
 // Key Visual Rules:
@@ -171,14 +174,6 @@ public struct SinglePlatformQuotaView: View {
         self.rowSpacing = rowSpacing
     }
 
-    private var remain5HPct: Int {
-        account.remainingPercentInt
-    }
-
-    private var remainWeekPct: Int {
-        account.weeklyRemainingPercentInt
-    }
-
     private var dotColor: Color {
         theme.style == .materialYou ? theme.accent.primaryColor : .white
     }
@@ -192,13 +187,13 @@ public struct SinglePlatformQuotaView: View {
         let gap: CGFloat = gapOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap)
 
         VStack(alignment: .leading, spacing: rowSpacing) {
-            // Top Row: Platform Name (Left) | `WK xx%` (Right)
+            // Top Row: Platform Name (Left) | `WK xx%` or `WK --%` when unconfigured (Right)
             HStack(alignment: .firstTextBaseline) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Circle()
-                        .fill(theme.accent.primaryColor)
+                        .fill(account.hasRealData ? theme.accent.primaryColor : Color.white.opacity(0.28))
                         .frame(width: 5.5, height: 5.5)
-                        .shadow(color: theme.accent.primaryColor.opacity(0.65), radius: 3.5)
+                        .shadow(color: account.hasRealData ? theme.accent.primaryColor.opacity(0.65) : .clear, radius: 3.5)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.bottom] - 2 }
 
                     Text(account.platform.displayName)
@@ -213,23 +208,23 @@ public struct SinglePlatformQuotaView: View {
                     Text("WK")
                         .font(KIWIDesignTokens.cardTrailingValueFont)
                         .foregroundStyle(.white.opacity(0.46))
-                    Text("\(remainWeekPct)%")
+                    Text(account.weeklyDisplayString)
                         .font(KIWIDesignTokens.cardTrailingValueFont)
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.white.opacity(account.hasRealData ? 0.92 : 0.48))
                 }
             }
 
             Spacer(minLength: 0)
 
-            // Main 7-Row Matrix Band: Left half = 5H `x%`, Right half = Weekly Matrix starting strictly at 50% centerline!
+            // Main 7-Row Matrix Band: Left half = 5H (`78%` or `--%` if unconfigured), Right half = 50% centerline matrix!
             CenterlineMatrixBand(
-                leftText: "\(remain5HPct)%",
+                leftText: account.fiveHourDisplayString,
                 rightFraction: account.weeklyRemainingFraction,
                 dotSize: dot,
                 dotSpacing: gap,
-                activeColor: dotColor,
+                activeColor: account.hasRealData ? dotColor : .white.opacity(0.42),
                 glowColor: glowTint,
-                glowIntensity: theme.dotGlowIntensity,
+                glowIntensity: account.hasRealData ? theme.dotGlowIntensity : 0.15,
                 useDotMatrixDigits: theme.useDotMatrixDigits
             )
         }
@@ -658,10 +653,29 @@ public struct LargeFolderContentView: View {
                         )
                 )
 
+            #if canImport(UIKit)
+            if let data = app.customIconData, let uiImg = UIImage(data: data) {
+                Image(uiImage: uiImg)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: boxSize, height: boxSize)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                    )
+            } else {
+                Image(systemName: app.symbolName)
+                    .font(.system(size: boxSize * 0.38, weight: .medium))
+                    .foregroundStyle(glyphColor)
+                    .shadow(color: glyphColor.opacity(0.28), radius: 4)
+            }
+            #else
             Image(systemName: app.symbolName)
                 .font(.system(size: boxSize * 0.38, weight: .medium))
                 .foregroundStyle(glyphColor)
                 .shadow(color: glyphColor.opacity(0.28), radius: 4)
+            #endif
         }
         .frame(width: boxSize, height: boxSize)
     }

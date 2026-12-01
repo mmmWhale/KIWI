@@ -19,6 +19,10 @@
 		4F01BFE0349D848E560634B6 /* StyleContainers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */; };
 		C979DA43814518A18C46816F /* ProgressAndRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */; };
 		FFA7EA1E71C973DA75F10C74 /* ProgressAndRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */; };
+		F8918C978318FE23F7D333CD /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */; };
+		C330CFA68004393C27BF3B16 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */; };
+		B6EA5F6F431885B5D5504FCB /* LocalAppDiscoveryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 171A5B343001C2F9E1C4CBD3 /* LocalAppDiscoveryService.swift */; };
+		B8EA0DEA7D8651E83CA12EB4 /* LocalAppDiscoveryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 171A5B343001C2F9E1C4CBD3 /* LocalAppDiscoveryService.swift */; };
 		FF47B9551FD92B99EBCCF666 /* SystemTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */; };
 		7207D94A9D1093362F3B723A /* SystemTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */; };
 		65DEEF1083101C90A1A8F47C /* QuotaMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */; };
@@ -78,6 +82,8 @@
 		0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DotMatrixRenderer.swift"; path = "Shared/DesignSystem/DotMatrixRenderer.swift"; sourceTree = "<group>"; };
 		C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StyleContainers.swift"; path = "Shared/DesignSystem/StyleContainers.swift"; sourceTree = "<group>"; };
 		CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProgressAndRings.swift"; path = "Shared/DesignSystem/ProgressAndRings.swift"; sourceTree = "<group>"; };
+		2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainVault.swift"; path = "Shared/Services/KeychainVault.swift"; sourceTree = "<group>"; };
+		171A5B343001C2F9E1C4CBD3 /* LocalAppDiscoveryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocalAppDiscoveryService.swift"; path = "Shared/Services/LocalAppDiscoveryService.swift"; sourceTree = "<group>"; };
 		64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SystemTelemetryService.swift"; path = "Shared/Services/SystemTelemetryService.swift"; sourceTree = "<group>"; };
 		501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QuotaMonitorService.swift"; path = "Shared/Services/QuotaMonitorService.swift"; sourceTree = "<group>"; };
 		960FA235619F6746B1FD47CC /* WeatherService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WeatherService.swift"; path = "Shared/Services/WeatherService.swift"; sourceTree = "<group>"; };
@@ -146,6 +152,8 @@
 				0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */,
 				C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */,
 				CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */,
+				2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */,
+				171A5B343001C2F9E1C4CBD3 /* LocalAppDiscoveryService.swift */,
 				64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */,
 				501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */,
 				960FA235619F6746B1FD47CC /* WeatherService.swift */,
@@ -309,6 +317,8 @@
 				46718E957690D079124E65D7 /* DotMatrixRenderer.swift in Sources */,
 				B24478A61DFF6F639CE4675B /* StyleContainers.swift in Sources */,
 				C979DA43814518A18C46816F /* ProgressAndRings.swift in Sources */,
+				F8918C978318FE23F7D333CD /* KeychainVault.swift in Sources */,
+				B6EA5F6F431885B5D5504FCB /* LocalAppDiscoveryService.swift in Sources */,
 				FF47B9551FD92B99EBCCF666 /* SystemTelemetryService.swift in Sources */,
 				65DEEF1083101C90A1A8F47C /* QuotaMonitorService.swift in Sources */,
 				0C995C5AE4AC33A6F20D514A /* WeatherService.swift in Sources */,
@@ -335,6 +345,8 @@
 				BA735A5C5FB526524CF23614 /* DotMatrixRenderer.swift in Sources */,
 				4F01BFE0349D848E560634B6 /* StyleContainers.swift in Sources */,
 				FFA7EA1E71C973DA75F10C74 /* ProgressAndRings.swift in Sources */,
+				C330CFA68004393C27BF3B16 /* KeychainVault.swift in Sources */,
+				B8EA0DEA7D8651E83CA12EB4 /* LocalAppDiscoveryService.swift in Sources */,
 				7207D94A9D1093362F3B723A /* SystemTelemetryService.swift in Sources */,
 				FBBB5A28E515A7BD1C3EF6B7 /* QuotaMonitorService.swift in Sources */,
 				7B2A2C658DB06548DDFEEFB9 /* WeatherService.swift in Sources */,

@@ -12,6 +12,9 @@ struct KIWIApp: App {
             MainTabView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    store.handleIncomingURL(url)
+                }
                 .onReceive(telemetryTimer) { _ in
                     guard scenePhase == .active else { return }
                     store.telemetry = SystemTelemetryService.shared.sampleNow()

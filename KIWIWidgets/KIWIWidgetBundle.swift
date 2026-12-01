@@ -103,7 +103,7 @@ struct StandalonePlatformWidgetEntryView: View {
             Gauge(value: acc.remainingFraction) {
                 Text(acc.platform.shortCode)
             } currentValueLabel: {
-                Text("\(acc.remainingPercentInt)%")
+                Text(acc.fiveHourDisplayString)
             }
             .gaugeStyle(.accessoryCircular)
 
@@ -112,11 +112,11 @@ struct StandalonePlatformWidgetEntryView: View {
                 HStack {
                     Text(acc.platform.displayName).font(.caption.bold())
                     Spacer()
-                    Text("WK \(acc.weeklyRemainingPercentInt)%")
+                    Text("WK \(acc.weeklyDisplayString)")
                         .font(.caption2.monospacedDigit())
                 }
                 HStack(spacing: 6) {
-                    Text("\(acc.remainingPercentInt)%")
+                    Text(acc.fiveHourDisplayString)
                         .font(.caption.bold().monospacedDigit())
                     ProgressView(value: acc.weeklyRemainingFraction)
                 }

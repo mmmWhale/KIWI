@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-// MARK: - 1. AI Platform Dual-Window Quota Models (5H Rolling Window + 7D Weekly Quota)
+// MARK: - 1. AI Platform Real Quota Connection & Models (5H Rolling Window + 7D Weekly Quota)
 
 public enum AIQuotaPlatform: String, Codable, CaseIterable, Identifiable, Sendable {
     case antigravity = "antigravity"
@@ -56,20 +56,56 @@ public enum AIQuotaPlatform: String, Codable, CaseIterable, Identifiable, Sendab
         case .deepSeek: return Color(red: 0.36, green: 0.68, blue: 1.00)
         }
     }
+
+    /// Guide hint shown in credential setup sheet for real integration
+    public var credentialGuide: String {
+        switch self {
+        case .antigravity:
+            return "推荐开启电脑端 kiwi_quota_bridge.py 实时读取本地 Antigravity 会话与配额，或填入自建配额 JSON 接口 / Gemini API Key。"
+        case .codex:
+            return "支持填入 ~/.codex/auth.json 中的 OAuth access_token（直连 chatgpt.com/backend-api/wham/usage 获取真实 5H 与周限额），或填入 OpenAI Admin Key (sk-admin-...)。"
+        case .claudeCode:
+            return "支持填入 Claude Code OAuth Token (sk-ant-oat01-...，直连 api.anthropic.com/api/oauth/usage 获取真实 five_hour 与 seven_day 利用率) 或 Admin API Key。"
+        case .cursor:
+            return "填入 Cursor Session Token (WorkosCursorSessionToken) 直连 cursor.com/api/usage 获取真实快速请求已用/总额。"
+        case .openRouter:
+            return "填入 OpenRouter API Key (sk-or-v1-...) 直连 openrouter.ai/api/v1/credits 获取实时账户余额与消耗。"
+        case .deepSeek:
+            return "填入 DeepSeek API Key (sk-...) 直连 api.deepseek.com/user/balance 获取真实人民币/美元余额。"
+        }
+    }
 }
 
-public enum QuotaWindowScope: String, Codable, CaseIterable, Identifiable, Sendable {
-    case dual = "dual"
-    case fiveHour = "fiveHour"
-    case weekly = "weekly"
+public enum QuotaConnectionMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case directAPI = "directAPI"
+    case lanBridge = "lanBridge"
+    case customEndpoint = "customEndpoint"
+    case manualOrPush = "manualOrPush"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .dual: return "5H + 周额度同屏"
-        case .fiveHour: return "5H 实时额度"
-        case .weekly: return "7D 周额度"
+        case .directAPI: return "官方 API / OAuth 直连"
+        case .lanBridge: return "电脑端 Bridge 实时同步"
+        case .customEndpoint: return "自定义 JSON 接口"
+        case .manualOrPush: return "URL 推送 / 手动校准"
+        }
+    }
+}
+
+public enum QuotaSyncState: String, Codable, Equatable, Sendable {
+    case unconfigured = "unconfigured"
+    case live = "live"
+    case error = "error"
+    case manual = "manual"
+
+    public var labelCN: String {
+        switch self {
+        case .unconfigured: return "未接入"
+        case .live: return "实时已接入"
+        case .error: return "同步异常"
+        case .manual: return "已校准"
         }
     }
 }
@@ -90,8 +126,13 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
     public var weeklyTotalLimit: Double
     public var weeklyResetDate: Date
 
+    // Real Connection Configuration & Status
+    public var connectionMode: QuotaConnectionMode
+    public var syncState: QuotaSyncState
+    public var lastSyncMessage: String
     public var secondaryLabel: String
     public var endpointURL: String
+    /// Non-sensitive masked hint; actual secret token is stored in KeychainVault!
     public var apiKeyHint: String
     public var isEnabled: Bool
     public var lastSyncedAt: Date
@@ -100,14 +141,17 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         id: UUID = UUID(),
         platform: AIQuotaPlatform,
         planLabel: String,
-        usedValue: Double,
+        usedValue: Double = 100,
         totalLimit: Double = 100,
         unit: String = "%",
-        resetDate: Date,
-        weeklyUsedValue: Double = 26,
+        resetDate: Date = Date().addingTimeInterval(5 * 3600),
+        weeklyUsedValue: Double = 100,
         weeklyTotalLimit: Double = 100,
-        weeklyResetDate: Date = Date().addingTimeInterval(4 * 86400 + 11 * 3600),
-        secondaryLabel: String,
+        weeklyResetDate: Date = Date().addingTimeInterval(7 * 86400),
+        connectionMode: QuotaConnectionMode = .directAPI,
+        syncState: QuotaSyncState = .unconfigured,
+        lastSyncMessage: String = "尚未配置 API 凭证或局域网桥接",
+        secondaryLabel: String = "",
         endpointURL: String = "",
         apiKeyHint: String = "",
         isEnabled: Bool = true,
@@ -123,6 +167,9 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         self.weeklyUsedValue = weeklyUsedValue
         self.weeklyTotalLimit = max(weeklyTotalLimit, 0.01)
         self.weeklyResetDate = weeklyResetDate
+        self.connectionMode = connectionMode
+        self.syncState = syncState
+        self.lastSyncMessage = lastSyncMessage
         self.secondaryLabel = secondaryLabel
         self.endpointURL = endpointURL
         self.apiKeyHint = apiKeyHint
@@ -135,13 +182,16 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         platform = try c.decode(AIQuotaPlatform.self, forKey: .platform)
         planLabel = try c.decodeIfPresent(String.self, forKey: .planLabel) ?? "Pro"
-        usedValue = try c.decodeIfPresent(Double.self, forKey: .usedValue) ?? 30
+        usedValue = try c.decodeIfPresent(Double.self, forKey: .usedValue) ?? 100
         totalLimit = max(0.01, try c.decodeIfPresent(Double.self, forKey: .totalLimit) ?? 100)
         unit = try c.decodeIfPresent(String.self, forKey: .unit) ?? "%"
-        resetDate = try c.decodeIfPresent(Date.self, forKey: .resetDate) ?? Date().addingTimeInterval(3 * 3600)
-        weeklyUsedValue = try c.decodeIfPresent(Double.self, forKey: .weeklyUsedValue) ?? 28
+        resetDate = try c.decodeIfPresent(Date.self, forKey: .resetDate) ?? Date().addingTimeInterval(5 * 3600)
+        weeklyUsedValue = try c.decodeIfPresent(Double.self, forKey: .weeklyUsedValue) ?? 100
         weeklyTotalLimit = max(0.01, try c.decodeIfPresent(Double.self, forKey: .weeklyTotalLimit) ?? 100)
-        weeklyResetDate = try c.decodeIfPresent(Date.self, forKey: .weeklyResetDate) ?? Date().addingTimeInterval(4 * 86400)
+        weeklyResetDate = try c.decodeIfPresent(Date.self, forKey: .weeklyResetDate) ?? Date().addingTimeInterval(7 * 86400)
+        connectionMode = try c.decodeIfPresent(QuotaConnectionMode.self, forKey: .connectionMode) ?? .directAPI
+        syncState = try c.decodeIfPresent(QuotaSyncState.self, forKey: .syncState) ?? .unconfigured
+        lastSyncMessage = try c.decodeIfPresent(String.self, forKey: .lastSyncMessage) ?? ""
         secondaryLabel = try c.decodeIfPresent(String.self, forKey: .secondaryLabel) ?? ""
         endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
         apiKeyHint = try c.decodeIfPresent(String.self, forKey: .apiKeyHint) ?? ""
@@ -149,48 +199,46 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? Date()
     }
 
+    /// True only when backed by real synced API/Bridge data or explicit user calibration (never fake preset numbers!)
+    public var hasRealData: Bool {
+        syncState == .live || syncState == .manual
+    }
+
     // 5H Computed Properties
     public var usageFraction: Double {
-        min(max(usedValue / max(totalLimit, 0.001), 0.0), 1.0)
+        guard hasRealData else { return 1.0 }
+        return min(max(usedValue / max(totalLimit, 0.001), 0.0), 1.0)
     }
     public var remainingFraction: Double {
-        max(0.0, 1.0 - usageFraction)
+        guard hasRealData else { return 0.0 }
+        return max(0.0, 1.0 - usageFraction)
     }
     public var usagePercentInt: Int {
         Int((usageFraction * 100.0).rounded())
     }
     public var remainingPercentInt: Int {
-        max(0, 100 - usagePercentInt)
+        guard hasRealData else { return 0 }
+        return max(0, 100 - usagePercentInt)
+    }
+    public var fiveHourDisplayString: String {
+        hasRealData ? "\(remainingPercentInt)%" : "--%"
     }
 
     // Weekly Computed Properties
     public var weeklyUsageFraction: Double {
-        min(max(weeklyUsedValue / max(weeklyTotalLimit, 0.001), 0.0), 1.0)
+        guard hasRealData else { return 1.0 }
+        return min(max(weeklyUsedValue / max(weeklyTotalLimit, 0.001), 0.0), 1.0)
     }
     public var weeklyRemainingFraction: Double {
-        max(0.0, 1.0 - weeklyUsageFraction)
+        guard hasRealData else { return 0.0 }
+        return max(0.0, 1.0 - weeklyUsageFraction)
     }
     public var weeklyRemainingPercentInt: Int {
-        max(0, 100 - Int((weeklyUsageFraction * 100.0).rounded()))
+        guard hasRealData else { return 0 }
+        return max(0, 100 - Int((weeklyUsageFraction * 100.0).rounded()))
     }
-
-    public func formattedResetCountdown(from now: Date = Date()) -> String {
-        Self.formatInterval(resetDate.timeIntervalSince(now))
-    }
-
-    public func formattedWeeklyResetCountdown(from now: Date = Date()) -> String {
-        Self.formatInterval(weeklyResetDate.timeIntervalSince(now))
-    }
-
-    private static func formatInterval(_ rawSeconds: TimeInterval) -> String {
-        let diff = max(0, Int(rawSeconds))
-        let hours = diff / 3600
-        let minutes = (diff % 3600) / 60
-        if hours >= 24 {
-            let days = hours / 24
-            return "\(days)d \(hours % 24)h"
-        }
-        return String(format: "%02d:%02d", hours, minutes)
+    public var weeklyDisplayString: String {
+        hasRealData ? "\(weeklyRemainingPercentInt)%" : "--%"
     }
 }
 
@@ -411,14 +459,14 @@ public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-// MARK: - 6. Large Folder with INDEPENDENT Per-Folder Appearance Settings!
+// MARK: - 6. Large Folder with Local iPhone App Configuration & Real Icons!
 
 public enum FolderGridLayout: String, Codable, CaseIterable, Identifiable, Sendable {
     case grid2x2 = "2x2"
     case grid2x4 = "2x4"
     case grid3x3 = "3x3"
     case grid3x4 = "3x4"
-    case grid4x4 = "4x4" // Tailored for unfolded 7.6" iPhone Duo ExtraLarge canvas!
+    case grid4x4 = "4x4"
 
     public var id: String { rawValue }
 
@@ -455,39 +503,71 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
     public var id: UUID
     public var name: String
     public var urlScheme: String
+    public var bundleIdentifier: String
+    /// Optional Apple Shortcuts name to open ANY local iOS app even without a custom URL scheme!
+    public var shortcutName: String
     public var symbolName: String
     public var tintHex: String
     public var category: String
+    /// Downscaled 96x96 PNG/JPEG icon data from App Store lookup or local Photos picker
+    public var customIconData: Data?
 
     public init(
         id: UUID = UUID(),
         name: String,
         urlScheme: String,
-        symbolName: String,
-        tintHex: String,
-        category: String = "常用"
+        bundleIdentifier: String = "",
+        shortcutName: String = "",
+        symbolName: String = "app.fill",
+        tintHex: String = "#5CE1F5",
+        category: String = "常用",
+        customIconData: Data? = nil
     ) {
         self.id = id
-        self.urlScheme = urlScheme
         self.name = name
+        self.urlScheme = urlScheme
+        self.bundleIdentifier = bundleIdentifier
+        self.shortcutName = shortcutName
         self.symbolName = symbolName
         self.tintHex = tintHex
         self.category = category
+        self.customIconData = customIconData
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        urlScheme = try c.decodeIfPresent(String.self, forKey: .urlScheme) ?? ""
+        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier) ?? ""
+        shortcutName = try c.decodeIfPresent(String.self, forKey: .shortcutName) ?? ""
+        symbolName = try c.decodeIfPresent(String.self, forKey: .symbolName) ?? "app.fill"
+        tintHex = try c.decodeIfPresent(String.self, forKey: .tintHex) ?? "#5CE1F5"
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "常用"
+        customIconData = try c.decodeIfPresent(Data.self, forKey: .customIconData)
+    }
+
+    /// Resolves direct URL scheme first, or Apple Shortcuts launcher (`shortcuts://run-shortcut?name=...`) for any local app
     public var launchURL: URL {
-        URL(string: urlScheme) ?? URL(string: "kiwi://open")!
+        let trimmedScheme = urlScheme.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedScheme.isEmpty, let url = URL(string: trimmedScheme) {
+            return url
+        }
+        let trimmedShortcut = shortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedShortcut.isEmpty,
+           let encoded = trimmedShortcut.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let sURL = URL(string: "shortcuts://run-shortcut?name=\(encoded)") {
+            return sURL
+        }
+        return URL(string: "kiwi://open")!
     }
 }
 
-/// Allows each Large Folder to override global style, transparency, icon shape, and accent independently!
 public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
     public var useIndependentStyle: Bool
     public var customStyle: KIWIVisualStyle
     public var customAccent: KIWIAccentPreset
-    /// 0.0 = Frameless floating icons on pure invisible background; 0.35 = tinted glass card
     public var backgroundOpacity: Double
-    /// 0.24 = iOS Squircle, 0.50 = Full Circle / Pill
     public var iconCornerRatio: Double
     public var showFolderHeader: Bool
     public var coloredGlyphs: Bool
@@ -499,7 +579,7 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         backgroundOpacity: Double = 0.03,
         iconCornerRatio: Double = 0.28,
         showFolderHeader: Bool = true,
-        coloredGlyphs: Bool = false
+        coloredGlyphs: Bool = true
     ) {
         self.useIndependentStyle = useIndependentStyle
         self.customStyle = customStyle

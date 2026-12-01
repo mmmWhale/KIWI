@@ -33,6 +33,57 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>weixin</string>
+		<string>alipay</string>
+		<string>alipayqr</string>
+		<string>snssdk1128</string>
+		<string>xhsdiscover</string>
+		<string>bilibili</string>
+		<string>imeituan</string>
+		<string>iosamap</string>
+		<string>baidumap</string>
+		<string>feishu</string>
+		<string>dingtalk</string>
+		<string>wxwork</string>
+		<string>mqq</string>
+		<string>orpheus</string>
+		<string>qqmusic</string>
+		<string>taobao</string>
+		<string>openapp.jdmobile</string>
+		<string>pinduoduo</string>
+		<string>zhihu</string>
+		<string>sinaweibo</string>
+		<string>doubao</string>
+		<string>kimi</string>
+		<string>deepseek</string>
+		<string>chatgpt</string>
+		<string>claude</string>
+		<string>github</string>
+		<string>notion</string>
+		<string>tg</string>
+		<string>twitter</string>
+		<string>youtube</string>
+		<string>spotify</string>
+		<string>termius</string>
+		<string>working-copy</string>
+		<string>shortcuts</string>
+		<string>App-Prefs</string>
+		<string>tel</string>
+		<string>sms</string>
+		<string>mailto</string>
+		<string>mobilenotes</string>
+		<string>x-apple-reminderkit</string>
+		<string>calshow</string>
+		<string>photos-redirect</string>
+		<string>camera</string>
+		<string>maps</string>
+		<string>shareddocuments</string>
+		<string>music</string>
+		<string>podcasts</string>
+		<string>ibooks</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

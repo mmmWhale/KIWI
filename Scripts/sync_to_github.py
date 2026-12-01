@@ -101,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "feat(preview): add complete 10-widget single-canvas gallery preview with 1:1 locked dot pitch and unified weather glyph pixel renderer",
+            "message": "feat: connect real AI quota APIs & Keychain vault (no fake defaults), add local iPhone app discovery & custom icons for folders, and move Duo full-screen nav rail to right side",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

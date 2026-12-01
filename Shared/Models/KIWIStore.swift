@@ -37,11 +37,12 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
     }
 }
 
-// MARK: - Shared Persistence Store (App Group + Standard Fallback)
+// MARK: - Shared Persistence Store (App Group + Deep-Link URL Quota Receiver)
 
 public final class KIWIStore: ObservableObject {
     public static let appGroupID = "group.com.kiwi.widgets"
-    private static let snapshotKey = "kiwi.dashboard.snapshot.v1"
+    // Bumped to v2 so legacy hardcoded fake demo numbers are cleanly replaced with honest unconfigured/live states
+    private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
 
     @Published public var theme: KIWIThemeConfiguration
     @Published public var quotaAccounts: [AIQuotaAccount]
@@ -110,7 +111,53 @@ public final class KIWIStore: ObservableObject {
         UserDefaults.standard.set(data, forKey: snapshotKey)
     }
 
-    // MARK: - Rich Default Presets
+    /// Supports real external quota updates via iOS Shortcuts / CLI URL scheme:
+    /// Example: `kiwi://update-quota?platform=antigravity&fiveHourRemaining=78&weeklyRemaining=81`
+    @MainActor
+    public func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "kiwi" else { return }
+        guard url.host?.lowercased() == "update-quota",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = comps.queryItems else {
+            return
+        }
+
+        let dict = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (String, String)? in
+            guard let val = item.value else { return nil }
+            return (item.name, val)
+        })
+
+        guard let rawPlatform = dict["platform"],
+              let platform = AIQuotaPlatform(rawValue: rawPlatform) else {
+            return
+        }
+
+        let rem5H = Double(dict["fiveHourRemaining"] ?? "")
+        let remWK = Double(dict["weeklyRemaining"] ?? "")
+        let used5H = Double(dict["fiveHourUsed"] ?? "")
+        let usedWK = Double(dict["weeklyUsed"] ?? "")
+
+        if let idx = quotaAccounts.firstIndex(where: { $0.platform == platform }) {
+            if let r5 = rem5H {
+                quotaAccounts[idx].totalLimit = 100
+                quotaAccounts[idx].usedValue = max(0, min(100, 100 - r5))
+            } else if let u5 = used5H {
+                quotaAccounts[idx].usedValue = u5
+            }
+            if let rw = remWK {
+                quotaAccounts[idx].weeklyTotalLimit = 100
+                quotaAccounts[idx].weeklyUsedValue = max(0, min(100, 100 - rw))
+            } else if let uw = usedWK {
+                quotaAccounts[idx].weeklyUsedValue = uw
+            }
+            quotaAccounts[idx].syncState = .live
+            quotaAccounts[idx].lastSyncedAt = Date()
+            quotaAccounts[idx].lastSyncMessage = "已通过 URL Scheme 实时推送更新"
+            saveAndReloadWidgets()
+        }
+    }
+
+    // MARK: - Honest Default Snapshot (Zero Fake Quota Numbers!)
 
     public static func defaultSnapshot(now: Date = Date()) -> KIWIDashboardSnapshot {
         let cal = Calendar.current
@@ -118,54 +165,28 @@ public final class KIWIStore: ObservableObject {
         let newYearDate = cal.date(from: DateComponents(year: nextYear, month: 1, day: 1)) ?? now.addingTimeInterval(86400 * 32)
         let yearStart = cal.date(from: DateComponents(year: cal.component(.year, from: now), month: 1, day: 1)) ?? now.addingTimeInterval(-86400 * 300)
 
+        // All AI quota accounts start honestly in `.unconfigured` (`--%`) until real API Token or Bridge connects!
         let quotas: [AIQuotaAccount] = [
             AIQuotaAccount(
                 platform: .antigravity,
-                planLabel: "Google AI Ultra",
-                usedValue: 22, // 78% Remaining
-                totalLimit: 100,
-                unit: "%",
-                resetDate: now.addingTimeInterval(2 * 3600 + 18 * 60),
-                weeklyUsedValue: 19, // 81% Remaining
-                weeklyTotalLimit: 100,
-                weeklyResetDate: now.addingTimeInterval(4 * 86400 + 11 * 3600),
-                secondaryLabel: "Gemini 4 · Claude"
+                planLabel: "Bridge / API",
+                connectionMode: .lanBridge,
+                syncState: .unconfigured,
+                lastSyncMessage: "待接入电脑端 Bridge 或自定义接口"
             ),
             AIQuotaAccount(
                 platform: .codex,
-                planLabel: "Codex Pro · CLI",
-                usedValue: 58, // 42% Remaining
-                totalLimit: 100,
-                unit: "%",
-                resetDate: now.addingTimeInterval(3 * 3600 + 42 * 60),
-                weeklyUsedValue: 41, // 59% Remaining
-                weeklyTotalLimit: 100,
-                weeklyResetDate: now.addingTimeInterval(3 * 86400 + 16 * 3600),
-                secondaryLabel: "codex-1 · o3"
+                planLabel: "OAuth / Org API",
+                connectionMode: .directAPI,
+                syncState: .unconfigured,
+                lastSyncMessage: "待配置 Codex OAuth Token 或 Admin Key"
             ),
             AIQuotaAccount(
                 platform: .claudeCode,
-                planLabel: "Max 20x",
-                usedValue: 84, // 16% Remaining
-                totalLimit: 100,
-                unit: "%",
-                resetDate: now.addingTimeInterval(1 * 3600 + 12 * 60),
-                weeklyUsedValue: 82, // 18% Remaining
-                weeklyTotalLimit: 100,
-                weeklyResetDate: now.addingTimeInterval(1 * 86400 + 4 * 3600),
-                secondaryLabel: "Opus · Sonnet"
-            ),
-            AIQuotaAccount(
-                platform: .cursor,
-                planLabel: "Pro Pool",
-                usedValue: 18,
-                totalLimit: 100,
-                unit: "%",
-                resetDate: now.addingTimeInterval(4 * 3600 + 50 * 60),
-                weeklyUsedValue: 36,
-                weeklyTotalLimit: 100,
-                weeklyResetDate: now.addingTimeInterval(6 * 86400),
-                secondaryLabel: "Fast Requests"
+                planLabel: "OAuth API",
+                connectionMode: .directAPI,
+                syncState: .unconfigured,
+                lastSyncMessage: "待配置 Claude OAuth Token"
             )
         ]
 
@@ -175,52 +196,28 @@ public final class KIWIStore: ObservableObject {
                 startDate: yearStart,
                 targetDate: newYearDate,
                 iconName: "sparkles",
-                accentHex: "#A3E635",
+                accentHex: "#5CE1F5",
                 isPinned: true,
-                showHoursMinutes: true
-            ),
-            CountdownEvent(
-                title: "KIWI v2 里程碑发布",
-                startDate: now.addingTimeInterval(-86400 * 10),
-                targetDate: now.addingTimeInterval(86400 * 14 + 3600 * 6),
-                iconName: "rocket.fill",
-                accentHex: "#22D3EE",
-                isPinned: false,
-                showHoursMinutes: true
-            ),
-            CountdownEvent(
-                title: "周末假期充电",
-                startDate: now.addingTimeInterval(-86400 * 3),
-                targetDate: now.addingTimeInterval(86400 * 5 + 3600 * 3),
-                iconName: "sun.haze.fill",
-                accentHex: "#FFB800",
-                isPinned: false,
                 showHoursMinutes: true
             )
         ]
 
-        let events: [CalendarEventSummary] = [
-            CalendarEventSummary(title: "KIWI Liquid Glass 设计评审", timeText: "10:30", colorHex: "#A3E635"),
-            CalendarEventSummary(title: "Antigravity Agent 自动化联调", timeText: "14:00", colorHex: "#22D3EE"),
-            CalendarEventSummary(title: "夜跑 5KM · 心率恢复", timeText: "20:00", colorHex: "#FB7185")
-        ]
-
         let folders: [LauncherFolder] = [
             LauncherFolder(
-                title: "AI & 极客工作台",
-                subtitle: "DEV · AGENTS",
-                iconName: "cpu.fill",
+                title: "本机常用应用",
+                subtitle: "LOCAL APPS",
+                iconName: "square.grid.3x3.fill",
                 gridLayout: .grid3x3,
                 showAppLabels: true,
                 apps: Array(presetAppLibrary.prefix(9))
             ),
             LauncherFolder(
-                title: "高频效率矩阵",
-                subtitle: "DAILY FLOW",
-                iconName: "square.grid.3x3.topleft.filled",
+                title: "AI 与效率工具",
+                subtitle: "WORKFLOW",
+                iconName: "cpu.fill",
                 gridLayout: .grid3x4,
                 showAppLabels: true,
-                apps: Array(presetAppLibrary.suffix(12))
+                apps: Array(presetAppLibrary.dropFirst(9).prefix(12))
             )
         ]
 
@@ -231,38 +228,66 @@ public final class KIWIStore: ObservableObject {
             countdowns: countdowns,
             telemetry: TelemetrySnapshot(sampledAt: now),
             weather: WeatherSnapshot(updatedAt: now),
-            calendarEvents: events,
+            calendarEvents: [],
             folders: folders
         )
     }
 
-    // MARK: - Built-in 24 Popular iOS App URL Schemes for Large Folder Widget
+    // MARK: - 48 Local iOS App Schemes (Matched with Info.plist LSApplicationQueriesSchemes for On-Device Install Detection!)
 
     public static let presetAppLibrary: [LauncherAppItem] = [
-        LauncherAppItem(name: "ChatGPT", urlScheme: "chatgpt://", symbolName: "bubble.left.and.text.bubble.right.fill", tintHex: "#10B981", category: "AI"),
-        LauncherAppItem(name: "Claude", urlScheme: "claude://", symbolName: "sparkles", tintHex: "#D97757", category: "AI"),
-        LauncherAppItem(name: "GitHub", urlScheme: "github://", symbolName: "chevron.left.forwardslash.chevron.right", tintHex: "#F5F7FC", category: "开发"),
-        LauncherAppItem(name: "快捷指令", urlScheme: "shortcuts://", symbolName: "square.stack.3d.up.fill", tintHex: "#60A5FA", category: "系统"),
-        LauncherAppItem(name: "终端 SSH", urlScheme: "termius://", symbolName: "terminal.fill", tintHex: "#A3E635", category: "开发"),
-        LauncherAppItem(name: "Notion", urlScheme: "notion://", symbolName: "doc.text.fill", tintHex: "#E2E8F0", category: "效率"),
-        LauncherAppItem(name: "备忘录", urlScheme: "mobilenotes://", symbolName: "note.text", tintHex: "#FBBF24", category: "系统"),
-        LauncherAppItem(name: "日历", urlScheme: "calshow://", symbolName: "calendar", tintHex: "#FB7185", category: "系统"),
-        LauncherAppItem(name: "Safari", urlScheme: "x-web-search://", symbolName: "safari.fill", tintHex: "#38BDF8", category: "系统"),
+        // 系统原生
+        LauncherAppItem(name: "微信", urlScheme: "weixin://", bundleIdentifier: "com.tencent.xin", symbolName: "message.fill", tintHex: "#22C55E", category: "社交生活"),
+        LauncherAppItem(name: "支付宝", urlScheme: "alipay://", bundleIdentifier: "com.alipay.iphoneclient", symbolName: "creditcard.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "扫一扫", urlScheme: "alipayqr://platformapi/startapp?saId=10000007", bundleIdentifier: "com.alipay.iphoneclient", symbolName: "qrcode.viewfinder", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "相机", urlScheme: "camera://", bundleIdentifier: "com.apple.camera", symbolName: "camera.fill", tintHex: "#94A3B8", category: "系统原生"),
+        LauncherAppItem(name: "相册", urlScheme: "photos-redirect://", bundleIdentifier: "com.apple.mobileslideshow", symbolName: "photo.on.rectangle.angled", tintHex: "#C084FC", category: "系统原生"),
+        LauncherAppItem(name: "系统设置", urlScheme: "App-Prefs://", bundleIdentifier: "com.apple.Preferences", symbolName: "gearshape.fill", tintHex: "#94A3B8", category: "系统原生"),
+        LauncherAppItem(name: "快捷指令", urlScheme: "shortcuts://", bundleIdentifier: "com.apple.shortcuts", symbolName: "square.stack.3d.up.fill", tintHex: "#60A5FA", category: "系统原生"),
+        LauncherAppItem(name: "备忘录", urlScheme: "mobilenotes://", bundleIdentifier: "com.apple.mobilenotes", symbolName: "note.text", tintHex: "#FBBF24", category: "系统原生"),
+        LauncherAppItem(name: "日历", urlScheme: "calshow://", bundleIdentifier: "com.apple.mobilecal", symbolName: "calendar", tintHex: "#FB7185", category: "系统原生"),
 
-        LauncherAppItem(name: "微信", urlScheme: "weixin://", symbolName: "message.fill", tintHex: "#22C55E", category: "社交"),
-        LauncherAppItem(name: "支付宝", urlScheme: "alipay://", symbolName: "creditcard.fill", tintHex: "#3B82F6", category: "生活"),
-        LauncherAppItem(name: "扫一扫", urlScheme: "alipayqr://platformapi/startapp?saId=10000007", symbolName: "qrcode.viewfinder", tintHex: "#22D3EE", category: "生活"),
-        LauncherAppItem(name: "小红书", urlScheme: "xhsdiscover://", symbolName: "book.closed.fill", tintHex: "#F43F5E", category: "社交"),
-        LauncherAppItem(name: "哔哩哔哩", urlScheme: "bilibili://", symbolName: "play.tv.fill", tintHex: "#EC4899", category: "影音"),
-        LauncherAppItem(name: "Apple Music", urlScheme: "music://", symbolName: "music.note", tintHex: "#FB7185", category: "影音"),
-        LauncherAppItem(name: "Spotify", urlScheme: "spotify://", symbolName: "waveform.circle.fill", tintHex: "#22C55E", category: "影音"),
-        LauncherAppItem(name: "Telegram", urlScheme: "tg://", symbolName: "paperplane.fill", tintHex: "#38BDF8", category: "社交"),
-        LauncherAppItem(name: "X / Twitter", urlScheme: "twitter://", symbolName: "at", tintHex: "#E2E8F0", category: "社交"),
-        LauncherAppItem(name: "相机", urlScheme: "camera://", symbolName: "camera.fill", tintHex: "#94A3B8", category: "系统"),
-        LauncherAppItem(name: "相册", urlScheme: "photos-redirect://", symbolName: "photo.on.rectangle.angled", tintHex: "#C084FC", category: "系统"),
-        LauncherAppItem(name: "地图", urlScheme: "maps://", symbolName: "location.fill", tintHex: "#34D399", category: "出行"),
-        LauncherAppItem(name: "提醒事项", urlScheme: "x-apple-reminderkit://", symbolName: "checklist", tintHex: "#F97316", category: "效率"),
-        LauncherAppItem(name: "文件", urlScheme: "shareddocuments://", symbolName: "folder.fill", tintHex: "#60A5FA", category: "系统"),
-        LauncherAppItem(name: "设置", urlScheme: "App-Prefs://", symbolName: "gearshape.fill", tintHex: "#94A3B8", category: "系统")
+        // AI 与开发
+        LauncherAppItem(name: "ChatGPT", urlScheme: "chatgpt://", bundleIdentifier: "com.openai.chat", symbolName: "bubble.left.and.text.bubble.right.fill", tintHex: "#10B981", category: "AI与开发"),
+        LauncherAppItem(name: "Claude", urlScheme: "claude://", bundleIdentifier: "com.anthropic.claude", symbolName: "sparkles", tintHex: "#F97316", category: "AI与开发"),
+        LauncherAppItem(name: "DeepSeek", urlScheme: "deepseek://", bundleIdentifier: "com.deepseek.chat", symbolName: "waveform.path.ecg", tintHex: "#3B82F6", category: "AI与开发"),
+        LauncherAppItem(name: "豆包", urlScheme: "doubao://", bundleIdentifier: "com.larus.nova", symbolName: "sparkles.rectangle.stack.fill", tintHex: "#38BDF8", category: "AI与开发"),
+        LauncherAppItem(name: "Kimi", urlScheme: "kimi://", bundleIdentifier: "com.moonshot.kimichat", symbolName: "moon.stars.fill", tintHex: "#818CF8", category: "AI与开发"),
+        LauncherAppItem(name: "GitHub", urlScheme: "github://", bundleIdentifier: "com.github.stormbreaker", symbolName: "chevron.left.forwardslash.chevron.right", tintHex: "#F8FAFC", category: "AI与开发"),
+        LauncherAppItem(name: "Termius", urlScheme: "termius://", bundleIdentifier: "com.termius.ios", symbolName: "terminal.fill", tintHex: "#A3E635", category: "AI与开发"),
+        LauncherAppItem(name: "Working Copy", urlScheme: "working-copy://", bundleIdentifier: "com.appliedphasor.working-copy", symbolName: "arrow.triangle.branch", tintHex: "#60A5FA", category: "AI与开发"),
+        LauncherAppItem(name: "Notion", urlScheme: "notion://", bundleIdentifier: "notion.id", symbolName: "doc.text.fill", tintHex: "#E2E8F0", category: "效率办公"),
+
+        // 效率办公与高频本地应用
+        LauncherAppItem(name: "飞书", urlScheme: "feishu://", bundleIdentifier: "com.bytedance.ee.lark", symbolName: "paperplane.circle.fill", tintHex: "#38BDF8", category: "效率办公"),
+        LauncherAppItem(name: "钉钉", urlScheme: "dingtalk://", bundleIdentifier: "com.laiwang.DingTalk", symbolName: "bolt.horizontal.circle.fill", tintHex: "#2563EB", category: "效率办公"),
+        LauncherAppItem(name: "企业微信", urlScheme: "wxwork://", bundleIdentifier: "com.tencent.ww", symbolName: "building.2.fill", tintHex: "#3B82F6", category: "效率办公"),
+        LauncherAppItem(name: "小红书", urlScheme: "xhsdiscover://", bundleIdentifier: "com.xingin.discover", symbolName: "book.closed.fill", tintHex: "#F43F5E", category: "社交生活"),
+        LauncherAppItem(name: "抖音", urlScheme: "snssdk1128://", bundleIdentifier: "com.ss.iphone.ugc.Aweme", symbolName: "music.quarternote.3", tintHex: "#F43F5E", category: "影音娱乐"),
+        LauncherAppItem(name: "哔哩哔哩", urlScheme: "bilibili://", bundleIdentifier: "tv.danmaku.bilianime", symbolName: "play.tv.fill", tintHex: "#EC4899", category: "影音娱乐"),
+        LauncherAppItem(name: "美团", urlScheme: "imeituan://", bundleIdentifier: "com.meituan.imeituan", symbolName: "bag.fill", tintHex: "#FACC15", category: "社交生活"),
+        LauncherAppItem(name: "淘宝", urlScheme: "taobao://", bundleIdentifier: "com.taobao.taobao4iphone", symbolName: "cart.fill", tintHex: "#FB923C", category: "社交生活"),
+        LauncherAppItem(name: "京东", urlScheme: "openapp.jdmobile://", bundleIdentifier: "com.360buy.jdmobile", symbolName: "shippingbox.fill", tintHex: "#EF4444", category: "社交生活"),
+        LauncherAppItem(name: "拼多多", urlScheme: "pinduoduo://", bundleIdentifier: "com.xunmeng.pinduoduo", symbolName: "tag.fill", tintHex: "#F87171", category: "社交生活"),
+        LauncherAppItem(name: "高德地图", urlScheme: "iosamap://", bundleIdentifier: "com.autonavi.amap", symbolName: "location.north.line.fill", tintHex: "#38BDF8", category: "出行导航"),
+        LauncherAppItem(name: "百度地图", urlScheme: "baidumap://", bundleIdentifier: "com.baidu.map", symbolName: "map.fill", tintHex: "#60A5FA", category: "出行导航"),
+        LauncherAppItem(name: "Apple 地图", urlScheme: "maps://", bundleIdentifier: "com.apple.Maps", symbolName: "location.fill", tintHex: "#34D399", category: "出行导航"),
+        LauncherAppItem(name: "网易云音乐", urlScheme: "orpheus://", bundleIdentifier: "com.netease.cloudmusic", symbolName: "headphones", tintHex: "#EF4444", category: "影音娱乐"),
+        LauncherAppItem(name: "QQ音乐", urlScheme: "qqmusic://", bundleIdentifier: "com.tencent.QQMusic", symbolName: "music.note.list", tintHex: "#22C55E", category: "影音娱乐"),
+        LauncherAppItem(name: "Apple Music", urlScheme: "music://", bundleIdentifier: "com.apple.Music", symbolName: "music.note", tintHex: "#FB7185", category: "影音娱乐"),
+        LauncherAppItem(name: "Spotify", urlScheme: "spotify://", bundleIdentifier: "com.spotify.client", symbolName: "waveform.circle.fill", tintHex: "#22C55E", category: "影音娱乐"),
+        LauncherAppItem(name: "YouTube", urlScheme: "youtube://", bundleIdentifier: "com.google.ios.youtube", symbolName: "play.rectangle.fill", tintHex: "#EF4444", category: "影音娱乐"),
+        LauncherAppItem(name: "QQ", urlScheme: "mqq://", bundleIdentifier: "com.tencent.mqq", symbolName: "bubble.right.fill", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "微博", urlScheme: "sinaweibo://", bundleIdentifier: "com.sina.weibo", symbolName: "flame.fill", tintHex: "#F97316", category: "社交生活"),
+        LauncherAppItem(name: "知乎", urlScheme: "zhihu://", bundleIdentifier: "com.zhihu.ios", symbolName: "questionmark.Bubble.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "Telegram", urlScheme: "tg://", bundleIdentifier: "ph.telegra.Telegraph", symbolName: "paperplane.fill", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "X", urlScheme: "twitter://", bundleIdentifier: "com.atebits.Tweetie2", symbolName: "at", tintHex: "#E2E8F0", category: "社交生活"),
+        LauncherAppItem(name: "电话", urlScheme: "tel://", bundleIdentifier: "com.apple.mobilephone", symbolName: "phone.fill", tintHex: "#22C55E", category: "系统原生"),
+        LauncherAppItem(name: "信息", urlScheme: "sms://", bundleIdentifier: "com.apple.MobileSMS", symbolName: "message.badge.filled.fill", tintHex: "#4ADE80", category: "系统原生"),
+        LauncherAppItem(name: "邮件", urlScheme: "mailto://", bundleIdentifier: "com.apple.mobilemail", symbolName: "envelope.fill", tintHex: "#38BDF8", category: "系统原生"),
+        LauncherAppItem(name: "提醒事项", urlScheme: "x-apple-reminderkit://", bundleIdentifier: "com.apple.reminders", symbolName: "checklist", tintHex: "#F97316", category: "系统原生"),
+        LauncherAppItem(name: "文件", urlScheme: "shareddocuments://", bundleIdentifier: "com.apple.DocumentsApp", symbolName: "folder.fill", tintHex: "#60A5FA", category: "系统原生"),
+        LauncherAppItem(name: "播客", urlScheme: "podcasts://", bundleIdentifier: "com.apple.podcasts", symbolName: "mic.fill", tintHex: "#A855F7", category: "系统原生"),
+        LauncherAppItem(name: "图书", urlScheme: "ibooks://", bundleIdentifier: "com.apple.iBooks", symbolName: "book.fill", tintHex: "#FB923C", category: "系统原生")
     ]
 }

@@ -7,20 +7,22 @@
 ## 核心设计亮点
 
 ### 1. 专为 iPhone Duo 折叠屏多形态与 iOS 27 SDK 打造
-- **展开态 7.6″ 双屏模式 (`unfoldedBook`)**：自动切换至 iOS 27 左侧悬浮液态玻璃导航栏（Side-Rail Dock）与避让中轴折痕的双页书本画布，并支持 `.systemExtraLarge` 超宽幅小组件。
-- **悬停支架态 90°–120° 模式 (`tabletopFlex`)**：半折叠立于桌面时，上屏呈现横向并排的各 AI 平台常亮看板，中轴留出折痕安全带，下屏化为触控快捷大文件夹底座。
+- **展开态 7.6″ 全屏模式 (`unfoldedBook`)**：符合右手单手握持人体工学，自动在**屏幕右侧**呈现悬浮液态玻璃导航栏（Right-Side Liquid Glass Rail），配合避让中轴折痕的双页画布，并支持 `.systemExtraLarge` 超宽幅小组件。
+- **悬停支架态 90°–120° 模式 (`tabletopFlex`)**：半折叠立于桌面时，上屏呈现各 AI 平台常亮看板，中轴留出折痕安全带，下屏化为触控快捷大文件夹与底部导航底座。
 - **闭合态 5.4″ 外屏模式 (`foldedOuter`)**：自动收拢为单手友好的紧凑流光底栏与单列极简卡片流。
 
-### 2. 单平台独立控件 & 多平台同屏聚合控件（1:1 同径点阵）
-- **单/多平台自由切换**：既支持单独添加 **Antigravity (`KIWIAntigravityWidget`)**、**OpenAI Codex (`KIWICodexWidget`)**、**Claude Code (`KIWIClaudeWidget`)** 独立桌面控件，也内置 **`KIWIMultiPlatformWidget`（多平台同屏聚合控件）** 与灵活切换的 **`KIWIQuotaWidget`**，支持在同一个中号/大号/Duo 超大号小组件及主页卡片内同时展示 2–4 个 AI 平台。
-- **像素级 1:1 统一圆点与 50% 中线对齐构图**：移除冗余文字与状态红黄绿配色，采用纯净发光单色美学；顶部仅显示平台名与右上角 `WK xx%`，左侧 5H 点阵数字居左排布，右侧 7 行周额度点阵严格从组件 **50% 垂直中线**起排并铺满右半区，左右共用同一 `DotMatrixPixel.draw` 像素渲染管线（圆圈直径、间距、辉光半径 100% 像素级一致）。
+### 2. 真实 AI 平台配额接入（零假数据 · Keychain 加密存储）
+- **未接入诚实态 (`--%`)**：彻底移除写死演示假数据，未配置凭证前统一诚实显示 `--%` / `WK --%`。
+- **多渠道真实 API 直连与本地 CLI 桥接**：
+  - **Claude Code**：支持系统 Keychain 存储 OAuth Token，直连 `https://api.anthropic.com/api/oauth/usage` 获取真实 `five_hour` 与 `seven_day` 配额利用率。
+  - **OpenAI Codex**：支持直连 `https://chatgpt.com/backend-api/wham/usage`（读取真实 5H `primary_window` 与 7D `secondary_window`）及 OpenAI Organization Costs API。
+  - **Cursor / OpenRouter / DeepSeek**：分别直连 `cursor.com/api/usage`、`openrouter.ai/api/v1/credits` 与 `api.deepseek.com/user/balance`。
+  - **电脑端实时桥接 (`Scripts/kiwi_quota_bridge.py`) & URL 推送**：自动读取本机 `~/.gemini/antigravity/brain`、`~/.codex/auth.json`、`~/.claude/.credentials.json`，并支持 `kiwi://update-quota?...` 快捷指令实时推送。
+- **单/多平台同屏组件 & 50% 中线 1:1 点阵**：内置 `KIWIMultiPlatformWidget`（多平台同屏单控件）与各平台独立控件，左侧 5H 点阵与右侧严格从 **50% 垂直中线**起排的 7 行圆点矩阵共用 `DotMatrixPixel.draw`，圆圈直径像素级一致。
 
-### 3. 辉光点阵数字 & 真正的多行二维圆点矩阵
-- **三层荧光辉光数字 (`DotMatrixText`)**：每个点阵像素均由外层宽幅荧光散射晕（Outer Bloom）、内层日冕光环（Inner Corona）与高亮度纯白核心组成，支持 0%–100% 辉光强度无级调节。
-- **多行二维圆点矩阵 (`KIWIProgressBar`)**：开启「二维圆点矩阵」形态时自动展开为 `3×N` 多行二维矩阵，按列自左向右逐列点亮并带前锋辉光，绝非单排点线；同时支持切换竖向胶囊与斜线刻度。
-
-### 4. 大文件夹独立外观设置 (`FolderStyleSettings`)
-- 每个 **大文件夹 (`2×2` / `2×4` / `3×3` / `3×4` / `4×4`)** 均可脱离全局主题**单独设置**：独立选择材质风格（如全局用毛玻璃、大文件夹单独设为 0% 底色全透明无框悬浮）、独立调节底色透光度、图标超椭圆/圆形曲率及彩色/纯白矢量图标。
+### 4. 大文件夹本地应用扫描、真实图标与独立外观 (`LocalAppDiscoveryService`)
+- **本机应用配置**：内置 48 款高频 iOS 应用 `LSApplicationQueriesSchemes` 真机安装检测（`UIApplication.shared.canOpenURL`），支持搜索任意本地安装应用自动拉取真实 App 图标与 Bundle ID、支持从手机相册选择自定义图标，并可通过快捷指令（`shortcuts://run-shortcut?name=...`）唤起任意无公开 Scheme 的本机应用。
+- **独立外观 (`FolderStyleSettings`)**：每个大文件夹 (`2×2` ~ `4×4`) 可脱离全局主题单独设置极透/无框/毛玻璃/MD3、透明度与圆角曲率。
 
 ---
 
