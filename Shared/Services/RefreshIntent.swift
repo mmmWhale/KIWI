@@ -29,11 +29,12 @@ public struct RefreshKIWIWidgetsIntent: AppIntent {
         )
         let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initial.calendarEvents)
 
-        // Atomically merge ONLY sampled runtime fields into the LATEST persisted snapshot
-        // so user edits made during async network awaits are never overwritten!
+        // Atomically merge ONLY sampled runtime fields into the LATEST cross-process coordinated
+        // snapshot so user edits made during async network awaits are never overwritten!
         let merged = KIWIStore.mergeAndPersistRuntimeData(
             telemetry: telemetry,
             refreshedQuotas: quotas,
+            requestedBridgeURL: initial.quotaBridgeURL,
             weather: weather,
             weatherRequestedCity: requestedCity,
             calendarEvents: events
@@ -41,7 +42,11 @@ public struct RefreshKIWIWidgetsIntent: AppIntent {
 
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
-            KIWIStore.shared.applySnapshotFromDisk(merged)
+            KIWIStore.shared.applyRuntimeFields(
+                from: merged,
+                requestedBridgeURL: initial.quotaBridgeURL,
+                weatherRequestedCity: requestedCity
+            )
         }
         #endif
 

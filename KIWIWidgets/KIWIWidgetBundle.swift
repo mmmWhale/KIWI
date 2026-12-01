@@ -77,11 +77,12 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
         )
         let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initial.calendarEvents)
 
-        // Merge ONLY sampled runtime data into the LATEST persisted snapshot so concurrent
+        // Merge ONLY sampled runtime data into the LATEST cross-process coordinated snapshot so concurrent
         // main-app theme/folder/config edits are NEVER overwritten!
         let snap = KIWIStore.mergeAndPersistRuntimeData(
             telemetry: telemetry,
             refreshedQuotas: quotas,
+            requestedBridgeURL: initial.quotaBridgeURL,
             weather: weather,
             weatherRequestedCity: requestedCity,
             calendarEvents: events

@@ -39,5 +39,6 @@ secrets.plist
 *.key
 *.mobileprovision
 Scripts/kiwi_quota_state.json
+.kiwi_sync_state.json
 __pycache__/
 *.pyc

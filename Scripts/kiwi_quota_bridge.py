@@ -95,6 +95,18 @@ def _opt_float(val: Any) -> float | None:
         return None
 
 
+def _positive_epoch(val: Any) -> int | None:
+    parsed = _opt_float(val)
+    if parsed is None and isinstance(val, str):
+        iso_ts = _iso_to_epoch(val)
+        if iso_ts is not None and iso_ts > 0:
+            return iso_ts
+        return None
+    if parsed is None or parsed <= 0:
+        return None
+    return int(parsed)
+
+
 def _iso_to_epoch(iso_str: str | None) -> int | None:
     if not iso_str or not isinstance(iso_str, str):
         return None
@@ -354,16 +366,29 @@ def build_quota_payload(agy_5h_cap: int, agy_7d_cap: int, e2e_key: str = "") -> 
 
     if STATE_OVERRIDE_PATH.exists():
         try:
+            file_mtime = int(STATE_OVERRIDE_PATH.stat().st_mtime)
             saved = json.loads(STATE_OVERRIDE_PATH.read_text(encoding="utf-8"))
+            saved_root_ts = _positive_epoch(saved.get("sampledAt")) or file_mtime
             for override in saved.get("accounts", []):
                 if isinstance(override, dict) and "platform" in override:
-                    accounts_by_platform[override["platform"]] = override
+                    entry = dict(override)
+                    item_ts = _positive_epoch(entry.get("sampledAt"))
+                    entry["sampledAt"] = item_ts if item_ts is not None else saved_root_ts
+                    accounts_by_platform[entry["platform"]] = entry
         except Exception:
             pass
 
+    account_list = list(accounts_by_platform.values())
+    item_epochs = [
+        ts for item in account_list
+        if (ts := _positive_epoch(item.get("sampledAt"))) is not None
+    ]
+    # Derive top-level `sampledAt` from actual item sample epochs so stale override files
+    # NEVER get re-stamped with `now_i` on subsequent reads!
+    payload_sampled_at = max(item_epochs) if item_epochs else now_i
     raw_payload = {
-        "sampledAt": now_i,
-        "accounts": list(accounts_by_platform.values()),
+        "sampledAt": payload_sampled_at,
+        "accounts": account_list,
     }
     if e2e_key:
         return encrypt_envelope(raw_payload, e2e_key)
@@ -460,7 +485,18 @@ class QuotaBridgeHandler(BaseHTTPRequestHandler):
                 parsed = json.loads(raw)
                 if not isinstance(parsed, dict) or not isinstance(parsed.get("accounts"), list):
                     raise ValueError("Payload must be a JSON object containing an 'accounts' array")
-                STATE_OVERRIDE_PATH.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+                write_ts = _positive_epoch(parsed.get("sampledAt")) or int(time.time())
+                normalized_accounts: list[dict[str, Any]] = []
+                for acct in parsed["accounts"]:
+                    if isinstance(acct, dict):
+                        acct_copy = dict(acct)
+                        acct_ts = _positive_epoch(acct_copy.get("sampledAt"))
+                        acct_copy["sampledAt"] = acct_ts if acct_ts is not None else write_ts
+                        normalized_accounts.append(acct_copy)
+                normalized_payload = dict(parsed)
+                normalized_payload["sampledAt"] = write_ts
+                normalized_payload["accounts"] = normalized_accounts
+                STATE_OVERRIDE_PATH.write_text(json.dumps(normalized_payload, ensure_ascii=False, indent=2), encoding="utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()

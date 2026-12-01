@@ -1,13 +1,15 @@
 import Foundation
 import Security
 
-// MARK: - Shared Keychain Credential Vault (Explicit Access Group + Verified Atomic Migration)
+// MARK: - Shared Keychain Credential Vault (Explicit Access Group + Safe Scoped Migration)
 // - Shared between KIWI and KIWIWidgets via `$(AppIdentifierPrefix)com.kiwi.app.shared`
 //   declared in both targets' `keychain-access-groups` entitlements and `KIWIAppIdentifierPrefix` Info.plist key.
 // - Separate credential slots for Official Direct API vs Custom Endpoint so switching modes
 //   NEVER leaks official API/OAuth tokens to a third-party custom URL (or vice versa).
 // - Zero plaintext/Base64 writes to UserDefaults; legacy private-group & UserDefaults entries
 //   are migrated into the shared Keychain and ONLY deleted after verified read-back succeeds.
+// - Scoped legacy deletions NEVER drop `kSecAttrAccessGroup` on error (e.g. `errSecMissingEntitlement`),
+//   preventing Apple's unscoped `SecItemDelete` from ever touching valid credentials in the shared group.
 
 public enum KeychainVault {
     private static let service = "com.kiwi.app.ai-credentials"
@@ -35,9 +37,14 @@ public enum KeychainVault {
     }
 
     /// Legacy main-app private access group (`<TeamID>.com.kiwi.app`) used before shared Keychain entitlement was added.
+    /// Widget extensions never hold entitlement for the main app's private group, so this is always `nil` in extensions.
     private static var legacyPrivateAccessGroup: String? {
+        #if KIWI_WIDGET_EXTENSION
+        return nil
+        #else
         guard let prefix = appIdentifierPrefix else { return nil }
         return prefix + "com.kiwi.app"
+        #endif
     }
 
     // MARK: - Official Direct API Token Slot
@@ -70,30 +77,50 @@ public enum KeychainVault {
     public static func saveSecret(_ secret: String, forKey key: String) -> Bool {
         let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            deleteKeychainItem(account: key, accessGroup: sharedAccessGroup)
+            // Explicit user clear: delete target shared group (with unsigned-simulator fallback),
+            // plus strictly scoped deletion of legacy private group (never widening legacy delete!).
+            deleteKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: true)
             if let legacyGroup = legacyPrivateAccessGroup, legacyGroup != sharedAccessGroup {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup)
+                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
             }
             purgeLegacyFallbackValue(forKey: key)
             return true
         }
 
         guard let data = trimmed.data(using: .utf8) else { return false }
-        let saved = upsertAndVerify(data: data, account: key, accessGroup: sharedAccessGroup)
-        if saved {
-            // Only remove legacy copies AFTER target shared Keychain write + read-back verification succeeded!
-            if let legacyGroup = legacyPrivateAccessGroup, legacyGroup != sharedAccessGroup {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup)
+        let result = upsertAndVerify(
+            data: data,
+            account: key,
+            accessGroup: sharedAccessGroup,
+            allowUnscopedFallback: true
+        )
+        if result.saved {
+            // Only remove legacy private Keychain item if the new value is VERIFIED inside the
+            // explicit shared access group (NOT an unscoped fallback that might map to the same group!),
+            // and NEVER drop `kSecAttrAccessGroup` when deleting the legacy group.
+            if result.storedInExplicitGroup,
+               let legacyGroup = legacyPrivateAccessGroup,
+               legacyGroup != sharedAccessGroup {
+                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
             }
             purgeLegacyFallbackValue(forKey: key)
         }
-        return saved
+        return result.saved
     }
 
     public static func loadSecret(forKey key: String) -> String {
         migrateLegacyValueIfNeeded(forKey: key)
-        if let data = readKeychainItem(account: key, accessGroup: sharedAccessGroup),
+        if let data = readKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: true),
            let str = String(data: data, encoding: .utf8),
+           !str.isEmpty {
+            return str
+        }
+        // If migration from the legacy private group temporarily failed, still allow read-only fallback
+        // from the strictly scoped legacy group without losing the user's credential.
+        if let legacyGroup = legacyPrivateAccessGroup,
+           legacyGroup != sharedAccessGroup,
+           let legacyData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
+           let str = String(data: legacyData, encoding: .utf8),
            !str.isEmpty {
             return str
         }
@@ -104,7 +131,7 @@ public enum KeychainVault {
     ///   1. Legacy main-app private Keychain access group (`<TeamID>.com.kiwi.app`), and
     ///   2. Legacy Base64 entries in App Group / standard UserDefaults (`kiwi.vault.fallback.*`)
     /// into the explicit shared Keychain group (`<TeamID>.com.kiwi.app.shared`), deleting old copies
-    /// ONLY after target write + read-back verification succeeds.
+    /// ONLY after verified target write + read-back succeeds and NEVER dropping `kSecAttrAccessGroup`.
     public static func migrateAllLegacySecrets(knownAccountKeys: [String] = []) {
         var candidateKeys = Set<String>(knownAccountKeys)
         candidateKeys.insert(remoteRelayTokenKey)
@@ -124,7 +151,7 @@ public enum KeychainVault {
             }
         }
 
-        // Collect accounts present in legacy private Keychain group
+        // Collect accounts present in legacy private Keychain group (main app only)
         if let legacyGroup = legacyPrivateAccessGroup, legacyGroup != sharedAccessGroup {
             for acct in listAccounts(inAccessGroup: legacyGroup) {
                 candidateKeys.insert(acct)
@@ -137,24 +164,34 @@ public enum KeychainVault {
     }
 
     private static func migrateLegacyValueIfNeeded(forKey key: String) {
-        // 1. Check explicitly if target shared Keychain group ALREADY holds the secret!
-        if let existingShared = readKeychainItem(account: key, accessGroup: sharedAccessGroup),
+        // 1. Check STRICTLY whether the explicit shared Keychain group ALREADY holds the secret
+        //    (allowUnscopedFallback: false so a legacy private entry can NEVER masquerade as shared!).
+        if let existingShared = readKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: false),
            !existingShared.isEmpty {
-            // Target shared group verified present -> safe to clean up stale legacy copies.
-            if let legacyGroup = legacyPrivateAccessGroup, legacyGroup != sharedAccessGroup {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup)
+            // Target shared group verified present -> safe to clean up stale legacy copies strictly by group.
+            if sharedAccessGroup != nil,
+               let legacyGroup = legacyPrivateAccessGroup,
+               legacyGroup != sharedAccessGroup {
+                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
             }
             purgeLegacyFallbackValue(forKey: key)
             return
         }
 
-        // 2. Try migrating from legacy private Bundle-ID Keychain group first.
-        if let legacyGroup = legacyPrivateAccessGroup,
-           legacyGroup != sharedAccessGroup,
-           let legacyKeychainData = readKeychainItem(account: key, accessGroup: legacyGroup),
+        // 2. Try migrating from legacy private Bundle-ID Keychain group strictly into explicit shared group.
+        if let targetShared = sharedAccessGroup,
+           let legacyGroup = legacyPrivateAccessGroup,
+           legacyGroup != targetShared,
+           let legacyKeychainData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
            !legacyKeychainData.isEmpty {
-            if upsertAndVerify(data: legacyKeychainData, account: key, accessGroup: sharedAccessGroup) {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup)
+            let result = upsertAndVerify(
+                data: legacyKeychainData,
+                account: key,
+                accessGroup: targetShared,
+                allowUnscopedFallback: false
+            )
+            if result.saved && result.storedInExplicitGroup {
+                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
                 purgeLegacyFallbackValue(forKey: key)
             }
             return
@@ -163,7 +200,13 @@ public enum KeychainVault {
         // 3. Fall back to migrating from legacy UserDefaults Base64 copy ONLY if still present.
         if let legacyDefaultsData = readLegacyDefaultsData(forKey: key), !legacyDefaultsData.isEmpty {
             // Write to shared Keychain AND verify read-back BEFORE removing UserDefaults copy!
-            if upsertAndVerify(data: legacyDefaultsData, account: key, accessGroup: sharedAccessGroup) {
+            let result = upsertAndVerify(
+                data: legacyDefaultsData,
+                account: key,
+                accessGroup: sharedAccessGroup,
+                allowUnscopedFallback: true
+            )
+            if result.saved {
                 purgeLegacyFallbackValue(forKey: key)
             }
         }
@@ -191,7 +234,7 @@ public enum KeychainVault {
         UserDefaults.standard.removeObject(forKey: legacyKey)
     }
 
-    // MARK: - Native Security Framework Operations (Explicit Access Group + Status Verification)
+    // MARK: - Native Security Framework Operations (Strict Access Group Scoping + Status Verification)
 
     private static func baseQuery(account: String, accessGroup: String?) -> [String: Any] {
         var query: [String: Any] = [
@@ -205,18 +248,34 @@ public enum KeychainVault {
         return query
     }
 
-    private static func upsertAndVerify(data: Data, account: String, accessGroup: String?) -> Bool {
-        if !upsertKeychainItem(data: data, account: account, accessGroup: accessGroup) {
-            return false
+    private static func upsertAndVerify(
+        data: Data,
+        account: String,
+        accessGroup: String?,
+        allowUnscopedFallback: Bool
+    ) -> (saved: Bool, storedInExplicitGroup: Bool) {
+        let explicitStatus = upsertKeychainItemStrict(data: data, account: account, accessGroup: accessGroup)
+        if explicitStatus == errSecSuccess {
+            if let verified = readKeychainItem(account: account, accessGroup: accessGroup, allowUnscopedFallback: false),
+               verified == data {
+                return (true, accessGroup != nil)
+            }
+            return (false, false)
         }
-        guard let verified = readKeychainItem(account: account, accessGroup: accessGroup) else {
-            return false
+
+        // Fallback ONLY for unsigned simulator builds where the target shared group returns -34018.
+        if allowUnscopedFallback && explicitStatus == errSecMissingEntitlement && accessGroup != nil {
+            let fallbackStatus = upsertKeychainItemStrict(data: data, account: account, accessGroup: nil)
+            if fallbackStatus == errSecSuccess,
+               let verified = readKeychainItem(account: account, accessGroup: nil, allowUnscopedFallback: false),
+               verified == data {
+                return (true, false)
+            }
         }
-        return verified == data
+        return (false, false)
     }
 
-    @discardableResult
-    private static func upsertKeychainItem(data: Data, account: String, accessGroup: String?) -> Bool {
+    private static func upsertKeychainItemStrict(data: Data, account: String, accessGroup: String?) -> OSStatus {
         let query = baseQuery(account: account, accessGroup: accessGroup)
         let attributes: [String: Any] = [
             kSecValueData as String: data,
@@ -224,38 +283,30 @@ public enum KeychainVault {
         ]
         let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if updateStatus == errSecSuccess {
-            return true
+            return errSecSuccess
         }
         if updateStatus == errSecItemNotFound {
             var insert = query
             insert[kSecValueData as String] = data
             insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            let addStatus = SecItemAdd(insert as CFDictionary, nil)
-            if addStatus == errSecSuccess {
-                return true
-            }
-            // Fallback for unsigned simulator environments that return errSecMissingEntitlement (-34018)
-            // when an explicit kSecAttrAccessGroup is passed without a provisioning profile.
-            if addStatus == errSecMissingEntitlement && accessGroup != nil {
-                return upsertKeychainItem(data: data, account: account, accessGroup: nil)
-            }
-            return false
+            return SecItemAdd(insert as CFDictionary, nil)
         }
-        if updateStatus == errSecMissingEntitlement && accessGroup != nil {
-            return upsertKeychainItem(data: data, account: account, accessGroup: nil)
-        }
-        return false
+        return updateStatus
     }
 
-    private static func readKeychainItem(account: String, accessGroup: String?) -> Data? {
+    private static func readKeychainItem(
+        account: String,
+        accessGroup: String?,
+        allowUnscopedFallback: Bool
+    ) -> Data? {
         var query = baseQuery(account: account, accessGroup: accessGroup)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecMissingEntitlement && accessGroup != nil {
-            return readKeychainItem(account: account, accessGroup: nil)
+        if allowUnscopedFallback && status == errSecMissingEntitlement && accessGroup != nil {
+            return readKeychainItem(account: account, accessGroup: nil, allowUnscopedFallback: false)
         }
         guard status == errSecSuccess else { return nil }
         return result as? Data
@@ -275,10 +326,18 @@ public enum KeychainVault {
         return rows.compactMap { $0[kSecAttrAccount as String] as? String }
     }
 
-    private static func deleteKeychainItem(account: String, accessGroup: String?) {
+    private static func deleteKeychainItem(
+        account: String,
+        accessGroup: String?,
+        allowUnscopedFallback: Bool = false
+    ) {
         let query = baseQuery(account: account, accessGroup: accessGroup)
         let status = SecItemDelete(query as CFDictionary)
-        if status == errSecMissingEntitlement && accessGroup != nil {
+        // CRITICAL SECURITY GUARD:
+        // Omitting `kSecAttrAccessGroup` on `SecItemDelete` matches ALL access groups available to
+        // the process. Never widen a scoped legacy-group delete on `errSecMissingEntitlement`, or
+        // an unentitled cleanup attempt could wipe valid credentials stored in `sharedAccessGroup`.
+        if allowUnscopedFallback && status == errSecMissingEntitlement && accessGroup != nil {
             _ = SecItemDelete(baseQuery(account: account, accessGroup: nil) as CFDictionary)
         }
     }

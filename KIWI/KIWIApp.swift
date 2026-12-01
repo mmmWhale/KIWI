@@ -55,16 +55,15 @@ struct KIWIApp: App {
         )
         let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
 
-        // Persist latest user state first, then merge freshly sampled runtime metrics without clobbering edits!
-        KIWIStore.persistSnapshot(store.currentSnapshot())
-        let merged = KIWIStore.mergeAndPersistRuntimeData(
+        // Atomically merge freshly sampled runtime metrics into BOTH in-memory store and cross-process
+        // App Group snapshot without overwriting any user edits made while requests were in-flight!
+        store.applyRefreshedRuntimeData(
             telemetry: telemetry,
             refreshedQuotas: quotas,
+            requestedBridgeURL: bridgeURL,
             weather: weather,
             weatherRequestedCity: initialWeather.cityName,
             calendarEvents: events
         )
-        store.applySnapshotFromDisk(merged)
-        store.saveAndReloadWidgets()
     }
 }

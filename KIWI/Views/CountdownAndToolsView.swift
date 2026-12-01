@@ -222,11 +222,12 @@ struct CountdownAndToolsView: View {
                                 .lineLimit(1)
                             Spacer()
                             Button("读取系统日历") {
+                                let fallbackEvents = store.calendarEvents
                                 Task { @MainActor in
-                                    store.calendarEvents = await CalendarService.fetchUpcomingSystemEvents(
-                                        fallback: store.calendarEvents
+                                    let events = await CalendarService.fetchUpcomingSystemEvents(
+                                        fallback: fallbackEvents
                                     )
-                                    store.saveAndReloadWidgets()
+                                    store.applyRefreshedRuntimeData(calendarEvents: events)
                                 }
                             }
                             .font(.system(size: 11.5, weight: .bold))
@@ -308,11 +309,12 @@ struct CountdownAndToolsView: View {
                 longitude: preset.longitude,
                 fallback: store.weather
             )
-            store.weather = updated
-            store.saveAndReloadWidgets()
-            weatherStatusMessage = updated.hasValidReading
-                ? "已切换至 \(updated.cityName) · \(updated.temperature)°C (\(updated.condition.labelCN))"
-                : "已切换至 \(updated.cityName)（当前离线，暂无实况数据）"
+            store.applyRefreshedRuntimeData(weather: updated, weatherRequestedCity: preset.name)
+            if store.weather.cityName == preset.name {
+                weatherStatusMessage = updated.hasValidReading
+                    ? "已切换至 \(updated.cityName) · \(updated.temperature)°C (\(updated.condition.labelCN))"
+                    : "已切换至 \(updated.cityName)（当前离线，暂无实况数据）"
+            }
             isRefreshingWeather = false
         }
     }

@@ -71,13 +71,18 @@ struct QuotaConfigView: View {
             }
             Spacer(minLength: 6)
             Button {
+                let requestedAccounts = store.quotaAccounts
+                let requestedBridgeURL = store.quotaBridgeURL
                 Task { @MainActor in
                     isSyncingAll = true
-                    store.quotaAccounts = await QuotaMonitorService.refreshAccounts(
-                        existing: store.quotaAccounts,
-                        bridgeURLString: store.quotaBridgeURL
+                    let refreshed = await QuotaMonitorService.refreshAccounts(
+                        existing: requestedAccounts,
+                        bridgeURLString: requestedBridgeURL
                     )
-                    store.saveAndReloadWidgets()
+                    store.applyRefreshedRuntimeData(
+                        refreshedQuotas: refreshed,
+                        requestedBridgeURL: requestedBridgeURL
+                    )
                     isSyncingAll = false
                 }
             } label: {
@@ -164,17 +169,22 @@ struct QuotaConfigView: View {
                     Spacer(minLength: 6)
 
                     Button {
+                        let requestedBridgeURL = store.quotaBridgeURL
                         Task { @MainActor in
                             isTestingRelay = true
-                            let relayResult = await QuotaMonitorService.fetchSecureBridgeOrRelay(urlString: store.quotaBridgeURL)
+                            let relayResult = await QuotaMonitorService.fetchSecureBridgeOrRelay(urlString: requestedBridgeURL)
                             switch relayResult {
                             case .success(let dto):
                                 relayTestMessage = "✓ 加密中继连通成功，已拉取 \(dto.accounts.count) 个平台配额"
-                                store.quotaAccounts = await QuotaMonitorService.refreshAccounts(
-                                    existing: store.quotaAccounts,
-                                    bridgeURLString: store.quotaBridgeURL
+                                let requestedAccounts = store.quotaAccounts
+                                let refreshed = await QuotaMonitorService.refreshAccounts(
+                                    existing: requestedAccounts,
+                                    bridgeURLString: requestedBridgeURL
                                 )
-                                store.saveAndReloadWidgets()
+                                store.applyRefreshedRuntimeData(
+                                    refreshedQuotas: refreshed,
+                                    requestedBridgeURL: requestedBridgeURL
+                                )
                             case .failure(let err):
                                 relayTestMessage = "⚠ \(err.localizedDescription)"
                             }
@@ -435,16 +445,17 @@ struct QuotaConfigView: View {
                     if acc.connectionMode != .manualOrPush {
                         Button {
                             let targetAccount = acc
+                            let requestedBridgeURL = store.quotaBridgeURL
                             Task { @MainActor in
                                 testingAccountID = targetAccount.id
                                 let (synced, _) = await QuotaMonitorService.syncSingleAccount(
                                     targetAccount,
-                                    bridgeURLString: store.quotaBridgeURL
+                                    bridgeURLString: requestedBridgeURL
                                 )
-                                if let idx = store.quotaAccounts.firstIndex(where: { $0.id == targetAccount.id }) {
-                                    store.quotaAccounts[idx] = synced
-                                }
-                                store.saveAndReloadWidgets()
+                                store.applyRefreshedRuntimeData(
+                                    refreshedQuotas: [synced],
+                                    requestedBridgeURL: requestedBridgeURL
+                                )
                                 testingAccountID = nil
                             }
                         } label: {

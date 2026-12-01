@@ -522,11 +522,12 @@ struct WeatherQuickEditorSheet: View {
                 longitude: preset.longitude,
                 fallback: store.weather
             )
-            store.weather = fresh
-            store.saveAndReloadWidgets()
-            statusText = fresh.hasValidReading
-                ? "已切换至 \(fresh.cityName) · \(fresh.temperature)°C (\(fresh.condition.labelCN))"
-                : "已切换至 \(fresh.cityName)（网络离线，暂无该地区实况）"
+            store.applyRefreshedRuntimeData(weather: fresh, weatherRequestedCity: preset.name)
+            if store.weather.cityName == preset.name {
+                statusText = fresh.hasValidReading
+                    ? "已切换至 \(fresh.cityName) · \(fresh.temperature)°C (\(fresh.condition.labelCN))"
+                    : "已切换至 \(fresh.cityName)（网络离线，暂无该地区实况）"
+            }
             isFetchingWeather = false
         }
     }

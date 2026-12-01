@@ -445,6 +445,7 @@ public enum QuotaMonitorService {
             struct GistResp: Decodable {
                 struct GistFile: Decodable { let content: String? }
                 let files: [String: GistFile]
+                let updated_at: String?
             }
 
             guard let (data, resp) = try? await URLSession.shared.data(for: req),
@@ -459,7 +460,17 @@ public enum QuotaMonitorService {
                   let innerData = rawContent.data(using: .utf8) else {
                 return .failure(.invalidPayload)
             }
-            return decodeOrDecryptBridgeData(innerData, passphrase: e2ePassphrase)
+            let decoded = decodeOrDecryptBridgeData(innerData, passphrase: e2ePassphrase)
+            if case .success(var dto) = decoded, dto.sampledAt == nil, let updatedAt = gist.updated_at {
+                let iso = ISO8601DateFormatter()
+                iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                let isoFallback = ISO8601DateFormatter()
+                if let gistDate = iso.date(from: updatedAt) ?? isoFallback.date(from: updatedAt) {
+                    dto.sampledAt = gistDate.timeIntervalSince1970
+                }
+                return .success(dto)
+            }
+            return decoded
         }
 
         // Path 2: HTTPS Remote Tunnel / Cloudflare Worker / Tailscale / RFC1918 LAN HTTP
@@ -533,10 +544,15 @@ public enum QuotaMonitorService {
         now: Date,
         isRemote: Bool
     ) {
-        let sampledEpoch = item.sampledAt ?? rootSampledAt
+        let validEpoch: (Double?) -> Double? = { raw in
+            guard let val = raw, val.isFinite, val > 0 else { return nil }
+            return val
+        }
+        let sampledEpoch = validEpoch(item.sampledAt) ?? validEpoch(rootSampledAt)
         let sampleDate = sampledEpoch.map { Date(timeIntervalSince1970: $0) } ?? now
         let ageSeconds = max(0, now.timeIntervalSince(sampleDate))
-        let isStale = (sampledEpoch != nil && ageSeconds > staleThresholdSeconds)
+        let missingTimestampOnRemote = (sampledEpoch == nil && isRemote)
+        let isStale = missingTimestampOnRemote || (sampledEpoch != nil && ageSeconds > staleThresholdSeconds)
 
         if let u5 = item.usedValue, let l5 = item.totalLimit, l5 > 0, u5 >= 0 {
             acc.usedValue = u5
@@ -582,9 +598,13 @@ public enum QuotaMonitorService {
             acc.syncState = .error
             acc.lastSyncMessage = "中继返回缺少有效的用量与上限数据"
         } else if isStale {
-            let mins = max(1, Int((ageSeconds / 60.0).rounded()))
             acc.syncState = .stale
-            acc.lastSyncMessage = "中继数据已过期（上次采样于 \(mins) 分钟前）"
+            if missingTimestampOnRemote {
+                acc.lastSyncMessage = "远程中继缺少采样时间戳，无法确认数据时效"
+            } else {
+                let mins = max(1, Int((ageSeconds / 60.0).rounded()))
+                acc.lastSyncMessage = "中继数据已过期（上次采样于 \(mins) 分钟前）"
+            }
         } else {
             acc.syncState = .live
             acc.lastSyncMessage = isRemote ? "已通过加密远程云中继实时同步 (5G 可用)" : "已通过局域网 Bridge 实时同步"

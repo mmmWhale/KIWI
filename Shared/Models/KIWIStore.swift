@@ -38,13 +38,14 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
     }
 }
 
-// MARK: - Shared Persistence Store (App Group + Atomic Field-Level Runtime Merge + Swift 6 @MainActor)
+// MARK: - Shared Persistence Store (Cross-Process NSFileCoordinator + Atomic Field-Level Runtime Merge)
 
 @MainActor
 public final class KIWIStore: ObservableObject {
     nonisolated public static let appGroupID = "group.com.kiwi.widgets"
     // Bumped to v2 so legacy hardcoded fake demo numbers are cleanly replaced with honest unconfigured/live states
     nonisolated private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
+    nonisolated private static let snapshotFileName = "kiwi_dashboard_snapshot_v2.json"
     nonisolated private static let snapshotLock = NSLock()
 
     @Published public var theme: KIWIThemeConfiguration
@@ -76,13 +77,57 @@ public final class KIWIStore: ObservableObject {
         UserDefaults(suiteName: appGroupID) ?? .standard
     }
 
-    nonisolated public static func loadSnapshot() -> KIWIDashboardSnapshot {
-        snapshotLock.lock()
-        defer { snapshotLock.unlock() }
-        return loadSnapshotLocked()
+    nonisolated private static var sharedSnapshotFileURL: URL? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
+            .appendingPathComponent(snapshotFileName, isDirectory: false)
     }
 
-    nonisolated private static func loadSnapshotLocked() -> KIWIDashboardSnapshot {
+    /// Serializes BOTH intra-process threads (`NSLock`) AND cross-process App Group access
+    /// (`NSFileCoordinator` between `KIWI` and `KIWIWidgets` processes).
+    nonisolated private static func withCrossProcessSnapshotLock<T>(
+        forWriting: Bool,
+        _ body: (URL?) -> T
+    ) -> T {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+
+        guard let fileURL = sharedSnapshotFileURL else {
+            return body(nil)
+        }
+
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var result: T?
+
+        if forWriting {
+            coordinator.coordinate(writingItemAt: fileURL, options: .forReplacing, error: &coordinationError) { coordinatedURL in
+                result = body(coordinatedURL)
+            }
+        } else {
+            coordinator.coordinate(readingItemAt: fileURL, options: [], error: &coordinationError) { coordinatedURL in
+                result = body(coordinatedURL)
+            }
+        }
+
+        if let result {
+            return result
+        }
+        return body(fileURL)
+    }
+
+    nonisolated public static func loadSnapshot() -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: false) { coordinatedURL in
+            loadSnapshotLocked(coordinatedURL: coordinatedURL)
+        }
+    }
+
+    nonisolated private static func loadSnapshotLocked(coordinatedURL: URL?) -> KIWIDashboardSnapshot {
+        if let coordinatedURL,
+           let data = try? Data(contentsOf: coordinatedURL),
+           let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: data) {
+            return decoded
+        }
         let defaults = sharedDefaults
         if let data = defaults.data(forKey: snapshotKey),
            let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: data) {
@@ -108,16 +153,67 @@ public final class KIWIStore: ObservableObject {
         )
     }
 
-    /// Synchronizes main-app in-memory store with a newly merged snapshot (e.g. after `RefreshKIWIWidgetsIntent`).
-    public func applySnapshotFromDisk(_ snapshot: KIWIDashboardSnapshot) {
-        self.theme = snapshot.theme
-        self.quotaAccounts = snapshot.quotaAccounts
-        self.quotaBridgeURL = snapshot.quotaBridgeURL
-        self.countdowns = snapshot.countdowns
-        self.telemetry = snapshot.telemetry
-        self.weather = snapshot.weather
-        self.calendarEvents = snapshot.calendarEvents
-        self.folders = snapshot.folders
+    /// Applies ONLY runtime metrics from a newly merged snapshot into the main-app in-memory store
+    /// without overwriting concurrent user-edited configuration fields (theme, folders, added accounts, modes).
+    public func applyRuntimeFields(
+        from merged: KIWIDashboardSnapshot,
+        requestedBridgeURL: String? = nil,
+        weatherRequestedCity: String? = nil
+    ) {
+        var inMemory = currentSnapshot()
+        Self.applyRuntimeMerge(
+            into: &inMemory,
+            telemetry: merged.telemetry,
+            refreshedQuotas: merged.quotaAccounts,
+            requestedBridgeURL: requestedBridgeURL,
+            weather: merged.weather,
+            weatherRequestedCity: weatherRequestedCity,
+            calendarEvents: merged.calendarEvents
+        )
+        self.telemetry = inMemory.telemetry
+        self.quotaAccounts = inMemory.quotaAccounts
+        self.weather = inMemory.weather
+        self.calendarEvents = inMemory.calendarEvents
+    }
+
+    /// Safely merges freshly sampled runtime metrics (quotas, telemetry, weather, calendar) into BOTH
+    /// the main-app in-memory state AND the cross-process coordinated App Group snapshot, NEVER clobbering
+    /// concurrent user edits made while async network requests were in-flight!
+    public func applyRefreshedRuntimeData(
+        telemetry: TelemetrySnapshot? = nil,
+        refreshedQuotas: [AIQuotaAccount]? = nil,
+        requestedBridgeURL: String? = nil,
+        weather: WeatherSnapshot? = nil,
+        weatherRequestedCity: String? = nil,
+        calendarEvents: [CalendarEventSummary]? = nil
+    ) {
+        var inMemory = currentSnapshot()
+        Self.applyRuntimeMerge(
+            into: &inMemory,
+            telemetry: telemetry,
+            refreshedQuotas: refreshedQuotas,
+            requestedBridgeURL: requestedBridgeURL,
+            weather: weather,
+            weatherRequestedCity: weatherRequestedCity,
+            calendarEvents: calendarEvents
+        )
+        self.telemetry = inMemory.telemetry
+        self.quotaAccounts = inMemory.quotaAccounts
+        self.weather = inMemory.weather
+        self.calendarEvents = inMemory.calendarEvents
+
+        _ = Self.mergeAndPersistRuntimeData(
+            telemetry: telemetry,
+            refreshedQuotas: refreshedQuotas,
+            requestedBridgeURL: requestedBridgeURL,
+            weather: weather,
+            weatherRequestedCity: weatherRequestedCity,
+            calendarEvents: calendarEvents
+        )
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     public func saveAndReloadWidgets() {
@@ -129,78 +225,123 @@ public final class KIWIStore: ObservableObject {
     }
 
     nonisolated public static func persistSnapshot(_ snapshot: KIWIDashboardSnapshot) {
-        snapshotLock.lock()
-        defer { snapshotLock.unlock() }
-        persistSnapshotLocked(snapshot)
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            persistSnapshotLocked(snapshot, coordinatedURL: coordinatedURL)
+        }
     }
 
-    nonisolated private static func persistSnapshotLocked(_ snapshot: KIWIDashboardSnapshot) {
+    nonisolated private static func persistSnapshotLocked(
+        _ snapshot: KIWIDashboardSnapshot,
+        coordinatedURL: URL?
+    ) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        if let coordinatedURL {
+            try? data.write(to: coordinatedURL, options: .atomic)
+        }
         sharedDefaults.set(data, forKey: snapshotKey)
         UserDefaults.standard.set(data, forKey: snapshotKey)
     }
 
-    /// Atomically re-reads the latest user-configured snapshot from disk and merges ONLY freshly sampled
-    /// runtime fields (telemetry, quota metrics, weather, calendar) so background widget/intent refreshes
-    /// NEVER overwrite concurrent user edits to theme, folders, countdowns, or account settings!
-    @discardableResult
-    nonisolated public static func mergeAndPersistRuntimeData(
+    /// Pure field-level runtime merge helper: updates ONLY runtime metrics for accounts whose
+    /// configuration (`connectionMode`, `endpointURL`, `apiKeyHint`, `quotaBridgeURL`) did NOT change
+    /// mid-flight, preserving all added/removed accounts and user settings.
+    nonisolated public static func applyRuntimeMerge(
+        into target: inout KIWIDashboardSnapshot,
         telemetry: TelemetrySnapshot? = nil,
         refreshedQuotas: [AIQuotaAccount]? = nil,
+        requestedBridgeURL: String? = nil,
         weather: WeatherSnapshot? = nil,
         weatherRequestedCity: String? = nil,
         calendarEvents: [CalendarEventSummary]? = nil
-    ) -> KIWIDashboardSnapshot {
-        snapshotLock.lock()
-        defer { snapshotLock.unlock() }
-
-        var latest = loadSnapshotLocked()
-
+    ) {
         if let telemetry {
-            latest.telemetry = telemetry
+            target.telemetry = telemetry
         }
 
         if let refreshedQuotas {
             let refreshedByID = Dictionary(refreshedQuotas.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-            for idx in latest.quotaAccounts.indices {
-                let current = latest.quotaAccounts[idx]
+            let normalizedCurrentBridge = target.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedRequestedBridge = requestedBridgeURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            for idx in target.quotaAccounts.indices {
+                let current = target.quotaAccounts[idx]
                 // Never clobber manual calibration or an account whose connectionMode changed mid-flight!
                 guard current.connectionMode != .manualOrPush,
                       let fresh = refreshedByID[current.id],
                       fresh.connectionMode == current.connectionMode else {
                     continue
                 }
-                latest.quotaAccounts[idx].planLabel = fresh.planLabel
-                latest.quotaAccounts[idx].usedValue = fresh.usedValue
-                latest.quotaAccounts[idx].totalLimit = fresh.totalLimit
-                latest.quotaAccounts[idx].unit = fresh.unit
-                latest.quotaAccounts[idx].resetDate = fresh.resetDate
-                latest.quotaAccounts[idx].weeklyUsedValue = fresh.weeklyUsedValue
-                latest.quotaAccounts[idx].weeklyTotalLimit = fresh.weeklyTotalLimit
-                latest.quotaAccounts[idx].weeklyResetDate = fresh.weeklyResetDate
-                latest.quotaAccounts[idx].hasFiveHourData = fresh.hasFiveHourData
-                latest.quotaAccounts[idx].hasWeeklyData = fresh.hasWeeklyData
-                latest.quotaAccounts[idx].metricKind = fresh.metricKind
-                latest.quotaAccounts[idx].syncState = fresh.syncState
-                latest.quotaAccounts[idx].lastSyncMessage = fresh.lastSyncMessage
-                latest.quotaAccounts[idx].secondaryLabel = fresh.secondaryLabel
-                latest.quotaAccounts[idx].lastSyncedAt = fresh.lastSyncedAt
+                // Guard against mid-flight config changes on the same account:
+                if current.connectionMode == .customEndpoint &&
+                    fresh.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines) !=
+                    current.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    continue
+                }
+                if current.connectionMode == .directAPI && fresh.apiKeyHint != current.apiKeyHint {
+                    continue
+                }
+                if current.connectionMode == .lanBridge,
+                   let reqBridge = normalizedRequestedBridge,
+                   reqBridge != normalizedCurrentBridge {
+                    continue
+                }
+
+                target.quotaAccounts[idx].planLabel = fresh.planLabel
+                target.quotaAccounts[idx].usedValue = fresh.usedValue
+                target.quotaAccounts[idx].totalLimit = fresh.totalLimit
+                target.quotaAccounts[idx].unit = fresh.unit
+                target.quotaAccounts[idx].resetDate = fresh.resetDate
+                target.quotaAccounts[idx].weeklyUsedValue = fresh.weeklyUsedValue
+                target.quotaAccounts[idx].weeklyTotalLimit = fresh.weeklyTotalLimit
+                target.quotaAccounts[idx].weeklyResetDate = fresh.weeklyResetDate
+                target.quotaAccounts[idx].hasFiveHourData = fresh.hasFiveHourData
+                target.quotaAccounts[idx].hasWeeklyData = fresh.hasWeeklyData
+                target.quotaAccounts[idx].metricKind = fresh.metricKind
+                target.quotaAccounts[idx].syncState = fresh.syncState
+                target.quotaAccounts[idx].lastSyncMessage = fresh.lastSyncMessage
+                target.quotaAccounts[idx].secondaryLabel = fresh.secondaryLabel
+                target.quotaAccounts[idx].lastSyncedAt = fresh.lastSyncedAt
             }
         }
 
         if let weather {
             // Only apply weather if user did not switch to a different city while the fetch was in-flight
-            if weatherRequestedCity == nil || latest.weather.cityName == weatherRequestedCity {
-                latest.weather = weather
+            if weatherRequestedCity == nil || target.weather.cityName == weatherRequestedCity {
+                target.weather = weather
             }
         }
 
         if let calendarEvents {
-            latest.calendarEvents = calendarEvents
+            target.calendarEvents = calendarEvents
         }
+    }
 
-        persistSnapshotLocked(latest)
-        return latest
+    /// Atomically re-reads the latest user-configured snapshot under the cross-process `NSFileCoordinator`
+    /// lock and merges ONLY freshly sampled runtime fields so widget/intent/app refreshes NEVER overwrite
+    /// concurrent user edits to theme, folders, countdowns, added accounts, or connection settings!
+    @discardableResult
+    nonisolated public static func mergeAndPersistRuntimeData(
+        telemetry: TelemetrySnapshot? = nil,
+        refreshedQuotas: [AIQuotaAccount]? = nil,
+        requestedBridgeURL: String? = nil,
+        weather: WeatherSnapshot? = nil,
+        weatherRequestedCity: String? = nil,
+        calendarEvents: [CalendarEventSummary]? = nil
+    ) -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            applyRuntimeMerge(
+                into: &latest,
+                telemetry: telemetry,
+                refreshedQuotas: refreshedQuotas,
+                requestedBridgeURL: requestedBridgeURL,
+                weather: weather,
+                weatherRequestedCity: weatherRequestedCity,
+                calendarEvents: calendarEvents
+            )
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
+        }
     }
 
     /// Supports real external quota updates via iOS Shortcuts / CLI URL scheme:
