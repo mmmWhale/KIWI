@@ -33,5 +33,11 @@ Desktop.ini
 .env.*
 *.local.json
 secrets.plist
+*secret*.plist
+*.pem
+*.p12
+*.key
+*.mobileprovision
+Scripts/kiwi_quota_state.json
 __pycache__/
 *.pyc

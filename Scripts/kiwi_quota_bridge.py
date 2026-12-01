@@ -18,6 +18,7 @@ Secure Non-LAN (5G / Remote) Modes:
 
   B) Authenticated HTTPS Tunnel (Cloudflare Tunnel / Tailscale):
        python Scripts/kiwi_quota_bridge.py \\
+         --host 127.0.0.1 \\
          --port 8765 \\
          --auth-token <RANDOM_BEARER_SECRET> \\
          --e2e-key <YOUR_PASSPHRASE>
@@ -72,6 +73,15 @@ def _http_json(
         return exc.code, None
     except Exception:
         return 0, None
+
+
+def _opt_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
 
 
 def _iso_to_remaining_sec(iso_str: str | None, default_sec: int) -> int:
@@ -148,10 +158,12 @@ def fetch_real_claude_quota() -> dict[str, Any] | None:
     if code < 200 or code >= 300 or not data:
         return None
 
-    fh = data.get("five_hour") or {}
-    sd = data.get("seven_day") or {}
-    u5 = float(fh.get("utilization") or 0.0)
-    u7 = float(sd.get("utilization") or u5)
+    fh = data.get("five_hour") if isinstance(data.get("five_hour"), dict) else {}
+    sd = data.get("seven_day") if isinstance(data.get("seven_day"), dict) else {}
+    u5_raw = _opt_float(fh.get("utilization"))
+    u7_raw = _opt_float(sd.get("utilization"))
+    u5 = u5_raw if u5_raw is not None else 0.0
+    u7 = u7_raw if u7_raw is not None else u5
     return {
         "platform": "claudeCode",
         "planLabel": "Claude OAuth Live",
@@ -188,13 +200,17 @@ def fetch_real_codex_quota() -> dict[str, Any] | None:
         )
         if 200 <= code < 300 and data and isinstance(data.get("rate_limit"), dict):
             rl = data["rate_limit"]
-            pw = rl.get("primary_window") or {}
-            sw = rl.get("secondary_window") or {}
-            u5 = float(pw.get("used_percent") or 0.0)
-            u7 = float(sw.get("used_percent") or u5)
+            pw = rl.get("primary_window") if isinstance(rl.get("primary_window"), dict) else {}
+            sw = rl.get("secondary_window") if isinstance(rl.get("secondary_window"), dict) else {}
+            u5_raw = _opt_float(pw.get("used_percent"))
+            u7_raw = _opt_float(sw.get("used_percent"))
+            u5 = u5_raw if u5_raw is not None else 0.0
+            u7 = u7_raw if u7_raw is not None else u5
             now = time.time()
-            r5 = max(60, int(float(pw.get("reset_at") or (now + 18000)) - now))
-            r7 = max(300, int(float(sw.get("reset_at") or (now + 604800)) - now))
+            pw_reset = _opt_float(pw.get("reset_at"))
+            sw_reset = _opt_float(sw.get("reset_at"))
+            r5 = max(60, int((pw_reset if pw_reset is not None else (now + 18000)) - now))
+            r7 = max(300, int((sw_reset if sw_reset is not None else (now + 604800)) - now))
             return {
                 "platform": "codex",
                 "planLabel": data.get("plan_type", "Codex Live"),
@@ -410,7 +426,7 @@ def detect_lan_ip() -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="KIWI Real AI Quota Bridge & Secure Remote Relay")
-    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1; use 0.0.0.0 for LAN)")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0 for iPhone Wi-Fi LAN; use 127.0.0.1 for local tunnel only)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--auth-token", default="", help="Require Authorization: Bearer <token> for HTTP server / Worker push")
     parser.add_argument("--e2e-key", default="", help="Optional AES-256-GCM E2E passphrase (matches KIWI iOS CryptoKit)")
@@ -445,14 +461,18 @@ def main() -> None:
 
         threading.Thread(target=relay_loop, daemon=True).start()
 
-    lan_ip = detect_lan_ip()
+    is_loopback_only = args.host in ("127.0.0.1", "localhost", "::1")
+    display_host = args.host if is_loopback_only else (detect_lan_ip() if args.host in ("0.0.0.0", "::", "") else args.host)
     print("=" * 64)
     print("  KIWI Real AI Quota Bridge & Secure Remote Relay Running!")
     if args.gist_id:
         print(f"  Non-LAN 5G Gist URL : gist://{args.gist_id}")
     if args.push_url:
         print(f"  Non-LAN Worker URL  : {args.push_url}")
-    print(f"  Local Bridge URL    : http://{lan_ip}:{args.port}/api/v1/quota")
+    if is_loopback_only:
+        print(f"  Local Loopback URL  : http://{display_host}:{args.port}/api/v1/quota (127.0.0.1 only)")
+    else:
+        print(f"  Local LAN Bridge URL: http://{display_host}:{args.port}/api/v1/quota (listening on {args.host}:{args.port})")
     print(f"  Bearer Auth         : {'ENABLED' if args.auth_token else 'OFF (localhost/LAN only)'}")
     print(f"  AES-256-GCM E2E     : {'ENABLED' if args.e2e_key else 'OFF'}")
     print("=" * 64)

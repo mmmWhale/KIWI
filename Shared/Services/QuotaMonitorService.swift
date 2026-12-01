@@ -42,6 +42,7 @@ public enum QuotaMonitorService {
         existing: [AIQuotaAccount],
         bridgeURLString: String
     ) async -> [AIQuotaAccount] {
+        KeychainVault.migrateAllLegacySecrets()
         var updated = rollExpiredWindows(accounts: existing)
         let now = Date()
 
@@ -51,12 +52,12 @@ public enum QuotaMonitorService {
         if !trimmedBridge.isEmpty {
             let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
             if case .success(let bridgeDTO) = relayResult {
+                let isRemote = isNonLANAddress(trimmedBridge)
                 for item in bridgeDTO.accounts {
                     guard let platform = AIQuotaPlatform(rawValue: item.platform) else { continue }
                     bridgeDeliveredPlatforms.insert(platform)
-                    if let idx = updated.firstIndex(where: { $0.platform == platform }) {
-                        applyBridgeItem(item, to: &updated[idx], now: now, isRemote: isNonLANAddress(trimmedBridge))
-                    } else {
+                    let matchingIndices = updated.indices.filter { updated[$0].platform == platform }
+                    if matchingIndices.isEmpty {
                         var created = AIQuotaAccount(
                             platform: platform,
                             planLabel: item.planLabel ?? "Remote Sync",
@@ -69,8 +70,12 @@ public enum QuotaMonitorService {
                             secondaryLabel: item.secondaryLabel ?? "Live Relay",
                             lastSyncedAt: now
                         )
-                        applyBridgeItem(item, to: &created, now: now, isRemote: isNonLANAddress(trimmedBridge))
+                        applyBridgeItem(item, to: &created, now: now, isRemote: isRemote)
                         updated.append(created)
+                    } else {
+                        for idx in matchingIndices where updated[idx].connectionMode == .lanBridge {
+                            applyBridgeItem(item, to: &updated[idx], now: now, isRemote: isRemote)
+                        }
                     }
                 }
             }
@@ -99,8 +104,10 @@ public enum QuotaMonitorService {
         let customEndpoint = account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBridge = bridgeURLString.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Mode A: Secure Remote Cloud Relay (Private Gist / HTTPS Tunnel / Cloudflare Worker) or LAN Bridge
-        if account.connectionMode == .lanBridge {
+        // Dispatch strictly according to the user's currently selected connectionMode
+        // so stale `endpointURL` values NEVER intercept official `.directAPI` tokens!
+        switch account.connectionMode {
+        case .lanBridge:
             guard !trimmedBridge.isEmpty else {
                 if copy.syncState != .manual {
                     copy.syncState = .unconfigured
@@ -123,13 +130,11 @@ public enum QuotaMonitorService {
                 copy.lastSyncMessage = err.localizedDescription
             }
             return (copy, elapsedMs(from: start))
-        }
 
-        // Mode B: Custom HTTPS JSON Endpoint
-        if account.connectionMode == .customEndpoint || (!customEndpoint.isEmpty && account.connectionMode != .manualOrPush) {
-            guard let url = URL(string: customEndpoint) else {
+        case .customEndpoint:
+            guard !customEndpoint.isEmpty, let url = URL(string: customEndpoint) else {
                 copy.syncState = .error
-                copy.lastSyncMessage = "自定义接口 URL 格式无效"
+                copy.lastSyncMessage = customEndpoint.isEmpty ? "请填写自定义 HTTPS JSON 接口地址" : "自定义接口 URL 格式无效"
                 return (copy, elapsedMs(from: start))
             }
             if url.scheme?.lowercased() == "http" && isNonLANHost(url.host ?? "") {
@@ -151,14 +156,15 @@ public enum QuotaMonitorService {
                 copy.lastSyncMessage = "自定义接口请求或解析失败"
                 return (copy, elapsedMs(from: start))
             }
-        }
 
-        // Mode C: Manual / URL Push
-        if account.connectionMode == .manualOrPush {
+        case .manualOrPush:
             return (copy, elapsedMs(from: start))
+
+        case .directAPI:
+            break
         }
 
-        // Mode D: Direct Official Cloud HTTPS APIs (Works on 5G anywhere!)
+        // Direct Official Cloud HTTPS APIs (Works on 5G anywhere!)
         guard !token.isEmpty else {
             if copy.syncState != .manual {
                 copy.syncState = .unconfigured

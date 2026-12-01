@@ -32,5 +32,5 @@
 ## 快速运行与预览
 
 1. **Xcode 27 / 16+ 编译运行**：在 Mac 上打开 `KIWI.xcodeproj`，选择 iPhone Duo 或任意 iPhone 模拟器/真机即可运行。
-2. **电脑端 5H & 周额度实时桥接**：运行 `python Scripts/kiwi_quota_bridge.py --port 8765`，将输出的局域网地址填入应用「额度配置」页即可同步。
+2. **电脑端 5H & 周额度实时桥接**：运行 `python Scripts/kiwi_quota_bridge.py --port 8765`（默认监听 `0.0.0.0:8765` 支持同一 Wi-Fi 手机直连；若仅配合本机隧道可加 `--host 127.0.0.1`），将终端输出的局域网地址填入应用「额度配置」页即可同步。
 3. **浏览器双屏交互预览**：直接双击打开 [`Preview/index.html`](Preview/index.html)，体验 iPhone Duo 7.6″ 展开内屏 / 5.4″ 外屏切换、二维圆点矩阵、点阵辉光及大文件夹独立设置。

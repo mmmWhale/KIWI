@@ -57,6 +57,7 @@ public final class KIWIStore: ObservableObject {
     public static let shared = KIWIStore()
 
     public init() {
+        KeychainVault.migrateAllLegacySecrets()
         let initial = Self.loadSnapshot()
         self.theme = initial.theme
         self.quotaAccounts = initial.quotaAccounts

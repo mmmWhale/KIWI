@@ -1,11 +1,13 @@
 import Foundation
 import Security
 
-// MARK: - Shared Keychain + App Group Credential Vault (Supports Per-Account & Global Remote Relay Secrets)
+// MARK: - Shared Keychain Credential Vault (Zero Plaintext/Base64 Copies in UserDefaults)
+// Shared between KIWI and KIWIWidgets via `$(AppIdentifierPrefix)com.kiwi.app.shared`
+// in both targets' `keychain-access-groups` entitlements.
 
 public enum KeychainVault {
     private static let service = "com.kiwi.app.ai-credentials"
-    private static let fallbackPrefix = "kiwi.vault.fallback."
+    private static let legacyFallbackPrefix = "kiwi.vault.fallback."
 
     // Reserved global secret slot keys for Secure Non-LAN Remote Relay
     public static let remoteRelayTokenKey = "kiwi.global.remote_relay_token"
@@ -24,33 +26,81 @@ public enum KeychainVault {
     }
 
     public static func saveSecret(_ secret: String, forKey key: String) {
+        purgeLegacyFallbackValue(forKey: key)
         let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        let defaults = UserDefaults(suiteName: KIWIStore.appGroupID) ?? .standard
         if trimmed.isEmpty {
-            defaults.removeObject(forKey: fallbackPrefix + key)
             deleteKeychainItem(account: key)
             return
         }
 
         if let data = trimmed.data(using: .utf8) {
-            defaults.set(data.base64EncodedString(), forKey: fallbackPrefix + key)
             upsertKeychainItem(data: data, account: key)
         }
     }
 
     public static func loadSecret(forKey key: String) -> String {
+        migrateLegacyValueIfNeeded(forKey: key)
         if let data = readKeychainItem(account: key),
            let str = String(data: data, encoding: .utf8),
            !str.isEmpty {
             return str
         }
-        let defaults = UserDefaults(suiteName: KIWIStore.appGroupID) ?? .standard
-        if let b64 = defaults.string(forKey: fallbackPrefix + key),
-           let data = Data(base64Encoded: b64),
-           let str = String(data: data, encoding: .utf8) {
-            return str
-        }
         return ""
+    }
+
+    /// Migrates all legacy Base64 fallback secrets from App Group / standard UserDefaults
+    /// into the shared Keychain and permanently deletes the UserDefaults copies.
+    public static func migrateAllLegacySecrets() {
+        var suites: [UserDefaults] = [UserDefaults.standard]
+        if let groupDefaults = UserDefaults(suiteName: KIWIStore.appGroupID) {
+            suites.insert(groupDefaults, at: 0)
+        }
+        for defaults in suites {
+            let keys = Array(defaults.dictionaryRepresentation().keys)
+            for fullKey in keys where fullKey.hasPrefix(legacyFallbackPrefix) {
+                let account = String(fullKey.dropFirst(legacyFallbackPrefix.count))
+                if !account.isEmpty,
+                   readKeychainItem(account: account) == nil,
+                   let b64 = defaults.string(forKey: fullKey),
+                   let data = Data(base64Encoded: b64),
+                   !data.isEmpty {
+                    upsertKeychainItem(data: data, account: account)
+                }
+                defaults.removeObject(forKey: fullKey)
+            }
+        }
+    }
+
+    private static func migrateLegacyValueIfNeeded(forKey key: String) {
+        let legacyKey = legacyFallbackPrefix + key
+        var migratedData: Data?
+
+        if let groupDefaults = UserDefaults(suiteName: KIWIStore.appGroupID) {
+            if let b64 = groupDefaults.string(forKey: legacyKey),
+               let data = Data(base64Encoded: b64),
+               !data.isEmpty {
+                migratedData = data
+            }
+            groupDefaults.removeObject(forKey: legacyKey)
+        }
+
+        if let b64 = UserDefaults.standard.string(forKey: legacyKey),
+           let data = Data(base64Encoded: b64),
+           !data.isEmpty,
+           migratedData == nil {
+            migratedData = data
+        }
+        UserDefaults.standard.removeObject(forKey: legacyKey)
+
+        if let data = migratedData, readKeychainItem(account: key) == nil {
+            upsertKeychainItem(data: data, account: key)
+        }
+    }
+
+    private static func purgeLegacyFallbackValue(forKey key: String) {
+        let legacyKey = legacyFallbackPrefix + key
+        UserDefaults(suiteName: KIWIStore.appGroupID)?.removeObject(forKey: legacyKey)
+        UserDefaults.standard.removeObject(forKey: legacyKey)
     }
 
     // MARK: - Native Security Framework Operations
@@ -69,7 +119,7 @@ public enum KeychainVault {
         if status == errSecItemNotFound {
             var insert = query
             insert[kSecValueData as String] = data
-            insert[kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+            insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
             _ = SecItemAdd(insert as CFDictionary, nil)
         }
     }
