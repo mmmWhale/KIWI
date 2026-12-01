@@ -126,7 +126,7 @@ public struct KIWIProgressBar: View {
                 let x = CGFloat(i) * (itemW + gap)
                 let isPassed = i + 1 < activeCount
                 let isCurrentHead = (i + 1 == activeCount)
-                let color: Color = isCurrentHead ? focalAccent : (isPassed ? .white.opacity(0.90) : .white.opacity(0.13))
+                let color: Color = isCurrentHead ? focalAccent : (isPassed ? Color.white.opacity(0.90) : Color.white.opacity(0.13))
 
                 if theme.blockShape == .capsule {
                     let rect = CGRect(x: x, y: 0, width: itemW, height: h)
@@ -279,7 +279,7 @@ public struct KIWIRingGauge: View {
 
                 let isHead = (i + 1 == activeTicks)
                 let isLit = (i + 1 < activeTicks)
-                let strokeColor: Color = isHead ? focalAccent : (isLit ? .white.opacity(0.92) : .white.opacity(0.14))
+                let strokeColor: Color = isHead ? focalAccent : (isLit ? Color.white.opacity(0.92) : Color.white.opacity(0.14))
                 let strokeW: CGFloat = isHead ? 2.5 : 1.75
 
                 context.stroke(tick, with: .color(strokeColor), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
@@ -350,7 +350,7 @@ public struct KIWIConcentricRings: View {
                         .inset(by: inset)
                         .trim(from: 0, to: CGFloat(layer.progress))
                         .stroke(
-                            index == 0 ? layer.color : .white.opacity(index == 1 ? 0.90 : 0.58),
+                            index == 0 ? layer.color : Color.white.opacity(index == 1 ? 0.90 : 0.58),
                             style: StrokeStyle(lineWidth: ringWidth, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))

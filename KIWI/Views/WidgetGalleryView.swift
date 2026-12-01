@@ -35,11 +35,12 @@ struct WidgetGalleryView: View {
                     foldedOuterCanvas
                 }
 
-                Spacer(minLength: formFactor == .unfoldedBook ? 30 : 96)
+                Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
+        .scrollContentBackground(.hidden)
         .sheet(isPresented: $showWeatherEditor) {
             WeatherQuickEditorSheet()
                 .environmentObject(store)
@@ -324,7 +325,7 @@ struct WidgetGalleryView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6.5)
                             .background(Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.07)))
-                            .foregroundStyle(active ? .black : .white.opacity(0.82))
+                            .foregroundStyle(active ? Color.black : Color.white.opacity(0.82))
                         }
                         .buttonStyle(.plain)
                     }
@@ -351,7 +352,7 @@ struct WidgetGalleryView: View {
                         .padding(.vertical, 6.5)
                         .background(Capsule().fill(store.theme.combinePlatformsInOneCard ? Color.white : Color.white.opacity(0.11)))
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
-                        .foregroundStyle(store.theme.combinePlatformsInOneCard ? .black : .white.opacity(0.90))
+                        .foregroundStyle(store.theme.combinePlatformsInOneCard ? Color.black : Color.white.opacity(0.90))
                     }
                     .buttonStyle(.plain)
 
@@ -371,7 +372,7 @@ struct WidgetGalleryView: View {
                                 .padding(.vertical, 6.5)
                                 .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.06)))
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0 : 0.14), lineWidth: 0.8))
-                                .foregroundStyle(active ? .black : .white.opacity(0.78))
+                                .foregroundStyle(active ? Color.black : Color.white.opacity(0.78))
                         }
                         .buttonStyle(.plain)
                     }

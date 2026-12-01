@@ -29,11 +29,12 @@ struct QuotaConfigView: View {
 
                 addPlatformButton
 
-                Spacer(minLength: 96)
+                Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
+        .scrollContentBackground(.hidden)
         .onAppear {
             loadExistingSecrets()
         }
@@ -158,7 +159,8 @@ struct QuotaConfigView: View {
                     Button {
                         Task { @MainActor in
                             isTestingRelay = true
-                            switch await QuotaMonitorService.fetchSecureBridgeOrRelay(urlString: store.quotaBridgeURL) {
+                            let relayResult = await QuotaMonitorService.fetchSecureBridgeOrRelay(urlString: store.quotaBridgeURL)
+                            switch relayResult {
                             case .success(let dto):
                                 relayTestMessage = "✓ 加密中继连通成功，已拉取 \(dto.accounts.count) 个平台配额"
                                 store.quotaAccounts = await QuotaMonitorService.refreshAccounts(
@@ -245,7 +247,7 @@ struct QuotaConfigView: View {
                                     : Color.white.opacity(0.07)
                             )
                         )
-                        .foregroundStyle(acc.syncState == .live ? .white : .white.opacity(0.55))
+                        .foregroundStyle(acc.syncState == .live ? Color.white : Color.white.opacity(0.55))
 
                     Spacer()
 
@@ -408,13 +410,16 @@ struct QuotaConfigView: View {
 
                     if acc.connectionMode != .manualOrPush {
                         Button {
+                            let targetAccount = acc
                             Task { @MainActor in
-                                testingAccountID = acc.id
+                                testingAccountID = targetAccount.id
                                 let (synced, _) = await QuotaMonitorService.syncSingleAccount(
-                                    acc,
+                                    targetAccount,
                                     bridgeURLString: store.quotaBridgeURL
                                 )
-                                account.wrappedValue = synced
+                                if let idx = store.quotaAccounts.firstIndex(where: { $0.id == targetAccount.id }) {
+                                    store.quotaAccounts[idx] = synced
+                                }
                                 store.saveAndReloadWidgets()
                                 testingAccountID = nil
                             }

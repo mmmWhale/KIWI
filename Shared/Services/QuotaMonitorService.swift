@@ -109,7 +109,8 @@ public enum QuotaMonitorService {
                 return (copy, elapsedMs(from: start))
             }
 
-            switch await fetchSecureBridgeOrRelay(urlString: trimmedBridge) {
+            let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
+            switch relayResult {
             case .success(let dto):
                 if let matched = dto.accounts.first(where: { $0.platform == account.platform.rawValue }) {
                     applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
@@ -260,10 +261,16 @@ public enum QuotaMonitorService {
 
         case .antigravity:
             if await verifyGeminiAPIKey(apiKey: token) {
-                if !trimmedBridge.isEmpty,
-                   case .success(let dto) = await fetchSecureBridgeOrRelay(urlString: trimmedBridge),
-                   let matched = dto.accounts.first(where: { $0.platform == "antigravity" }) {
-                    applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
+                if !trimmedBridge.isEmpty {
+                    let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
+                    if case .success(let dto) = relayResult,
+                       let matched = dto.accounts.first(where: { $0.platform == "antigravity" }) {
+                        applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
+                    } else {
+                        copy.syncState = .live
+                        copy.lastSyncedAt = Date()
+                        copy.lastSyncMessage = "Gemini API 连通正常（配额窗口建议绑定加密远程中继）"
+                    }
                 } else {
                     copy.syncState = .live
                     copy.lastSyncedAt = Date()
@@ -293,7 +300,7 @@ public enum QuotaMonitorService {
 
     // MARK: - Secure Non-LAN Remote Relay Engine (Private Gist + HTTPS Tunnel + CryptoKit AES-256-GCM)
 
-    public enum RelayError: LocalizedError {
+    public enum RelayError: LocalizedError, Sendable {
         case invalidURL
         case insecurePublicHTTP
         case httpStatus(Int)
@@ -601,12 +608,15 @@ public enum QuotaMonitorService {
             return nil
         }
 
-        if let gpt4 = json["gpt-4"] as? [String: Any],
-           let num = gpt4["numRequests"] as? Double ?? (gpt4["numRequests"] as? Int).map(Double.init) {
-            let maxReq = (gpt4["maxRequestUsage"] as? Double)
-                ?? (gpt4["maxRequestUsage"] as? Int).map(Double.init)
-                ?? 500.0
-            return (num, maxReq)
+        if let gpt4 = json["gpt-4"] as? [String: Any] {
+            let num = (gpt4["numRequests"] as? Double)
+                ?? (gpt4["numRequests"] as? Int).map { Double($0) }
+            if let num {
+                let maxReq = (gpt4["maxRequestUsage"] as? Double)
+                    ?? (gpt4["maxRequestUsage"] as? Int).map { Double($0) }
+                    ?? 500.0
+                return (num, maxReq)
+            }
         }
         return nil
     }

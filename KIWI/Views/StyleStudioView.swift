@@ -67,7 +67,7 @@ struct StyleStudioView: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: style.iconName)
                                         .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(selected ? .black : .white)
+                                        .foregroundStyle(selected ? Color.black : Color.white)
                                         .frame(width: 34, height: 34)
                                         .background(
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -119,7 +119,7 @@ struct StyleStudioView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 9)
                                         .background(RoundedRectangle(cornerRadius: 12).fill(active ? Color.white : Color.white.opacity(0.07)))
-                                        .foregroundStyle(active ? .black : .white.opacity(0.82))
+                                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.82))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -219,7 +219,7 @@ struct StyleStudioView: View {
                                     .padding(.vertical, 9)
                                     .padding(.horizontal, 6)
                                     .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.white.opacity(0.16) : Color.white.opacity(0.05)))
-                                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? .white.opacity(0.45) : .clear, lineWidth: 0.9))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.white.opacity(0.45) : Color.clear, lineWidth: 0.9))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -227,10 +227,11 @@ struct StyleStudioView: View {
                     }
                 }
 
-                Spacer(minLength: 96)
+                Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
         }
+        .scrollContentBackground(.hidden)
     }
 }

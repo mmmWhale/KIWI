@@ -70,7 +70,7 @@ public enum KeychainVault {
             var insert = query
             insert[kSecValueData as String] = data
             insert[kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
-            SecItemAdd(insert as CFDictionary, nil)
+            _ = SecItemAdd(insert as CFDictionary, nil)
         }
     }
 
@@ -94,6 +94,6 @@ public enum KeychainVault {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
+        _ = SecItemDelete(query as CFDictionary)
     }
 }

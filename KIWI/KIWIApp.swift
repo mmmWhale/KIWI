@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 @main
 struct KIWIApp: App {
@@ -13,7 +14,9 @@ struct KIWIApp: App {
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
                 .onOpenURL { url in
-                    store.handleIncomingURL(url)
+                    Task { @MainActor in
+                        store.handleIncomingURL(url)
+                    }
                 }
                 .onReceive(telemetryTimer) { _ in
                     guard scenePhase == .active else { return }

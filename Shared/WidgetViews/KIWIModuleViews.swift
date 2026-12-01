@@ -214,7 +214,7 @@ public struct SinglePlatformQuotaView: View {
                         .fixedSize(horizontal: true, vertical: false)
                     Text(account.weeklyDisplayString)
                         .font(KIWIDesignTokens.cardTrailingValueFont)
-                        .foregroundStyle(.white.opacity(account.hasRealData ? 0.92 : 0.48))
+                        .foregroundStyle(Color.white.opacity(account.hasRealData ? 0.92 : 0.48))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }

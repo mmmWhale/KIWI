@@ -62,6 +62,11 @@ def main() -> None:
     parser.add_argument("--repo", default="KIWI", help="GitHub repo (default: KIWI)")
     parser.add_argument("--branch", default="main", help="Branch name (default: main)")
     parser.add_argument("--token", required=True, help="GitHub PAT with Contents: Read and write")
+    parser.add_argument(
+        "--message",
+        default="fix: resolve Swift syntax/type/Combine/ViewBuilder compiler errors and adopt official iOS 27 iPhone Duo native TabView vertical rail below battery status bar",
+        help="Git commit message",
+    )
     args = parser.parse_args()
 
     st, ref = gh_api("GET", f"/repos/{args.owner}/{args.repo}/git/ref/heads/{args.branch}", args.token)
@@ -101,7 +106,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "fix: weather multi-city switching & search, folder search-add crash & IME rename, remove folder style badge, fix Duo top-right nav safe area, prevent widget text wrap, and add AES-256-GCM non-LAN quota relay",
+            "message": args.message,
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

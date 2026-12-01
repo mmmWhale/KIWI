@@ -131,7 +131,7 @@ struct CountdownAndToolsView: View {
                                             .background(
                                                 Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08))
                                             )
-                                            .foregroundStyle(active ? .black : .white)
+                                            .foregroundStyle(active ? Color.black : Color.white)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -257,11 +257,12 @@ struct CountdownAndToolsView: View {
                     }
                 }
 
-                Spacer(minLength: 95)
+                Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
+        .scrollContentBackground(.hidden)
     }
 
     private func performCitySearch() {

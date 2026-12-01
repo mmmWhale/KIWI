@@ -6,7 +6,7 @@ import UIKit
 
 // MARK: - Real-Time iPhone Hardware Telemetry (Darwin Mach Kernel + FileManager + UIDevice)
 
-public final class SystemTelemetryService {
+public final class SystemTelemetryService: @unchecked Sendable {
     public static let shared = SystemTelemetryService()
 
     private var previousCPUTicks: [Int32] = []
@@ -116,9 +116,10 @@ public final class SystemTelemetryService {
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
         )
+        let capacityCount = Int(count)
 
         let kernResult = withUnsafeMutablePointer(to: &stats) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: capacityCount) { intPtr in
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &count)
             }
         }

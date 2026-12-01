@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum KIWITab: String, CaseIterable, Identifiable {
+enum KIWITab: String, CaseIterable, Identifiable, Hashable {
     case gallery = "主页"
     case folders = "文件夹"
     case quota = "额度"
@@ -20,12 +20,21 @@ enum KIWITab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Resolved physical display mode for iPhone Duo
+/// Resolved physical display mode for iPhone Duo card canvas layout
 enum ResolvedDuoFormFactor: Equatable {
     case foldedOuter       // 5.4" Compact Outer Display
-    case unfoldedBook      // 7.6" Unfolded Dual-Page Inner Canvas (Vertical Hinge)
-    case tabletopFlex      // Half-Folded Desk Stand Mode (Horizontal Hinge: Upper HUD + Lower Touch Deck)
+    case unfoldedBook      // 7.6" Unfolded Dual-Page Inner Canvas
+    case tabletopFlex      // Half-Folded Desk Stand Mode (Upper HUD + Lower Touch Deck)
 }
+
+// MARK: - Official Apple iPhone Duo / iOS 27 Adaptive Native TabView
+// Follows Apple's official iOS 27.1+ iPhone Duo Vertical Bar rules:
+// - Uses native SwiftUI `TabView` + `Tab(...)` (NO custom fake sidebars or bottom docks!)
+// - On iPhone Duo (Outer Display & Unfolded Landscape), iOS 27 automatically docks all tabs into the
+//   system shared trailing Vertical Rail DIRECTLY BELOW the Battery / 5G status bar cluster in native Liquid Glass!
+// - On Portrait Inner Display / standard iPhones, iOS automatically displays the native floating bottom Tab Bar.
+// - Each tab owns a full-bleed `.background { ... .ignoresSafeArea() }` so the optical wallpaper flows
+//   seamlessly behind the vertical rail & status bar while content respects asymmetric safe areas automatically.
 
 struct MainTabView: View {
     @EnvironmentObject private var store: KIWIStore
@@ -36,54 +45,68 @@ struct MainTabView: View {
     @State private var selectedWallpaperIndex: Int = 0
 
     var body: some View {
-        GeometryReader { geo in
-            let formFactor = resolveFormFactor(size: geo.size)
-
-            Group {
-                switch formFactor {
-                case .unfoldedBook:
-                    // iPhone Duo 7.6" Full-Screen Mode:
-                    // Right-side floating Liquid Glass Navigation Rail anchored strictly BELOW the system status bar icons!
-                    HStack(alignment: .top, spacing: 0) {
-                        activePage(formFactor: .unfoldedBook)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        VStack(spacing: 0) {
-                            duoSideRail
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.top, 10)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 14)
-                    }
-
-                case .tabletopFlex:
-                    ZStack(alignment: .bottom) {
-                        activePage(formFactor: .tabletopFlex)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        compactBottomDock
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 6)
-                    }
-
-                case .foldedOuter:
-                    ZStack(alignment: .bottom) {
-                        activePage(formFactor: .foldedOuter)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        compactBottomDock
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 6)
-                    }
+        if #available(iOS 18.0, *) {
+            TabView(selection: $selectedTab) {
+                Tab("主页", systemImage: KIWITab.gallery.symbol, value: KIWITab.gallery) {
+                    tabContent(for: .gallery)
+                }
+                Tab("文件夹", systemImage: KIWITab.folders.symbol, value: KIWITab.folders) {
+                    tabContent(for: .folders)
+                }
+                Tab("额度", systemImage: KIWITab.quota.symbol, value: KIWITab.quota) {
+                    tabContent(for: .quota)
+                }
+                Tab("风格", systemImage: KIWITab.studio.symbol, value: KIWITab.studio) {
+                    tabContent(for: .studio)
+                }
+                Tab("工具", systemImage: KIWITab.tools.symbol, value: KIWITab.tools) {
+                    tabContent(for: .tools)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .tint(store.theme.accent.primaryColor)
+        } else {
+            TabView(selection: $selectedTab) {
+                ForEach(KIWITab.allCases) { tab in
+                    tabContent(for: tab)
+                        .tabItem {
+                            Label(tab.rawValue, systemImage: tab.symbol)
+                        }
+                        .tag(tab)
+                }
+            }
+            .tint(store.theme.accent.primaryColor)
         }
-        // Background placed outside GeometryReader so system status bar & Dynamic Island safe areas are strictly respected!
+    }
+
+    @ViewBuilder
+    private func tabContent(for tab: KIWITab) -> some View {
+        Group {
+            switch tab {
+            case .gallery:
+                GeometryReader { geo in
+                    WidgetGalleryView(
+                        wallpaperIndex: $selectedWallpaperIndex,
+                        selectedTab: $selectedTab,
+                        formFactor: resolveFormFactor(size: geo.size)
+                    )
+                }
+            case .folders:
+                FolderBuilderView()
+            case .quota:
+                QuotaConfigView()
+            case .studio:
+                StyleStudioView()
+            case .tools:
+                CountdownAndToolsView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            SimulatedHomeWallpaper(presetIndex: selectedWallpaperIndex, accent: store.theme.accent.primaryColor)
-                .ignoresSafeArea()
+            SimulatedHomeWallpaper(
+                presetIndex: selectedWallpaperIndex,
+                accent: store.theme.accent.primaryColor
+            )
+            .ignoresSafeArea()
         }
     }
 
@@ -103,90 +126,6 @@ struct MainTabView: View {
                 return .unfoldedBook
             }
             return .foldedOuter
-        }
-    }
-
-    @ViewBuilder
-    private func activePage(formFactor: ResolvedDuoFormFactor) -> some View {
-        switch selectedTab {
-        case .gallery:
-            WidgetGalleryView(
-                wallpaperIndex: $selectedWallpaperIndex,
-                selectedTab: $selectedTab,
-                formFactor: formFactor
-            )
-        case .folders:
-            FolderBuilderView()
-        case .quota:
-            QuotaConfigView()
-        case .studio:
-            StyleStudioView()
-        case .tools:
-            CountdownAndToolsView()
-        }
-    }
-
-    private var duoSideRail: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 7) {
-            VStack(spacing: 8) {
-                ForEach(KIWITab.allCases) { tab in
-                    let isSelected = (selectedTab == tab)
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            selectedTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 3.5) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
-                            Text(tab.rawValue)
-                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.55))
-                        .frame(width: 54, height: 48)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(isSelected ? Color.white.opacity(0.13) : Color.clear)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private var compactBottomDock: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 7) {
-            HStack(spacing: 4) {
-                ForEach(KIWITab.allCases) { tab in
-                    let isSelected = (selectedTab == tab)
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            selectedTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 3.5) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
-                            Text(tab.rawValue)
-                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.52))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Color.white.opacity(0.13) : Color.clear)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
         }
     }
 }

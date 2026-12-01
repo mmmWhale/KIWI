@@ -45,9 +45,13 @@ public struct KIWISurfaceCard<Content: View>: View {
                 y: 12
             )
 
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *), theme.style == .liquidGlass {
-            baseCard.glassEffect(.clear, in: RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
+        #if compiler(>=6.2) && !KIWI_WIDGET_EXTENSION
+        if #available(iOS 26.0, *) {
+            if theme.style == .liquidGlass {
+                baseCard.glassEffect(.clear, in: RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
+            } else {
+                baseCard
+            }
         } else {
             baseCard
         }

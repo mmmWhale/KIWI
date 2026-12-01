@@ -69,11 +69,12 @@ struct FolderBuilderView: View {
                     independentAppearanceCard(safeIdx: safeIdx, currentFolder: currentFolder)
                 }
 
-                Spacer(minLength: 96)
+                Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
         }
+        .scrollContentBackground(.hidden)
         .onAppear {
             syncTitleDraft(index: safeIdx)
             installedSchemes = LocalAppDiscoveryService.scanInstalledPresetSchemes()
@@ -157,7 +158,7 @@ struct FolderBuilderView: View {
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8)
                             .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
-                            .foregroundStyle(active ? .black : .white)
+                            .foregroundStyle(active ? Color.black : Color.white)
                     }
                     .buttonStyle(.plain)
                 }
@@ -397,7 +398,7 @@ struct FolderBuilderView: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 9)
                             .background(RoundedRectangle(cornerRadius: 10).fill(filterInstalledOnly ? Color.white : Color.white.opacity(0.08)))
-                            .foregroundStyle(filterInstalledOnly ? .black : .white)
+                            .foregroundStyle(filterInstalledOnly ? Color.black : Color.white)
                     }
                     .buttonStyle(.plain)
                 }
@@ -425,7 +426,7 @@ struct FolderBuilderView: View {
                                 }
                                 Text(inFolder ? "已在文件夹" : (isInstalled ? "● 本机已装" : preset.category))
                                     .font(.system(size: 9.5, design: .monospaced))
-                                    .foregroundStyle(isInstalled ? store.theme.accent.primaryColor : .white.opacity(0.42))
+                                    .foregroundStyle(isInstalled ? store.theme.accent.primaryColor : Color.white.opacity(0.42))
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -609,7 +610,7 @@ struct FolderBuilderView: View {
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 7)
                                         .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
-                                        .foregroundStyle(active ? .black : .white)
+                                        .foregroundStyle(active ? Color.black : Color.white)
                                 }
                                 .buttonStyle(.plain)
                             }
