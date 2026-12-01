@@ -13,27 +13,81 @@ import Security
 
 public enum KeychainVault {
     private static let service = "com.kiwi.app.ai-credentials"
+    private static let sharedAccessGroupSuffix = "com.kiwi.app.shared"
+    private static let accessGroupProbeAccount = "kiwi.access_group.probe"
     private static let customEndpointAccountPrefix = "custom."
     private static let legacyFallbackPrefix = "kiwi.vault.fallback."
+
+    private static let resolvedGroupLock = NSLock()
+    private static var hasResolvedSharedGroup = false
+    private static var cachedSharedAccessGroup: String?
 
     // Reserved global secret slot keys for Secure Non-LAN Remote Relay
     public static let remoteRelayTokenKey = "kiwi.global.remote_relay_token"
     public static let remoteRelayE2EKey = "kiwi.global.remote_relay_e2e_key"
 
-    /// Resolved TeamID prefix (e.g. `"ABCDE12345."`) injected at build time via `$(AppIdentifierPrefix)`.
-    private static var appIdentifierPrefix: String? {
-        guard let raw = Bundle.main.object(forInfoDictionaryKey: "KIWIAppIdentifierPrefix") as? String,
-              !raw.isEmpty,
-              !raw.contains("$(") else {
-            return nil
+    /// Resolves the REAL `<TeamID>.com.kiwi.app.shared` Keychain access group at runtime!
+    /// Note: Xcode ONLY expands `$(AppIdentifierPrefix)` inside `.entitlements`, NEVER inside `Info.plist`.
+    /// Querying a non-secret probe item's `kSecAttrAccessGroup` attribute returns the exact TeamID-prefixed
+    /// group signed into both `KIWI.entitlements` and `KIWIWidgets.entitlements`.
+    public static var sharedAccessGroup: String? {
+        resolvedGroupLock.lock()
+        defer { resolvedGroupLock.unlock() }
+        if hasResolvedSharedGroup {
+            return cachedSharedAccessGroup
         }
-        return raw.hasSuffix(".") ? raw : (raw + ".")
+        hasResolvedSharedGroup = true
+
+        if let raw = Bundle.main.object(forInfoDictionaryKey: "KIWIAppIdentifierPrefix") as? String,
+           !raw.isEmpty,
+           !raw.contains("$(") {
+            let prefix = raw.hasSuffix(".") ? raw : (raw + ".")
+            cachedSharedAccessGroup = prefix + sharedAccessGroupSuffix
+            return cachedSharedAccessGroup
+        }
+
+        let probeQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accessGroupProbeAccount,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        var status = SecItemCopyMatching(probeQuery as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            let addQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: accessGroupProbeAccount,
+                kSecValueData as String: Data("probe".utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+                kSecReturnAttributes as String: true
+            ]
+            status = SecItemAdd(addQuery as CFDictionary, &result)
+            if status == errSecDuplicateItem {
+                status = SecItemCopyMatching(probeQuery as CFDictionary, &result)
+            }
+        }
+        if status == errSecSuccess,
+           let attrs = result as? [String: Any],
+           let group = attrs[kSecAttrAccessGroup as String] as? String,
+           group.hasSuffix("." + sharedAccessGroupSuffix) {
+            cachedSharedAccessGroup = group
+            return group
+        }
+
+        cachedSharedAccessGroup = nil
+        return nil
     }
 
-    /// Explicit shared Keychain access group (`<TeamID>.com.kiwi.app.shared`) when signed with a Team ID.
-    public static var sharedAccessGroup: String? {
-        guard let prefix = appIdentifierPrefix else { return nil }
-        return prefix + "com.kiwi.app.shared"
+    /// Resolved TeamID prefix (e.g. `"ABCDE12345."`) derived from the live signed shared Keychain group.
+    private static var appIdentifierPrefix: String? {
+        guard let shared = sharedAccessGroup,
+              shared.hasSuffix("." + sharedAccessGroupSuffix) else {
+            return nil
+        }
+        return String(shared.dropLast(sharedAccessGroupSuffix.count))
     }
 
     /// Legacy main-app private access group (`<TeamID>.com.kiwi.app`) used before shared Keychain entitlement was added.
@@ -323,7 +377,13 @@ public enum KeychainVault {
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let rows = result as? [[String: Any]] else { return [] }
-        return rows.compactMap { $0[kSecAttrAccount as String] as? String }
+        return rows.compactMap { row in
+            guard let acct = row[kSecAttrAccount as String] as? String,
+                  acct != accessGroupProbeAccount else {
+                return nil
+            }
+            return acct
+        }
     }
 
     private static func deleteKeychainItem(

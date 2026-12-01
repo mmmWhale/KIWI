@@ -21,6 +21,19 @@ struct QuotaConfigView: View {
             VStack(alignment: .leading, spacing: 16) {
                 headerSection
 
+                if !KIWIStore.isAppGroupContainerAvailable {
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 20, padding: 13) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.system(size: 13))
+                            Text("未检测到共享 App Group（\(KIWIStore.appGroupID)）。若使用免费个人 Apple ID 签名，主应用修改的天气与额度将无法同步到桌面小组件，请在 Xcode Signing & Capabilities 为主应用与 KIWIWidgets 开启同一 App Group。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.82))
+                        }
+                    }
+                }
+
                 secureRemoteRelayCard
 
                 multiPlatformPreviewCard
@@ -175,7 +188,24 @@ struct QuotaConfigView: View {
                             let relayResult = await QuotaMonitorService.fetchSecureBridgeOrRelay(urlString: requestedBridgeURL)
                             switch relayResult {
                             case .success(let dto):
-                                relayTestMessage = "✓ 加密中继连通成功，已拉取 \(dto.accounts.count) 个平台配额"
+                                // Auto-bind unconfigured (token-less) matching platforms to `.lanBridge` so Bridge/Relay
+                                // works out-of-the-box for Antigravity, Codex, and Claude without manual switching!
+                                let returnedPlatforms = Set(dto.accounts.compactMap { AIQuotaPlatform(rawValue: $0.platform) })
+                                var autoBoundNames: [String] = []
+                                for idx in store.quotaAccounts.indices {
+                                    let acc = store.quotaAccounts[idx]
+                                    if returnedPlatforms.contains(acc.platform),
+                                       acc.connectionMode == .directAPI,
+                                       !KeychainVault.hasToken(for: acc.id) {
+                                        store.quotaAccounts[idx].connectionMode = .lanBridge
+                                        autoBoundNames.append(acc.platform.displayName)
+                                    }
+                                }
+                                if !autoBoundNames.isEmpty {
+                                    store.saveAndReloadWidgets()
+                                }
+                                let suffix = autoBoundNames.isEmpty ? "" : "（已自动绑定 \(autoBoundNames.joined(separator: "、"))）"
+                                relayTestMessage = "✓ 加密中继连通成功，已拉取 \(dto.accounts.count) 个平台配额\(suffix)"
                                 let requestedAccounts = store.quotaAccounts
                                 let refreshed = await QuotaMonitorService.refreshAccounts(
                                     existing: requestedAccounts,
@@ -294,7 +324,19 @@ struct QuotaConfigView: View {
                     }
                     .pickerStyle(.menu)
                     .tint(.white)
-                    .onChange(of: acc.connectionMode) { _, _ in
+                    .onChange(of: acc.connectionMode) { _, newMode in
+                        if newMode == .manualOrPush && !account.wrappedValue.hasRealData {
+                            account.wrappedValue.totalLimit = 100
+                            account.wrappedValue.usedValue = 50
+                            account.wrappedValue.weeklyTotalLimit = 100
+                            account.wrappedValue.weeklyUsedValue = 50
+                            account.wrappedValue.hasFiveHourData = true
+                            account.wrappedValue.hasWeeklyData = true
+                            account.wrappedValue.metricKind = .rollingWindow
+                            account.wrappedValue.syncState = .manual
+                            account.wrappedValue.lastSyncedAt = Date()
+                            account.wrappedValue.lastSyncMessage = "已开启手动校准（拖动滑块即时同步小组件）"
+                        }
                         store.saveAndReloadWidgets()
                     }
                 }
@@ -381,18 +423,19 @@ struct QuotaConfigView: View {
                                     .foregroundStyle(.white.opacity(0.7))
                                     .lineLimit(1)
                                 Spacer()
-                                Text("\(acc.hasRealData ? acc.remainingPercentInt : 0)%")
+                                Text("\(acc.hasValidFiveHour ? acc.remainingPercentInt : 50)%")
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             }
                             Slider(
                                 value: Binding(
-                                    get: { acc.hasRealData ? max(0, acc.totalLimit - acc.usedValue) : 50 },
+                                    get: { acc.hasValidFiveHour ? max(0, acc.totalLimit - acc.usedValue) : 50 },
                                     set: { remain in
                                         account.wrappedValue.totalLimit = 100
                                         account.wrappedValue.usedValue = max(0, 100 - remain)
                                         account.wrappedValue.hasFiveHourData = true
                                         account.wrappedValue.metricKind = .rollingWindow
                                         account.wrappedValue.syncState = .manual
+                                        account.wrappedValue.lastSyncedAt = Date()
                                         account.wrappedValue.lastSyncMessage = "已手动校准配额"
                                         store.saveAndReloadWidgets()
                                     }
@@ -410,18 +453,19 @@ struct QuotaConfigView: View {
                                     .foregroundStyle(.white.opacity(0.7))
                                     .lineLimit(1)
                                 Spacer()
-                                Text("WK \(acc.hasRealData ? acc.weeklyRemainingPercentInt : 0)%")
+                                Text("WK \(acc.hasValidWeekly ? acc.weeklyRemainingPercentInt : 50)%")
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             }
                             Slider(
                                 value: Binding(
-                                    get: { acc.hasRealData ? max(0, acc.weeklyTotalLimit - acc.weeklyUsedValue) : 50 },
+                                    get: { acc.hasValidWeekly ? max(0, acc.weeklyTotalLimit - acc.weeklyUsedValue) : 50 },
                                     set: { remain in
                                         account.wrappedValue.weeklyTotalLimit = 100
                                         account.wrappedValue.weeklyUsedValue = max(0, 100 - remain)
                                         account.wrappedValue.hasWeeklyData = true
                                         account.wrappedValue.metricKind = .rollingWindow
                                         account.wrappedValue.syncState = .manual
+                                        account.wrappedValue.lastSyncedAt = Date()
                                         account.wrappedValue.lastSyncMessage = "已手动校准配额"
                                         store.saveAndReloadWidgets()
                                     }

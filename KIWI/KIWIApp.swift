@@ -28,6 +28,8 @@ struct KIWIApp: App {
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .background {
                         store.saveAndReloadWidgets()
+                    } else if newPhase == .active {
+                        store.applyRuntimeFields(from: KIWIStore.loadSnapshot())
                     }
                 }
         }
@@ -43,17 +45,19 @@ struct KIWIApp: App {
         let telemetry = SystemTelemetryService.shared.sampleNow()
         store.telemetry = telemetry
 
-        let quotas = await QuotaMonitorService.refreshAccounts(
+        async let quotasTask = QuotaMonitorService.refreshAccounts(
             existing: initialAccounts,
             bridgeURLString: bridgeURL
         )
-        let weather = await WeatherService.fetchWeather(
+        async let weatherTask = WeatherService.fetchWeather(
             cityName: initialWeather.cityName,
             latitude: initialWeather.latitude,
             longitude: initialWeather.longitude,
             fallback: initialWeather
         )
-        let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
+        async let eventsTask = CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
+
+        let (quotas, weather, events) = await (quotasTask, weatherTask, eventsTask)
 
         // Atomically merge freshly sampled runtime metrics into BOTH in-memory store and cross-process
         // App Group snapshot without overwriting any user edits made while requests were in-flight!

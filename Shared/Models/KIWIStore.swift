@@ -42,7 +42,17 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
 
 @MainActor
 public final class KIWIStore: ObservableObject {
-    nonisolated public static let appGroupID = "group.com.kiwi.widgets"
+    nonisolated public static var appGroupID: String {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "KIWIAppGroupID") as? String,
+           !configured.isEmpty,
+           !configured.contains("$(") {
+            return configured
+        }
+        return "group.com.kiwi.widgets"
+    }
+    nonisolated public static var isAppGroupContainerAvailable: Bool {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil
+    }
     // Bumped to v2 so legacy hardcoded fake demo numbers are cleanly replaced with honest unconfigured/live states
     nonisolated private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
     nonisolated private static let snapshotFileName = "kiwi_dashboard_snapshot_v2.json"

@@ -3,7 +3,11 @@ import Foundation
 import CoreLocation
 #endif
 
-// MARK: - Live Zero-Key Dual-Provider Weather Service + Native CLGeocoder & Open-Meteo City Search
+// MARK: - Live Zero-Key Triple-Provider Weather Service + Native CLGeocoder & Open-Meteo City Search
+// Providers (in order, 5s timeout each, null-safe decoding):
+//   1. Open-Meteo Forecast API
+//   2. Met.no Locationforecast 2.0 (Norwegian Meteorological Institute — fast global HTTPS JSON, zero API key)
+//   3. wttr.in JSON API
 
 public struct WeatherCityPreset: Identifiable, Equatable, Hashable, Sendable {
     public var id: String { "\(name)-\(String(format: "%.2f", latitude))-\(String(format: "%.2f", longitude))" }
@@ -49,11 +53,21 @@ public enum WeatherService {
         return "\(normalized)|\(String(format: "%.2f", latitude)),\(String(format: "%.2f", longitude))"
     }
 
-    public static func cachedWeather(cityName: String, latitude: Double, longitude: Double) -> WeatherSnapshot? {
-        guard let data = KIWIStore.sharedDefaults.data(forKey: cityCacheKey),
-              let map = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: data) else {
-            return nil
+    private static func loadCityCacheMap() -> [String: WeatherSnapshot] {
+        if let data = KIWIStore.sharedDefaults.data(forKey: cityCacheKey),
+           let map = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: data) {
+            return map
         }
+        if let stdData = UserDefaults.standard.data(forKey: cityCacheKey),
+           let map = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: stdData) {
+            return map
+        }
+        return [:]
+    }
+
+    public static func cachedWeather(cityName: String, latitude: Double, longitude: Double) -> WeatherSnapshot? {
+        let map = loadCityCacheMap()
+        guard !map.isEmpty else { return nil }
         let exactKey = cacheKey(cityName: cityName, latitude: latitude, longitude: longitude)
         if let exact = map[exactKey], exact.hasValidReading {
             return exact
@@ -67,11 +81,7 @@ public enum WeatherService {
 
     private static func storeCityCache(_ snapshot: WeatherSnapshot) {
         guard snapshot.hasValidReading else { return }
-        var map: [String: WeatherSnapshot] = [:]
-        if let data = KIWIStore.sharedDefaults.data(forKey: cityCacheKey),
-           let decoded = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: data) {
-            map = decoded
-        }
+        var map = loadCityCacheMap()
         let key = cacheKey(cityName: snapshot.cityName, latitude: snapshot.latitude, longitude: snapshot.longitude)
         map[key] = snapshot
         if map.count > 24 {
@@ -80,10 +90,11 @@ public enum WeatherService {
         }
         if let encoded = try? JSONEncoder().encode(map) {
             KIWIStore.sharedDefaults.set(encoded, forKey: cityCacheKey)
+            UserDefaults.standard.set(encoded, forKey: cityCacheKey)
         }
     }
 
-    /// Fetches live weather for the chosen city.
+    /// Fetches live weather for the chosen city across 3 independent zero-key HTTPS providers.
     /// Never copies another city's temperature onto the requested city when offline:
     /// returns THIS city's last cached snapshot (preserving its original `updatedAt`), or an honest
     /// `hasValidReading = false` placeholder if this city has never been fetched.
@@ -93,19 +104,25 @@ public enum WeatherService {
         longitude: Double,
         fallback: WeatherSnapshot
     ) async -> WeatherSnapshot {
-        // 1. Primary Provider: Open-Meteo Forecast API
+        // 1. Primary Provider: Open-Meteo Forecast API (null-safe decoding)
         if let openMeteo = await fetchFromOpenMeteo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
             storeCityCache(openMeteo)
             return openMeteo
         }
 
-        // 2. Secondary Provider: wttr.in JSON API (reliable fallback when Open-Meteo is unreachable)
+        // 2. Secondary Provider: Met.no Locationforecast 2.0 (fast global zero-key HTTPS JSON)
+        if let metNo = await fetchFromMetNo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
+            storeCityCache(metNo)
+            return metNo
+        }
+
+        // 3. Tertiary Provider: wttr.in JSON API
         if let wttr = await fetchFromWttr(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
             storeCityCache(wttr)
             return wttr
         }
 
-        // 3. Offline Per-City Cache Fallback (preserves original `updatedAt`, NEVER mixes cities!)
+        // 4. Offline Per-City Cache Fallback (preserves original `updatedAt`, NEVER mixes cities!)
         if let cached = cachedWeather(cityName: cityName, latitude: latitude, longitude: longitude) {
             return cached
         }
@@ -113,7 +130,7 @@ public enum WeatherService {
             return fallback
         }
 
-        // 4. Honest Uncached Offline Placeholder (displays `--°` instead of another city's temperature!)
+        // 5. Honest Uncached Offline Placeholder (displays `--°` instead of another city's temperature!)
         return WeatherSnapshot(
             cityName: cityName,
             latitude: latitude,
@@ -140,6 +157,14 @@ public enum WeatherService {
         guard !trimmed.isEmpty else { return [] }
 
         var results: [WeatherCityPreset] = []
+
+        // 0. Instant local preset substring match so built-in Chinese/global cities work even offline
+        let lowerQ = trimmed.lowercased()
+        for preset in WeatherCityPreset.presets {
+            if preset.name.lowercased().contains(lowerQ) || preset.subtitle.lowercased().contains(lowerQ) {
+                results.append(preset)
+            }
+        }
 
         // 1. Native Apple CLGeocoder (Main app only — Zero VPN required, works reliably across China & global regions)
         #if canImport(CoreLocation) && !KIWI_WIDGET_EXTENSION
@@ -173,7 +198,7 @@ public enum WeatherService {
             ]
             if let url = comps.url {
                 var req = URLRequest(url: url)
-                req.timeoutInterval = 6.0
+                req.timeoutInterval = 5.0
                 struct GeoResp: Decodable {
                     struct Item: Decodable {
                         let name: String
@@ -206,7 +231,7 @@ public enum WeatherService {
         return results
     }
 
-    // MARK: - Provider 1: Open-Meteo
+    // MARK: - Provider 1: Open-Meteo (Null-Safe Decoding)
 
     private static func fetchFromOpenMeteo(
         cityName: String,
@@ -216,7 +241,7 @@ public enum WeatherService {
     ) async -> WeatherSnapshot? {
         let urlString =
             "https://api.open-meteo.com/v1/forecast" +
-            "?latitude=\(latitude)&longitude=\(longitude)" +
+            "?latitude=\(String(format: "%.4f", latitude))&longitude=\(String(format: "%.4f", longitude))" +
             "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m" +
             "&hourly=temperature_2m,weather_code" +
             "&daily=temperature_2m_max,temperature_2m_min,uv_index_max" +
@@ -224,74 +249,184 @@ public enum WeatherService {
 
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 8.0
+        request.timeoutInterval = 5.5
+        request.cachePolicy = .reloadIgnoringLocalCacheData
 
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              let decoded = try? JSONDecoder().decode(OpenMeteoDTO.self, from: data) else {
+              let decoded = try? JSONDecoder().decode(OpenMeteoDTO.self, from: data),
+              let currentTemp = decoded.current.temperature_2m else {
             return nil
         }
 
         let isDay = (decoded.current.is_day ?? 1) == 1
-        let cond = mapWMO(code: decoded.current.weather_code, isDay: isDay)
+        let cond = mapWMO(code: decoded.current.weather_code ?? 0, isDay: isDay)
 
         var hourlyItems: [HourlyForecastItem] = []
-        let currentHourISO = String(decoded.current.time.prefix(13))
-        let startIndex = decoded.hourly.time.firstIndex(where: { $0.hasPrefix(currentHourISO) }) ?? 0
+        if let hourly = decoded.hourly,
+           let times = hourly.time,
+           let temps = hourly.temperature_2m,
+           let codes = hourly.weather_code {
+            let currentHourISO = String((decoded.current.time ?? "").prefix(13))
+            let startIndex = currentHourISO.isEmpty ? 0 : (times.firstIndex(where: { $0.hasPrefix(currentHourISO) }) ?? 0)
 
-        for step in 0..<5 {
-            let idx = startIndex + step
-            guard idx < decoded.hourly.time.count,
-                  idx < decoded.hourly.temperature_2m.count,
-                  idx < decoded.hourly.weather_code.count else { break }
-
-            let label: String
-            if step == 0 {
-                label = "NOW"
-            } else {
-                let raw = decoded.hourly.time[idx]
-                if raw.count >= 16 {
-                    let start = raw.index(raw.startIndex, offsetBy: 11)
-                    let end = raw.index(raw.startIndex, offsetBy: 16)
-                    label = String(raw[start..<end])
+            for step in 0..<5 {
+                let idx = startIndex + step
+                guard idx < times.count, idx < temps.count, idx < codes.count,
+                      let hTemp = temps[idx] else { continue }
+                let label: String
+                if step == 0 {
+                    label = "NOW"
                 } else {
-                    label = "+\(step)H"
+                    let raw = times[idx]
+                    if raw.count >= 16 {
+                        let start = raw.index(raw.startIndex, offsetBy: 11)
+                        let end = raw.index(raw.startIndex, offsetBy: 16)
+                        label = String(raw[start..<end])
+                    } else {
+                        label = "+\(step)H"
+                    }
                 }
-            }
-            let hCond = mapWMO(code: decoded.hourly.weather_code[idx], isDay: isDay)
-            hourlyItems.append(
-                HourlyForecastItem(
-                    hourLabel: label,
-                    temperature: Int(decoded.hourly.temperature_2m[idx].rounded()),
-                    condition: hCond
+                let hCond = mapWMO(code: codes[idx] ?? (decoded.current.weather_code ?? 0), isDay: isDay)
+                hourlyItems.append(
+                    HourlyForecastItem(
+                        hourLabel: label,
+                        temperature: Int(hTemp.rounded()),
+                        condition: hCond
+                    )
                 )
-            )
+            }
         }
 
-        let maxT = decoded.daily.temperature_2m_max.first ?? (decoded.current.temperature_2m + 3)
-        let minT = decoded.daily.temperature_2m_min.first ?? (decoded.current.temperature_2m - 4)
-        let uv = Int((decoded.daily.uv_index_max?.first ?? 4.0).rounded())
+        let maxT = decoded.daily?.temperature_2m_max?.compactMap { $0 }.first ?? (currentTemp + 3)
+        let minT = decoded.daily?.temperature_2m_min?.compactMap { $0 }.first ?? (currentTemp - 4)
+        let uv = Int((decoded.daily?.uv_index_max?.compactMap { $0 }.first ?? 4.0).rounded())
 
         return WeatherSnapshot(
             cityName: cityName,
             latitude: latitude,
             longitude: longitude,
-            temperature: Int(decoded.current.temperature_2m.rounded()),
+            temperature: Int(currentTemp.rounded()),
             highTemp: Int(maxT.rounded()),
             lowTemp: Int(minT.rounded()),
-            feelsLike: Int((decoded.current.apparent_temperature ?? decoded.current.temperature_2m).rounded()),
+            feelsLike: Int((decoded.current.apparent_temperature ?? currentTemp).rounded()),
             humidity: decoded.current.relative_humidity_2m ?? 50,
             uvIndex: uv,
             windSpeedKph: decoded.current.wind_speed_10m ?? 10.0,
             aqi: fallback.aqi,
             condition: cond,
-            hourly: hourlyItems.isEmpty ? fallback.hourly : hourlyItems,
+            hourly: hourlyItems,
+            hasValidReading: true,
             updatedAt: Date()
         )
     }
 
-    // MARK: - Provider 2: wttr.in JSON Fallback
+    // MARK: - Provider 2: Met.no Locationforecast 2.0 (Fast Global Zero-Key HTTPS JSON)
+
+    private static func fetchFromMetNo(
+        cityName: String,
+        latitude: Double,
+        longitude: Double,
+        fallback: WeatherSnapshot
+    ) async -> WeatherSnapshot? {
+        let latStr = String(format: "%.4f", latitude)
+        let lonStr = String(format: "%.4f", longitude)
+        guard let url = URL(string: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=\(latStr)&lon=\(lonStr)") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5.5
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("KIWIWidgetStudio/1.0 (https://github.com/mmmWhale/KIWI)", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        struct MetResp: Decodable {
+            struct Props: Decodable {
+                struct Entry: Decodable {
+                    struct EntryData: Decodable {
+                        struct Instant: Decodable {
+                            struct Details: Decodable {
+                                let air_temperature: Double?
+                                let relative_humidity: Double?
+                                let wind_speed: Double?
+                            }
+                            let details: Details?
+                        }
+                        struct Period: Decodable {
+                            struct Summary: Decodable {
+                                let symbol_code: String?
+                            }
+                            let summary: Summary?
+                        }
+                        let instant: Instant?
+                        let next_1_hours: Period?
+                        let next_6_hours: Period?
+                    }
+                    let time: String?
+                    let data: EntryData?
+                }
+                let timeseries: [Entry]?
+            }
+            let properties: Props?
+        }
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(MetResp.self, from: data),
+              let series = decoded.properties?.timeseries,
+              let first = series.first,
+              let curTemp = first.data?.instant?.details?.air_temperature else {
+            return nil
+        }
+
+        let symbolCode = first.data?.next_1_hours?.summary?.symbol_code
+            ?? first.data?.next_6_hours?.summary?.symbol_code
+            ?? "partlycloudy_day"
+        let cond = mapMetSymbol(symbolCode)
+
+        let next24Temps = series.prefix(24).compactMap { $0.data?.instant?.details?.air_temperature }
+        let hi = Int((next24Temps.max() ?? (curTemp + 3)).rounded())
+        let lo = Int((next24Temps.min() ?? (curTemp - 4)).rounded())
+
+        var hourlyItems: [HourlyForecastItem] = []
+        for (step, entry) in series.prefix(5).enumerated() {
+            guard let t = entry.data?.instant?.details?.air_temperature else { continue }
+            let code = entry.data?.next_1_hours?.summary?.symbol_code
+                ?? entry.data?.next_6_hours?.summary?.symbol_code
+                ?? symbolCode
+            hourlyItems.append(
+                HourlyForecastItem(
+                    hourLabel: step == 0 ? "NOW" : "+\(step)H",
+                    temperature: Int(t.rounded()),
+                    condition: mapMetSymbol(code)
+                )
+            )
+        }
+
+        let humidity = Int((first.data?.instant?.details?.relative_humidity ?? 52.0).rounded())
+        let windKph = (first.data?.instant?.details?.wind_speed ?? 3.0) * 3.6
+
+        return WeatherSnapshot(
+            cityName: cityName,
+            latitude: latitude,
+            longitude: longitude,
+            temperature: Int(curTemp.rounded()),
+            highTemp: hi,
+            lowTemp: lo,
+            feelsLike: Int(curTemp.rounded()),
+            humidity: humidity,
+            uvIndex: 4,
+            windSpeedKph: windKph,
+            aqi: fallback.aqi,
+            condition: cond,
+            hourly: hourlyItems,
+            hasValidReading: true,
+            updatedAt: Date()
+        )
+    }
+
+    // MARK: - Provider 3: wttr.in JSON Fallback
 
     private static func fetchFromWttr(
         cityName: String,
@@ -302,8 +437,9 @@ public enum WeatherService {
         let coordStr = String(format: "%.4f,%.4f", latitude, longitude)
         guard let url = URL(string: "https://wttr.in/\(coordStr)?format=j1") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 8.0
-        req.setValue("KIWI-iOS/1.0", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 5.0
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("curl/8.4.0", forHTTPHeaderField: "User-Agent")
 
         struct WttrResp: Decodable {
             struct CurrentCond: Decodable {
@@ -322,19 +458,24 @@ public enum WeatherService {
             let weather: [WeatherDay]?
         }
 
+        let parseInt: (String?) -> Int? = { raw in
+            guard let raw, let d = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+            return Int(d.rounded())
+        }
+
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let decoded = try? JSONDecoder().decode(WttrResp.self, from: data),
               let cur = decoded.current_condition?.first,
-              let temp = Int(cur.temp_C ?? "") else {
+              let temp = parseInt(cur.temp_C) else {
             return nil
         }
 
-        let code = Int(cur.weatherCode ?? "116") ?? 116
+        let code = parseInt(cur.weatherCode) ?? 116
         let cond = mapWttrCode(code)
         let day = decoded.weather?.first
-        let hi = Int(day?.maxtempC ?? "") ?? (temp + 3)
-        let lo = Int(day?.mintempC ?? "") ?? (temp - 4)
+        let hi = parseInt(day?.maxtempC) ?? (temp + 3)
+        let lo = parseInt(day?.mintempC) ?? (temp - 4)
 
         return WeatherSnapshot(
             cityName: cityName,
@@ -343,15 +484,28 @@ public enum WeatherService {
             temperature: temp,
             highTemp: hi,
             lowTemp: lo,
-            feelsLike: Int(cur.FeelsLikeC ?? "") ?? temp,
-            humidity: Int(cur.humidity ?? "") ?? fallback.humidity,
-            uvIndex: Int(cur.uvIndex ?? "") ?? fallback.uvIndex,
-            windSpeedKph: Double(cur.windspeedKmph ?? "") ?? fallback.windSpeedKph,
+            feelsLike: parseInt(cur.FeelsLikeC) ?? temp,
+            humidity: parseInt(cur.humidity) ?? 50,
+            uvIndex: parseInt(cur.uvIndex) ?? 4,
+            windSpeedKph: Double(cur.windspeedKmph ?? "") ?? 10.0,
             aqi: fallback.aqi,
             condition: cond,
-            hourly: fallback.hourly,
+            hourly: [],
+            hasValidReading: true,
             updatedAt: Date()
         )
+    }
+
+    public static func mapMetSymbol(_ symbol: String) -> KIWIWeatherCondition {
+        let s = symbol.lowercased()
+        if s.contains("thunder") { return .thunderstorm }
+        if s.contains("snow") || s.contains("sleet") { return .snow }
+        if s.contains("rain") || s.contains("drizzle") { return .rain }
+        if s.contains("fog") { return .fog }
+        if s.contains("clearsky_night") || s.contains("fair_night") { return .clearNight }
+        if s.contains("clearsky") || s.contains("fair") { return .clearDay }
+        if s.contains("partlycloudy") { return .partlyCloudy }
+        return .cloudy
     }
 
     public static func mapWttrCode(_ code: Int) -> KIWIWeatherCondition {
@@ -390,25 +544,25 @@ public enum WeatherService {
 
 private struct OpenMeteoDTO: Decodable {
     struct CurrentBlock: Decodable {
-        let time: String
-        let temperature_2m: Double
+        let time: String?
+        let temperature_2m: Double?
         let relative_humidity_2m: Int?
         let apparent_temperature: Double?
         let is_day: Int?
-        let weather_code: Int
+        let weather_code: Int?
         let wind_speed_10m: Double?
     }
     struct HourlyBlock: Decodable {
-        let time: [String]
-        let temperature_2m: [Double]
-        let weather_code: [Int]
+        let time: [String]?
+        let temperature_2m: [Double?]?
+        let weather_code: [Int?]?
     }
     struct DailyBlock: Decodable {
-        let temperature_2m_max: [Double]
-        let temperature_2m_min: [Double]
-        let uv_index_max: [Double]?
+        let temperature_2m_max: [Double?]?
+        let temperature_2m_min: [Double?]?
+        let uv_index_max: [Double?]?
     }
     let current: CurrentBlock
-    let hourly: HourlyBlock
-    let daily: DailyBlock
+    let hourly: HourlyBlock?
+    let daily: DailyBlock?
 }

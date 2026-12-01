@@ -45,7 +45,20 @@ struct KIWITimelineEntry: TimelineEntry {
     }
 }
 
+enum WidgetRefreshScope: Sendable {
+    case localOnly   // Folders, Countdowns, CPU/RAM — instant render from shared App Group snapshot
+    case weather     // Weather widget — fetches weather only (instant if main app updated < 45s ago)
+    case quota       // AI Quota widgets — fetches quotas only (instant if main app synced < 30s ago)
+    case calendar    // Calendar widget — EventKit only
+}
+
 struct KIWITimelineProvider: AppIntentTimelineProvider {
+    let scope: WidgetRefreshScope
+
+    init(scope: WidgetRefreshScope = .localOnly) {
+        self.scope = scope
+    }
+
     func placeholder(in context: Context) -> KIWITimelineEntry {
         KIWITimelineEntry(
             date: Date(),
@@ -61,41 +74,72 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: KIWIWidgetStyleIntent, in context: Context) async -> Timeline<KIWITimelineEntry> {
-        let initial = KIWIStore.loadSnapshot()
-        let requestedCity = initial.weather.cityName
-
-        let telemetry = SystemTelemetryService.shared.sampleNow()
-        let quotas = await QuotaMonitorService.refreshAccounts(
-            existing: initial.quotaAccounts,
-            bridgeURLString: initial.quotaBridgeURL
-        )
-        let weather = await WeatherService.fetchWeather(
-            cityName: initial.weather.cityName,
-            latitude: initial.weather.latitude,
-            longitude: initial.weather.longitude,
-            fallback: initial.weather
-        )
-        let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initial.calendarEvents)
-
-        // Merge ONLY sampled runtime data into the LATEST cross-process coordinated snapshot so concurrent
-        // main-app theme/folder/config edits are NEVER overwritten!
-        let snap = KIWIStore.mergeAndPersistRuntimeData(
-            telemetry: telemetry,
-            refreshedQuotas: quotas,
-            requestedBridgeURL: initial.quotaBridgeURL,
-            weather: weather,
-            weatherRequestedCity: requestedCity,
-            calendarEvents: events
-        )
-
         let now = Date()
+        var snap = KIWIStore.loadSnapshot()
+        let telemetry = SystemTelemetryService.shared.sampleNow()
+
+        switch scope {
+        case .localOnly:
+            snap.telemetry = telemetry
+
+        case .weather:
+            // If the main app just switched or refreshed this city within 45s, render immediately
+            // so Home Screen widgets reflect city changes instantaneously without WidgetKit timeout!
+            let weatherAge = now.timeIntervalSince(snap.weather.updatedAt)
+            if !snap.weather.hasValidReading || weatherAge > 45 {
+                let requestedCity = snap.weather.cityName
+                let freshWeather = await WeatherService.fetchWeather(
+                    cityName: snap.weather.cityName,
+                    latitude: snap.weather.latitude,
+                    longitude: snap.weather.longitude,
+                    fallback: snap.weather
+                )
+                snap = KIWIStore.mergeAndPersistRuntimeData(
+                    telemetry: telemetry,
+                    weather: freshWeather,
+                    weatherRequestedCity: requestedCity
+                )
+            } else {
+                snap.telemetry = telemetry
+            }
+
+        case .quota:
+            // Only hit quota APIs if there is a live remote/API target AND data wasn't just synced by the main app
+            let enabledAccounts = snap.quotaAccounts.filter(\.isEnabled)
+            let newestSync = enabledAccounts.map(\.lastSyncedAt).max() ?? .distantPast
+            let hasLiveTarget = !snap.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || enabledAccounts.contains(where: { $0.connectionMode == .directAPI || $0.connectionMode == .customEndpoint })
+            let quotaAge = now.timeIntervalSince(newestSync)
+            if hasLiveTarget && (quotaAge > 30 || !enabledAccounts.contains(where: \.hasAnyDisplayData)) {
+                let quotas = await QuotaMonitorService.refreshAccounts(
+                    existing: snap.quotaAccounts,
+                    bridgeURLString: snap.quotaBridgeURL
+                )
+                snap = KIWIStore.mergeAndPersistRuntimeData(
+                    telemetry: telemetry,
+                    refreshedQuotas: quotas,
+                    requestedBridgeURL: snap.quotaBridgeURL
+                )
+            } else {
+                snap.telemetry = telemetry
+            }
+
+        case .calendar:
+            let events = await CalendarService.fetchUpcomingSystemEvents(fallback: snap.calendarEvents)
+            snap = KIWIStore.mergeAndPersistRuntimeData(
+                telemetry: telemetry,
+                calendarEvents: events
+            )
+        }
+
+        let refreshedNow = Date()
         var entries: [KIWITimelineEntry] = []
         for offsetMin in stride(from: 0, through: 45, by: 15) {
-            let entryDate = now.addingTimeInterval(TimeInterval(offsetMin * 60))
+            let entryDate = refreshedNow.addingTimeInterval(TimeInterval(offsetMin * 60))
             entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: configuration))
         }
 
-        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60)))
+        return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(15 * 60)))
     }
 }
 
@@ -169,7 +213,7 @@ struct KIWIAntigravityWidget: Widget {
     let kind: String = "KIWIAntigravityWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .antigravity)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
@@ -185,7 +229,7 @@ struct KIWICodexWidget: Widget {
     let kind: String = "KIWICodexWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .codex)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
@@ -201,7 +245,7 @@ struct KIWIClaudeWidget: Widget {
     let kind: String = "KIWIClaudeWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .claudeCode)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
@@ -231,7 +275,7 @@ struct KIWIMultiPlatformWidget: Widget {
     let kind: String = "KIWIMultiPlatformWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             KIWIMultiPlatformWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
@@ -266,7 +310,7 @@ struct KIWIQuotaWidget: Widget {
     let kind: String = "KIWIQuotaWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             KIWIQuotaWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
@@ -358,7 +402,7 @@ struct KIWIWeatherWidget: Widget {
     let kind: String = "KIWIWeatherWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .weather)) { entry in
             KIWIWeatherWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
@@ -388,7 +432,7 @@ struct KIWICalendarWidget: Widget {
     let kind: String = "KIWICalendarWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .calendar)) { entry in
             KIWICalendarWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }

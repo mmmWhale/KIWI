@@ -10,6 +10,7 @@ struct WidgetGalleryView: View {
     var formFactor: ResolvedDuoFormFactor = .foldedOuter
 
     @State private var syncedToast: Bool = false
+    @State private var isSyncingNow: Bool = false
     @State private var showWeatherEditor: Bool = false
     @State private var showFolderQuickEditor: Bool = false
     @State private var folderRenameDraft: String = ""
@@ -281,13 +282,42 @@ struct WidgetGalleryView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    store.saveAndReloadWidgets()
-                    withAnimation { syncedToast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    guard !isSyncingNow else { return }
+                    let initialWeather = store.weather
+                    let initialAccounts = store.quotaAccounts
+                    let bridgeURL = store.quotaBridgeURL
+                    let initialEvents = store.calendarEvents
+                    Task { @MainActor in
+                        isSyncingNow = true
+                        let telemetry = SystemTelemetryService.shared.sampleNow()
+                        async let freshQuotas = QuotaMonitorService.refreshAccounts(
+                            existing: initialAccounts,
+                            bridgeURLString: bridgeURL
+                        )
+                        async let freshWeather = WeatherService.fetchWeather(
+                            cityName: initialWeather.cityName,
+                            latitude: initialWeather.latitude,
+                            longitude: initialWeather.longitude,
+                            fallback: initialWeather
+                        )
+                        async let freshEvents = CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
+
+                        let (quotas, weather, events) = await (freshQuotas, freshWeather, freshEvents)
+                        store.applyRefreshedRuntimeData(
+                            telemetry: telemetry,
+                            refreshedQuotas: quotas,
+                            requestedBridgeURL: bridgeURL,
+                            weather: weather,
+                            weatherRequestedCity: initialWeather.cityName,
+                            calendarEvents: events
+                        )
+                        isSyncingNow = false
+                        withAnimation { syncedToast = true }
+                        try? await Task.sleep(nanoseconds: 1_400_000_000)
                         withAnimation { syncedToast = false }
                     }
                 } label: {
-                    Text(syncedToast ? "已同步" : "同步桌面")
+                    Text(isSyncingNow ? "同步中" : (syncedToast ? "已同步" : "同步桌面"))
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -297,6 +327,7 @@ struct WidgetGalleryView: View {
                         .foregroundStyle(.black)
                 }
                 .buttonStyle(.plain)
+                .disabled(isSyncingNow)
             }
         }
     }

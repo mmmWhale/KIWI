@@ -83,21 +83,46 @@ public enum QuotaMonitorService {
                         applyBridgeItem(item, rootSampledAt: bridgeDTO.sampledAt, to: &created, now: now, isRemote: isRemote)
                         updated.append(created)
                     } else {
-                        for idx in matchingIndices where updated[idx].connectionMode == .lanBridge {
-                            applyBridgeItem(item, rootSampledAt: bridgeDTO.sampledAt, to: &updated[idx], now: now, isRemote: isRemote)
+                        for idx in matchingIndices {
+                            let mode = updated[idx].connectionMode
+                            let isUnconfiguredDirect = (mode == .directAPI && !KeychainVault.hasToken(for: updated[idx].id))
+                            if mode == .lanBridge || isUnconfiguredDirect {
+                                applyBridgeItem(item, rootSampledAt: bridgeDTO.sampledAt, to: &updated[idx], now: now, isRemote: isRemote)
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Sync individual accounts via Direct Cloud API / Custom Endpoint
-        for index in updated.indices where updated[index].isEnabled {
-            if bridgeDeliveredPlatforms.contains(updated[index].platform) && updated[index].connectionMode == .lanBridge {
-                continue
+        // Sync individual accounts concurrently via Direct Cloud API / Custom Endpoint (prevents WidgetKit timeouts!)
+        let indicesToSync = updated.indices.filter { idx in
+            guard updated[idx].isEnabled else { return false }
+            let mode = updated[idx].connectionMode
+            let handledByBridge = bridgeDeliveredPlatforms.contains(updated[idx].platform)
+                && (mode == .lanBridge || (mode == .directAPI && !KeychainVault.hasToken(for: updated[idx].id)))
+            return !handledByBridge
+        }
+
+        if !indicesToSync.isEmpty {
+            let snapshotAccounts = updated
+            let syncedPairs: [(Int, AIQuotaAccount)] = await withTaskGroup(of: (Int, AIQuotaAccount).self) { group in
+                for idx in indicesToSync {
+                    let target = snapshotAccounts[idx]
+                    group.addTask {
+                        let (synced, _) = await syncSingleAccount(target, bridgeURLString: trimmedBridge)
+                        return (idx, synced)
+                    }
+                }
+                var results: [(Int, AIQuotaAccount)] = []
+                for await pair in group {
+                    results.append(pair)
+                }
+                return results
             }
-            let (synced, _) = await syncSingleAccount(updated[index], bridgeURLString: trimmedBridge)
-            updated[index] = synced
+            for (idx, synced) in syncedPairs {
+                updated[idx] = synced
+            }
         }
 
         return updated
@@ -435,7 +460,8 @@ public enum QuotaMonitorService {
                 return .failure(.invalidURL)
             }
             var req = URLRequest(url: gistURL)
-            req.timeoutInterval = 8.0
+            req.timeoutInterval = 6.0
+            req.cachePolicy = .reloadIgnoringLocalCacheData
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
             if !relayToken.isEmpty {
@@ -482,7 +508,8 @@ public enum QuotaMonitorService {
         }
 
         var req = URLRequest(url: url)
-        req.timeoutInterval = 7.0
+        req.timeoutInterval = 6.0
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if !relayToken.isEmpty {
             req.setValue("Bearer \(relayToken)", forHTTPHeaderField: "Authorization")
@@ -618,7 +645,8 @@ public enum QuotaMonitorService {
     ) async -> (fiveHourPct: Double?, sevenDayPct: Double?, fiveHourReset: Date?, sevenDayReset: Date?)? {
         guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 7.0
+        req.timeoutInterval = 6.0
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -662,7 +690,8 @@ public enum QuotaMonitorService {
     ) async -> (fiveHourPct: Double?, weeklyPct: Double?, fiveHourReset: Date?, weeklyReset: Date?)? {
         guard let url = URL(string: "https://chatgpt.com/backend-api/wham/usage") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 7.0
+        req.timeoutInterval = 6.0
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -703,7 +732,8 @@ public enum QuotaMonitorService {
             return nil
         }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 7.0
+        req.timeoutInterval = 6.0
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         struct CostsResp: Decodable {
@@ -735,7 +765,8 @@ public enum QuotaMonitorService {
     private static func fetchCursorUsage(sessionOrBearer: String) async -> (used: Double, limit: Double)? {
         guard let url = URL(string: "https://www.cursor.com/api/usage") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 7.0
+        req.timeoutInterval = 6.0
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         if sessionOrBearer.contains("WorkosCursorSessionToken=") {
             req.setValue(sessionOrBearer, forHTTPHeaderField: "Cookie")
         } else {
