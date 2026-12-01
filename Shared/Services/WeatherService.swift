@@ -42,10 +42,51 @@ public struct WeatherCityPreset: Identifiable, Equatable, Hashable, Sendable {
 }
 
 public enum WeatherService {
+    private static let cityCacheKey = "kiwi.weather.citycache.v1"
+
+    private static func cacheKey(cityName: String, latitude: Double, longitude: Double) -> String {
+        let normalized = cityName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(normalized)|\(String(format: "%.2f", latitude)),\(String(format: "%.2f", longitude))"
+    }
+
+    public static func cachedWeather(cityName: String, latitude: Double, longitude: Double) -> WeatherSnapshot? {
+        guard let data = KIWIStore.sharedDefaults.data(forKey: cityCacheKey),
+              let map = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: data) else {
+            return nil
+        }
+        let exactKey = cacheKey(cityName: cityName, latitude: latitude, longitude: longitude)
+        if let exact = map[exactKey], exact.hasValidReading {
+            return exact
+        }
+        let normalized = cityName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let byName = map.values.first(where: { $0.cityName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized && $0.hasValidReading }) {
+            return byName
+        }
+        return nil
+    }
+
+    private static func storeCityCache(_ snapshot: WeatherSnapshot) {
+        guard snapshot.hasValidReading else { return }
+        var map: [String: WeatherSnapshot] = [:]
+        if let data = KIWIStore.sharedDefaults.data(forKey: cityCacheKey),
+           let decoded = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: data) {
+            map = decoded
+        }
+        let key = cacheKey(cityName: snapshot.cityName, latitude: snapshot.latitude, longitude: snapshot.longitude)
+        map[key] = snapshot
+        if map.count > 24 {
+            let sortedKeys = map.sorted { $0.value.updatedAt > $1.value.updatedAt }.prefix(24).map(\.key)
+            map = Dictionary(uniqueKeysWithValues: sortedKeys.compactMap { k in map[k].map { (k, $0) } })
+        }
+        if let encoded = try? JSONEncoder().encode(map) {
+            KIWIStore.sharedDefaults.set(encoded, forKey: cityCacheKey)
+        }
+    }
 
     /// Fetches live weather for the chosen city.
-    /// IMPORTANT: ALWAYS preserves the requested `cityName / latitude / longitude` even if offline,
-    /// so switching regions NEVER snaps back to the old city!
+    /// Never copies another city's temperature onto the requested city when offline:
+    /// returns THIS city's last cached snapshot (preserving its original `updatedAt`), or an honest
+    /// `hasValidReading = false` placeholder if this city has never been fetched.
     public static func fetchWeather(
         cityName: String,
         latitude: Double,
@@ -54,21 +95,42 @@ public enum WeatherService {
     ) async -> WeatherSnapshot {
         // 1. Primary Provider: Open-Meteo Forecast API
         if let openMeteo = await fetchFromOpenMeteo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
+            storeCityCache(openMeteo)
             return openMeteo
         }
 
         // 2. Secondary Provider: wttr.in JSON API (reliable fallback when Open-Meteo is unreachable)
         if let wttr = await fetchFromWttr(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
+            storeCityCache(wttr)
             return wttr
         }
 
-        // 3. Offline Graceful Fallback: Keep the NEWLY selected city name & coordinates!
-        var preserved = fallback
-        preserved.cityName = cityName
-        preserved.latitude = latitude
-        preserved.longitude = longitude
-        preserved.updatedAt = Date()
-        return preserved
+        // 3. Offline Per-City Cache Fallback (preserves original `updatedAt`, NEVER mixes cities!)
+        if let cached = cachedWeather(cityName: cityName, latitude: latitude, longitude: longitude) {
+            return cached
+        }
+        if fallback.cityName == cityName && fallback.hasValidReading {
+            return fallback
+        }
+
+        // 4. Honest Uncached Offline Placeholder (displays `--°` instead of another city's temperature!)
+        return WeatherSnapshot(
+            cityName: cityName,
+            latitude: latitude,
+            longitude: longitude,
+            temperature: 0,
+            highTemp: 0,
+            lowTemp: 0,
+            feelsLike: 0,
+            humidity: 0,
+            uvIndex: 0,
+            windSpeedKph: 0,
+            aqi: 0,
+            condition: .cloudy,
+            hourly: [],
+            hasValidReading: false,
+            updatedAt: Date()
+        )
     }
 
     /// Searches any city/district worldwide or in China using Apple CoreLocation `CLGeocoder` first

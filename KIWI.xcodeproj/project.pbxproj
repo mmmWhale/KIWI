@@ -256,14 +256,14 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2700;
-				LastUpgradeCheck = 2700;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					003D8A7B9C40F1B87474EE4A = {
-						CreatedOnToolsVersion = 27.0;
+						CreatedOnToolsVersion = 16.0;
 					};
 					A4BF2C7CB33256107294A697 = {
-						CreatedOnToolsVersion = 27.0;
+						CreatedOnToolsVersion = 16.0;
 					};
 				};
 			};

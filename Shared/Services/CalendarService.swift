@@ -141,7 +141,8 @@ public enum CalendarService {
             granted = (try? await store.requestFullAccessToEvents()) ?? false
         }
         #endif
-        guard granted else { return fallback }
+        // Clear cached events whenever permission is revoked/denied or not granted!
+        guard granted else { return [] }
 
         let now = Date()
         let end = now.addingTimeInterval(86400 * 2)
@@ -150,7 +151,8 @@ public enum CalendarService {
             .sorted(by: { $0.startDate < $1.startDate })
             .prefix(4)
 
-        guard !ekEvents.isEmpty else { return fallback }
+        // When EventKit query succeeds with 0 upcoming events, clear old cached schedules!
+        guard !ekEvents.isEmpty else { return [] }
 
         let tf = DateFormatter()
         tf.dateFormat = "HH:mm"

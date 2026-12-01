@@ -1,31 +1,37 @@
 import Foundation
 import CryptoKit
 
-// MARK: - Secure Multi-Platform AI Quota Sync Engine (LAN + Non-LAN 5G Encrypted Remote Relay!)
-// Non-LAN Secure Channels Supported:
-// 1. Direct Cloud HTTPS APIs (Claude OAuth, OpenAI Codex wham/usage & Org Costs, Cursor, OpenRouter, DeepSeek)
-// 2. Private GitHub Gist Zero-Port Cloud Relay (`gist://<GIST_ID>` + Fine-Grained Read-Only Gist Token + Optional AES-256-GCM E2E Encryption!)
-// 3. Authenticated HTTPS Remote Tunnel / Cloudflare Worker (`https://...` + Bearer Token + Optional AES-256-GCM E2E Encryption!)
-//    - Enforces HTTPS strictly for all non-LAN public hosts (plain `http://` only allowed for RFC1918 LAN / localhost!).
+// MARK: - Secure Multi-Platform AI Quota Sync Engine (LAN + Non-LAN 5G Encrypted Remote Relay)
+// Guarantees:
+// 1. Strict `connectionMode` dispatch + isolated Keychain slots for Official Direct API vs Custom Endpoint.
+// 2. Honest per-window availability (`hasFiveHourData` / `hasWeeklyData`) — NEVER copies 5H into missing weekly
+//    and NEVER fabricates 5H rolling windows from billing spend or cumulative balances!
+// 3. Real sampling timestamps (`sampledAt`) and absolute reset timestamps (`resetAt` / `weeklyResetAt`) with
+//    automatic staleness detection (> 15 min -> `.stale`) so stopped relays never look "just synced".
+// 4. Strict Custom Endpoint payload validation — HTTP 200 `{}` fails cleanly instead of showing fake 100%.
 
 public struct KIWIBridgeResponseDTO: Codable, Sendable {
     public struct ItemDTO: Codable, Sendable {
         public var platform: String
         public var planLabel: String?
-        public var usedValue: Double
-        public var totalLimit: Double
+        public var usedValue: Double?
+        public var totalLimit: Double?
         public var weeklyUsedValue: Double?
         public var weeklyTotalLimit: Double?
         public var unit: String?
         public var resetInSeconds: Int?
         public var weeklyResetInSeconds: Int?
+        public var resetAt: Double?
+        public var weeklyResetAt: Double?
+        public var sampledAt: Double?
+        public var metricKind: String?
         public var secondaryLabel: String?
     }
+    public var sampledAt: Double?
     public var accounts: [ItemDTO]
 }
 
 /// Optional End-to-End Encrypted Envelope (AES-256-GCM + HKDF-SHA256)
-/// Compatible with `Scripts/kiwi_quota_bridge.py --e2e-key <PASSPHRASE>`!
 private struct KIWIEncryptedEnvelopeDTO: Decodable {
     let encrypted: Bool
     let alg: String
@@ -36,13 +42,17 @@ private struct KIWIEncryptedEnvelopeDTO: Decodable {
 }
 
 public enum QuotaMonitorService {
+    /// Relay payloads older than 15 minutes are flagged as `.stale`.
+    private static let staleThresholdSeconds: TimeInterval = 15 * 60
 
     /// Refreshes all enabled accounts via Secure Remote Relay / LAN Bridge and per-platform real APIs.
     public static func refreshAccounts(
         existing: [AIQuotaAccount],
         bridgeURLString: String
     ) async -> [AIQuotaAccount] {
-        KeychainVault.migrateAllLegacySecrets()
+        let knownKeys = existing.flatMap { [$0.id.uuidString, "custom." + $0.id.uuidString] }
+        KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
+
         var updated = rollExpiredWindows(accounts: existing)
         let now = Date()
 
@@ -61,8 +71,8 @@ public enum QuotaMonitorService {
                         var created = AIQuotaAccount(
                             platform: platform,
                             planLabel: item.planLabel ?? "Remote Sync",
-                            usedValue: item.usedValue,
-                            totalLimit: max(0.01, item.totalLimit),
+                            usedValue: item.usedValue ?? 100,
+                            totalLimit: max(0.01, item.totalLimit ?? 100),
                             unit: item.unit ?? "%",
                             connectionMode: .lanBridge,
                             syncState: .live,
@@ -70,11 +80,11 @@ public enum QuotaMonitorService {
                             secondaryLabel: item.secondaryLabel ?? "Live Relay",
                             lastSyncedAt: now
                         )
-                        applyBridgeItem(item, to: &created, now: now, isRemote: isRemote)
+                        applyBridgeItem(item, rootSampledAt: bridgeDTO.sampledAt, to: &created, now: now, isRemote: isRemote)
                         updated.append(created)
                     } else {
                         for idx in matchingIndices where updated[idx].connectionMode == .lanBridge {
-                            applyBridgeItem(item, to: &updated[idx], now: now, isRemote: isRemote)
+                            applyBridgeItem(item, rootSampledAt: bridgeDTO.sampledAt, to: &updated[idx], now: now, isRemote: isRemote)
                         }
                     }
                 }
@@ -100,17 +110,17 @@ public enum QuotaMonitorService {
     ) async -> (AIQuotaAccount, Int) {
         let start = CFAbsoluteTimeGetCurrent()
         var copy = account
-        let token = KeychainVault.loadToken(for: account.id).trimmingCharacters(in: .whitespacesAndNewlines)
         let customEndpoint = account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBridge = bridgeURLString.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Dispatch strictly according to the user's currently selected connectionMode
-        // so stale `endpointURL` values NEVER intercept official `.directAPI` tokens!
+        // Dispatch STRICTLY according to user's selected `connectionMode` with isolated Keychain slots!
         switch account.connectionMode {
         case .lanBridge:
             guard !trimmedBridge.isEmpty else {
                 if copy.syncState != .manual {
                     copy.syncState = .unconfigured
+                    copy.hasFiveHourData = false
+                    copy.hasWeeklyData = false
                     copy.lastSyncMessage = "请配置 HTTPS 远程中继 / gist://<ID> 或局域网 Bridge"
                 }
                 return (copy, elapsedMs(from: start))
@@ -120,7 +130,7 @@ public enum QuotaMonitorService {
             switch relayResult {
             case .success(let dto):
                 if let matched = dto.accounts.first(where: { $0.platform == account.platform.rawValue }) {
-                    applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
+                    applyBridgeItem(matched, rootSampledAt: dto.sampledAt, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
                 } else {
                     copy.syncState = .error
                     copy.lastSyncMessage = "中继连通正常，但返回中未包含 \(account.platform.displayName)"
@@ -142,18 +152,33 @@ public enum QuotaMonitorService {
                 copy.lastSyncMessage = "安全拦截：公网环境必须使用 HTTPS 加密连接"
                 return (copy, elapsedMs(from: start))
             }
-            if let custom = await fetchCustomQuotaJSON(url: url, bearer: token) {
-                copy.usedValue = custom.fiveHourUsed
-                copy.totalLimit = max(0.01, custom.fiveHourLimit)
-                copy.weeklyUsedValue = custom.weeklyUsed
-                copy.weeklyTotalLimit = max(0.01, custom.weeklyLimit)
+            // Uses dedicated custom-endpoint credential slot — NEVER reads the official Direct API token!
+            let customBearer = KeychainVault.loadCustomEndpointToken(for: account.id).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let custom = await fetchCustomQuotaJSON(url: url, bearer: customBearer) {
+                if let u5 = custom.fiveHourUsed, let l5 = custom.fiveHourLimit {
+                    copy.usedValue = u5
+                    copy.totalLimit = l5
+                    copy.hasFiveHourData = true
+                } else {
+                    copy.hasFiveHourData = false
+                }
+                if let uw = custom.weeklyUsed, let lw = custom.weeklyLimit {
+                    copy.weeklyUsedValue = uw
+                    copy.weeklyTotalLimit = lw
+                    copy.hasWeeklyData = true
+                } else {
+                    copy.hasWeeklyData = false
+                }
+                copy.metricKind = .rollingWindow
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
                 copy.lastSyncMessage = "自定义 HTTPS 接口同步成功 (\(elapsedMs(from: start))ms)"
                 return (copy, elapsedMs(from: start))
             } else {
                 copy.syncState = .error
-                copy.lastSyncMessage = "自定义接口请求或解析失败"
+                copy.hasFiveHourData = false
+                copy.hasWeeklyData = false
+                copy.lastSyncMessage = "自定义接口请求失败或返回缺少有效用量/上限字段"
                 return (copy, elapsedMs(from: start))
             }
 
@@ -164,11 +189,14 @@ public enum QuotaMonitorService {
             break
         }
 
-        // Direct Official Cloud HTTPS APIs (Works on 5G anywhere!)
+        // Direct Official Cloud HTTPS APIs (Uses dedicated Official API Token slot!)
+        let token = KeychainVault.loadToken(for: account.id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else {
             if copy.syncState != .manual {
                 copy.syncState = .unconfigured
-                copy.lastSyncMessage = "未填写 API Key / OAuth Token"
+                copy.hasFiveHourData = false
+                copy.hasWeeklyData = false
+                copy.lastSyncMessage = "未填写官方 API Key / OAuth Token"
             }
             return (copy, elapsedMs(from: start))
         }
@@ -176,10 +204,21 @@ public enum QuotaMonitorService {
         switch account.platform {
         case .claudeCode:
             if let res = await fetchClaudeOAuthUsage(token: token) {
-                copy.usedValue = res.fiveHourPct
-                copy.totalLimit = 100
-                copy.weeklyUsedValue = res.sevenDayPct
-                copy.weeklyTotalLimit = 100
+                copy.metricKind = .rollingWindow
+                if let u5 = res.fiveHourPct {
+                    copy.usedValue = u5
+                    copy.totalLimit = 100
+                    copy.hasFiveHourData = true
+                } else {
+                    copy.hasFiveHourData = false
+                }
+                if let u7 = res.sevenDayPct {
+                    copy.weeklyUsedValue = u7
+                    copy.weeklyTotalLimit = 100
+                    copy.hasWeeklyData = true
+                } else {
+                    copy.hasWeeklyData = false
+                }
                 if let r5 = res.fiveHourReset { copy.resetDate = r5 }
                 if let r7 = res.sevenDayReset { copy.weeklyResetDate = r7 }
                 copy.unit = "%"
@@ -193,21 +232,37 @@ public enum QuotaMonitorService {
 
         case .codex:
             if token.hasPrefix("sk-") {
-                if let res = await fetchOpenAIOrgUsage(apiKey: token, fiveHourCap: copy.totalLimit, weeklyCap: copy.weeklyTotalLimit) {
-                    copy.usedValue = res.fiveHourUsed
-                    copy.weeklyUsedValue = res.weeklyUsed
+                // OpenAI Organization Costs API reports 7-day billing spend (NOT a 5H rolling window!)
+                if let res = await fetchOpenAIOrgUsage(apiKey: token, weeklyCap: copy.weeklyTotalLimit) {
+                    copy.metricKind = .billingSpend
+                    copy.hasFiveHourData = false
+                    copy.hasWeeklyData = true
+                    copy.weeklyUsedValue = min(copy.weeklyTotalLimit, res.weeklyUsed)
+                    copy.unit = "$"
+                    copy.secondaryLabel = String(format: "7D 账单 $%.2f", res.weeklyUsed)
                     copy.syncState = .live
                     copy.lastSyncedAt = Date()
-                    copy.lastSyncMessage = "OpenAI Costs API 直连同步成功 (\(elapsedMs(from: start))ms)"
+                    copy.lastSyncMessage = String(format: "OpenAI 7日账单同步成功 ($%.2f · 无 5H 滚动窗口)", res.weeklyUsed)
                 } else {
                     copy.syncState = .error
-                    copy.lastSyncMessage = "OpenAI Organization API 请求失败"
+                    copy.lastSyncMessage = "OpenAI Organization Costs API 请求失败"
                 }
             } else if let res = await fetchCodexWhamUsage(accessToken: token) {
-                copy.usedValue = res.fiveHourPct
-                copy.totalLimit = 100
-                copy.weeklyUsedValue = res.weeklyPct
-                copy.weeklyTotalLimit = 100
+                copy.metricKind = .rollingWindow
+                if let p5 = res.fiveHourPct {
+                    copy.usedValue = p5
+                    copy.totalLimit = 100
+                    copy.hasFiveHourData = true
+                } else {
+                    copy.hasFiveHourData = false
+                }
+                if let p7 = res.weeklyPct {
+                    copy.weeklyUsedValue = p7
+                    copy.weeklyTotalLimit = 100
+                    copy.hasWeeklyData = true
+                } else {
+                    copy.hasWeeklyData = false
+                }
                 if let r5 = res.fiveHourReset { copy.resetDate = r5 }
                 if let r7 = res.weeklyReset { copy.weeklyResetDate = r7 }
                 copy.unit = "%"
@@ -220,46 +275,56 @@ public enum QuotaMonitorService {
             }
 
         case .cursor:
+            // Cursor API reports monthly request pool (NOT a 5H rolling window)
             if let res = await fetchCursorUsage(sessionOrBearer: token) {
-                copy.usedValue = res.used
-                copy.totalLimit = max(1, res.limit)
+                copy.metricKind = .accountBalance
+                copy.hasFiveHourData = false
+                copy.hasWeeklyData = true
                 copy.weeklyUsedValue = res.used
                 copy.weeklyTotalLimit = max(1, res.limit)
+                copy.unit = "req"
+                copy.secondaryLabel = "月度 \(Int(res.used))/\(Int(res.limit))"
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = "Cursor Usage 直连同步 (\(Int(res.used))/\(Int(res.limit)))"
+                copy.lastSyncMessage = "Cursor 月度请求同步 (\(Int(res.used))/\(Int(res.limit)))"
             } else {
                 copy.syncState = .error
                 copy.lastSyncMessage = "Cursor Session Token 无效或已过期"
             }
 
         case .openRouter:
+            // OpenRouter API reports cumulative credit usage vs total limit (NOT a 5H rolling window)
             if let res = await fetchOpenRouterCredits(apiKey: token) {
-                copy.usedValue = res.used5H
-                copy.totalLimit = max(0.01, res.limit)
+                copy.metricKind = .accountBalance
+                copy.hasFiveHourData = false
+                copy.hasWeeklyData = true
                 copy.weeklyUsedValue = res.totalUsed
                 copy.weeklyTotalLimit = max(0.01, res.limit)
                 copy.unit = "$"
+                copy.secondaryLabel = String(format: "累计 $%.2f/$%.2f", res.totalUsed, res.limit)
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = String(format: "OpenRouter 已用 $%.2f / 总额 $%.2f", res.totalUsed, res.limit)
+                copy.lastSyncMessage = String(format: "OpenRouter 累计已用 $%.2f / 总额 $%.2f", res.totalUsed, res.limit)
             } else {
                 copy.syncState = .error
                 copy.lastSyncMessage = "OpenRouter API Key 校验失败"
             }
 
         case .deepSeek:
+            // DeepSeek API reports account balance (NOT a 5H rolling window)
             if let bal = await fetchDeepSeekBalance(apiKey: token) {
                 let cap = max(bal.balance, copy.weeklyTotalLimit)
                 let used = max(0, cap - bal.balance)
-                copy.usedValue = used
-                copy.totalLimit = cap
+                copy.metricKind = .accountBalance
+                copy.hasFiveHourData = false
+                copy.hasWeeklyData = true
                 copy.weeklyUsedValue = used
-                copy.weeklyTotalLimit = cap
+                copy.weeklyTotalLimit = max(0.01, cap)
                 copy.unit = bal.currency == "USD" ? "$" : "¥"
+                copy.secondaryLabel = String(format: "余额 %.2f %@", bal.balance, bal.currency)
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = String(format: "DeepSeek 实时可用余额 %.2f %@", bal.balance, bal.currency)
+                copy.lastSyncMessage = String(format: "DeepSeek 账户可用余额 %.2f %@", bal.balance, bal.currency)
             } else {
                 copy.syncState = .error
                 copy.lastSyncMessage = "DeepSeek API Key 校验失败"
@@ -271,16 +336,20 @@ public enum QuotaMonitorService {
                     let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
                     if case .success(let dto) = relayResult,
                        let matched = dto.accounts.first(where: { $0.platform == "antigravity" }) {
-                        applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
+                        applyBridgeItem(matched, rootSampledAt: dto.sampledAt, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
                     } else {
+                        copy.hasFiveHourData = false
+                        copy.hasWeeklyData = false
                         copy.syncState = .live
                         copy.lastSyncedAt = Date()
-                        copy.lastSyncMessage = "Gemini API 连通正常（配额窗口建议绑定加密远程中继）"
+                        copy.lastSyncMessage = "Gemini API 连通正常（配额窗口请绑定加密远程中继）"
                     }
                 } else {
+                    copy.hasFiveHourData = false
+                    copy.hasWeeklyData = false
                     copy.syncState = .live
                     copy.lastSyncedAt = Date()
-                    copy.lastSyncMessage = "Gemini API 连通正常（配额窗口建议绑定加密远程中继）"
+                    copy.lastSyncMessage = "Gemini API 连通正常（配额窗口请绑定加密远程中继）"
                 }
             } else {
                 copy.syncState = .error
@@ -294,6 +363,10 @@ public enum QuotaMonitorService {
     public static func rollExpiredWindows(accounts: [AIQuotaAccount], now: Date = Date()) -> [AIQuotaAccount] {
         accounts.map { item in
             var copy = item
+            // Only advance rolling windows for fresh live/manual accounts (do not disguise stale relay timestamps!)
+            guard copy.syncState == .live || copy.syncState == .manual else {
+                return copy
+            }
             while copy.resetDate <= now {
                 copy.resetDate = copy.resetDate.addingTimeInterval(5 * 3600)
             }
@@ -393,7 +466,6 @@ public enum QuotaMonitorService {
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https") else {
             return .failure(.invalidURL)
         }
-        // Security Enforcement: Never send credentials over cleartext HTTP on public non-LAN networks!
         if scheme == "http" && isNonLANHost(url.host ?? "") {
             return .failure(.insecurePublicHTTP)
         }
@@ -415,7 +487,6 @@ public enum QuotaMonitorService {
         return decodeOrDecryptBridgeData(data, passphrase: e2ePassphrase)
     }
 
-    /// Transparently decodes plaintext JSON or decrypts AES-256-GCM (HKDF-SHA256) E2E encrypted payloads!
     private static func decodeOrDecryptBridgeData(_ data: Data, passphrase: String) -> Result<KIWIBridgeResponseDTO, RelayError> {
         if let envelope = try? JSONDecoder().decode(KIWIEncryptedEnvelopeDTO.self, from: data), envelope.encrypted {
             guard !passphrase.isEmpty else {
@@ -455,30 +526,76 @@ public enum QuotaMonitorService {
         max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded()))
     }
 
-    private static func applyBridgeItem(_ item: KIWIBridgeResponseDTO.ItemDTO, to acc: inout AIQuotaAccount, now: Date, isRemote: Bool) {
-        acc.usedValue = item.usedValue
-        acc.totalLimit = max(0.01, item.totalLimit)
-        if let wUsed = item.weeklyUsedValue { acc.weeklyUsedValue = wUsed }
-        if let wLim = item.weeklyTotalLimit { acc.weeklyTotalLimit = max(0.01, wLim) }
+    private static func applyBridgeItem(
+        _ item: KIWIBridgeResponseDTO.ItemDTO,
+        rootSampledAt: Double?,
+        to acc: inout AIQuotaAccount,
+        now: Date,
+        isRemote: Bool
+    ) {
+        let sampledEpoch = item.sampledAt ?? rootSampledAt
+        let sampleDate = sampledEpoch.map { Date(timeIntervalSince1970: $0) } ?? now
+        let ageSeconds = max(0, now.timeIntervalSince(sampleDate))
+        let isStale = (sampledEpoch != nil && ageSeconds > staleThresholdSeconds)
+
+        if let u5 = item.usedValue, let l5 = item.totalLimit, l5 > 0, u5 >= 0 {
+            acc.usedValue = u5
+            acc.totalLimit = l5
+            acc.hasFiveHourData = true
+        } else {
+            acc.hasFiveHourData = false
+        }
+
+        if let wUsed = item.weeklyUsedValue, let wLim = item.weeklyTotalLimit, wLim > 0, wUsed >= 0 {
+            acc.weeklyUsedValue = wUsed
+            acc.weeklyTotalLimit = wLim
+            acc.hasWeeklyData = true
+        } else {
+            acc.hasWeeklyData = false
+        }
+
+        if let rawKind = item.metricKind, let parsedKind = QuotaMetricKind(rawValue: rawKind) {
+            acc.metricKind = parsedKind
+        } else {
+            acc.metricKind = .rollingWindow
+        }
+
         if let label = item.planLabel { acc.planLabel = label }
         if let unit = item.unit { acc.unit = unit }
-        if let sec = item.resetInSeconds {
-            acc.resetDate = now.addingTimeInterval(TimeInterval(max(60, sec)))
+
+        // Prefer absolute epoch reset timestamps; fall back relative to `sampleDate` (NEVER `now`!)
+        if let rAt = item.resetAt {
+            acc.resetDate = Date(timeIntervalSince1970: rAt)
+        } else if let sec = item.resetInSeconds {
+            acc.resetDate = sampleDate.addingTimeInterval(TimeInterval(max(60, sec)))
         }
-        if let wSec = item.weeklyResetInSeconds {
-            acc.weeklyResetDate = now.addingTimeInterval(TimeInterval(max(300, wSec)))
+        if let wAt = item.weeklyResetAt {
+            acc.weeklyResetDate = Date(timeIntervalSince1970: wAt)
+        } else if let wSec = item.weeklyResetInSeconds {
+            acc.weeklyResetDate = sampleDate.addingTimeInterval(TimeInterval(max(300, wSec)))
         }
+
         if let sub = item.secondaryLabel { acc.secondaryLabel = sub }
-        acc.syncState = .live
-        acc.lastSyncedAt = now
-        acc.lastSyncMessage = isRemote ? "已通过加密远程云中继实时同步 (5G 可用)" : "已通过局域网 Bridge 实时同步"
+
+        acc.lastSyncedAt = sampleDate
+        if !acc.hasFiveHourData && !acc.hasWeeklyData {
+            acc.syncState = .error
+            acc.lastSyncMessage = "中继返回缺少有效的用量与上限数据"
+        } else if isStale {
+            let mins = max(1, Int((ageSeconds / 60.0).rounded()))
+            acc.syncState = .stale
+            acc.lastSyncMessage = "中继数据已过期（上次采样于 \(mins) 分钟前）"
+        } else {
+            acc.syncState = .live
+            acc.lastSyncMessage = isRemote ? "已通过加密远程云中继实时同步 (5G 可用)" : "已通过局域网 Bridge 实时同步"
+        }
     }
 
     // MARK: - Direct Cloud Provider APIs
 
     private static func fetchClaudeOAuthUsage(
         token: String
-    ) async -> (fiveHourPct: Double, sevenDayPct: Double, fiveHourReset: Date?, sevenDayReset: Date?)? {
+    ) async -> (fiveHourPct: Double?, sevenDayPct: Double?, fiveHourReset: Date?, sevenDayReset: Date?)? {
         guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 7.0
@@ -509,16 +626,20 @@ public enum QuotaMonitorService {
             return iso.date(from: raw) ?? isoFallback.date(from: raw)
         }
 
-        let u5 = parsed.five_hour?.utilization ?? 0
-        let u7 = parsed.seven_day?.utilization ?? u5
-        let pct5 = u5 <= 1.0 && u5 > 0 && parsed.five_hour?.resets_at == nil ? u5 * 100.0 : u5
-        let pct7 = u7 <= 1.0 && u7 > 0 && parsed.seven_day?.resets_at == nil ? u7 * 100.0 : u7
+        let normalize: (ClaudeUsageResp.Window?) -> Double? = { win in
+            guard let raw = win?.utilization else { return nil }
+            return (raw <= 1.0 && raw > 0 && win?.resets_at == nil) ? raw * 100.0 : raw
+        }
+
+        let pct5 = normalize(parsed.five_hour)
+        let pct7 = normalize(parsed.seven_day)
+        guard pct5 != nil || pct7 != nil else { return nil }
         return (pct5, pct7, parseDate(parsed.five_hour?.resets_at), parseDate(parsed.seven_day?.resets_at))
     }
 
     private static func fetchCodexWhamUsage(
         accessToken: String
-    ) async -> (fiveHourPct: Double, weeklyPct: Double, fiveHourReset: Date?, weeklyReset: Date?)? {
+    ) async -> (fiveHourPct: Double?, weeklyPct: Double?, fiveHourReset: Date?, weeklyReset: Date?)? {
         guard let url = URL(string: "https://chatgpt.com/backend-api/wham/usage") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 7.0
@@ -544,8 +665,9 @@ public enum QuotaMonitorService {
             return nil
         }
 
-        let p5 = rl.primary_window?.used_percent ?? 0
-        let p7 = rl.secondary_window?.used_percent ?? p5
+        let p5 = rl.primary_window?.used_percent
+        let p7 = rl.secondary_window?.used_percent
+        guard p5 != nil || p7 != nil else { return nil }
         let r5 = rl.primary_window?.reset_at.map { Date(timeIntervalSince1970: $0) }
         let r7 = rl.secondary_window?.reset_at.map { Date(timeIntervalSince1970: $0) }
         return (p5, p7, r5, r7)
@@ -553,9 +675,8 @@ public enum QuotaMonitorService {
 
     private static func fetchOpenAIOrgUsage(
         apiKey: String,
-        fiveHourCap: Double,
         weeklyCap: Double
-    ) async -> (fiveHourUsed: Double, weeklyUsed: Double)? {
+    ) async -> (weeklyUsed: Double, cap: Double)? {
         let now = Int(Date().timeIntervalSince1970)
         let sevenDaysAgo = now - 7 * 86400
         guard let url = URL(string: "https://api.openai.com/v1/organization/costs?start_time=\(sevenDaysAgo)&bucket_width=1d") else {
@@ -585,16 +706,10 @@ public enum QuotaMonitorService {
         }
 
         var weekSpend = 0.0
-        var todaySpend = 0.0
         for b in buckets {
-            let bucketSum = (b.results ?? []).compactMap { $0.amount?.value }.reduce(0, +)
-            weekSpend += bucketSum
-            if let st = b.start_time, now - st <= 86400 {
-                todaySpend = bucketSum
-            }
+            weekSpend += (b.results ?? []).compactMap { $0.amount?.value }.reduce(0, +)
         }
-        let est5H = min(fiveHourCap, todaySpend * 0.45)
-        return (est5H, min(weeklyCap, weekSpend))
+        return (weekSpend, max(0.01, weeklyCap))
     }
 
     private static func fetchCursorUsage(sessionOrBearer: String) async -> (used: Double, limit: Double)? {
@@ -627,7 +742,7 @@ public enum QuotaMonitorService {
         return nil
     }
 
-    private static func fetchOpenRouterCredits(apiKey: String) async -> (used5H: Double, totalUsed: Double, limit: Double)? {
+    private static func fetchOpenRouterCredits(apiKey: String) async -> (totalUsed: Double, limit: Double)? {
         if let creditsURL = URL(string: "https://openrouter.ai/api/v1/credits") {
             var req = URLRequest(url: creditsURL)
             req.timeoutInterval = 6.0
@@ -645,7 +760,7 @@ public enum QuotaMonitorService {
                let parsed = try? JSONDecoder().decode(CreditsResp.self, from: data),
                let totalCredits = parsed.data.total_credits, totalCredits > 0 {
                 let used = parsed.data.total_usage ?? 0
-                return (used, used, totalCredits)
+                return (used, totalCredits)
             }
         }
 
@@ -663,12 +778,12 @@ public enum QuotaMonitorService {
         }
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let parsed = try? JSONDecoder().decode(KeyResp.self, from: data) else {
+              let parsed = try? JSONDecoder().decode(KeyResp.self, from: data),
+              let used = parsed.data.usage else {
             return nil
         }
-        let used = parsed.data.usage ?? 0
         let limit = parsed.data.limit ?? max(used, 20.0)
-        return (used, used, limit)
+        return (used, limit)
     }
 
     private static func fetchDeepSeekBalance(apiKey: String) async -> (balance: Double, currency: String)? {
@@ -713,7 +828,7 @@ public enum QuotaMonitorService {
     private static func fetchCustomQuotaJSON(
         url: URL,
         bearer: String
-    ) async -> (fiveHourUsed: Double, fiveHourLimit: Double, weeklyUsed: Double, weeklyLimit: Double)? {
+    ) async -> (fiveHourUsed: Double?, fiveHourLimit: Double?, weeklyUsed: Double?, weeklyLimit: Double?)? {
         var req = URLRequest(url: url)
         req.timeoutInterval = 6.0
         if !bearer.isEmpty {
@@ -725,16 +840,34 @@ public enum QuotaMonitorService {
             return nil
         }
 
-        let num: (String, Double) -> Double = { key, fallback in
-            if let d = json[key] as? Double { return d }
-            if let i = json[key] as? Int { return Double(i) }
-            return fallback
+        let optNum: ([String]) -> Double? = { keys in
+            for key in keys {
+                if let val = json[key] {
+                    if let d = val as? Double { return d }
+                    if let i = val as? Int { return Double(i) }
+                }
+            }
+            return nil
         }
 
-        let u5 = num("fiveHourUsed", num("usedValue", num("used", 0)))
-        let l5 = num("fiveHourLimit", num("totalLimit", num("limit", 100)))
-        let uw = num("weeklyUsed", num("weeklyUsedValue", u5))
-        let lw = num("weeklyLimit", num("weeklyTotalLimit", l5))
-        return (u5, l5, uw, lw)
+        let u5 = optNum(["fiveHourUsed", "usedValue", "used"])
+        let l5 = optNum(["fiveHourLimit", "totalLimit", "limit"])
+        let uw = optNum(["weeklyUsed", "weeklyUsedValue"])
+        let lw = optNum(["weeklyLimit", "weeklyTotalLimit"])
+
+        let valid5H = (u5 != nil && l5 != nil && l5! > 0 && u5! >= 0)
+        let validWK = (uw != nil && lw != nil && lw! > 0 && uw! >= 0)
+
+        // Strictly reject empty `{}` or incomplete payloads — never fabricate 0/100 full quota!
+        guard valid5H || validWK else {
+            return nil
+        }
+
+        return (
+            valid5H ? u5 : nil,
+            valid5H ? l5 : nil,
+            validWK ? uw : nil,
+            validWK ? lw : nil
+        )
     }
 }

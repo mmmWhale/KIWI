@@ -35,22 +35,36 @@ struct KIWIApp: App {
 
     @MainActor
     private func refreshAllData() async {
-        store.telemetry = SystemTelemetryService.shared.sampleNow()
+        let initialWeather = store.weather
+        let initialAccounts = store.quotaAccounts
+        let bridgeURL = store.quotaBridgeURL
+        let initialEvents = store.calendarEvents
+
+        let telemetry = SystemTelemetryService.shared.sampleNow()
+        store.telemetry = telemetry
+
         let quotas = await QuotaMonitorService.refreshAccounts(
-            existing: store.quotaAccounts,
-            bridgeURLString: store.quotaBridgeURL
+            existing: initialAccounts,
+            bridgeURLString: bridgeURL
         )
         let weather = await WeatherService.fetchWeather(
-            cityName: store.weather.cityName,
-            latitude: store.weather.latitude,
-            longitude: store.weather.longitude,
-            fallback: store.weather
+            cityName: initialWeather.cityName,
+            latitude: initialWeather.latitude,
+            longitude: initialWeather.longitude,
+            fallback: initialWeather
         )
-        let events = await CalendarService.fetchUpcomingSystemEvents(fallback: store.calendarEvents)
+        let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
 
-        store.quotaAccounts = quotas
-        store.weather = weather
-        store.calendarEvents = events
+        // Persist latest user state first, then merge freshly sampled runtime metrics without clobbering edits!
+        KIWIStore.persistSnapshot(store.currentSnapshot())
+        let merged = KIWIStore.mergeAndPersistRuntimeData(
+            telemetry: telemetry,
+            refreshedQuotas: quotas,
+            weather: weather,
+            weatherRequestedCity: initialWeather.cityName,
+            calendarEvents: events
+        )
+        store.applySnapshotFromDisk(merged)
         store.saveAndReloadWidgets()
     }
 }

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-KIWI GitHub Atomic Sync Utility (VCS Manifest + .gitignore Enforced)
-====================================================================
-Pushes ONLY version-controlled KIWI files to https://github.com/mmmWhale/KIWI (main)
-using GitHub's Git Data REST API (Blobs -> Tree -> Commit -> Ref).
+KIWI GitHub Atomic Sync Utility (VCS Manifest + .gitignore + Safe `base_tree` Drift Guard)
+==========================================================================================
+Pushes ONLY changed/added version-controlled KIWI files to https://github.com/mmmWhale/KIWI (main)
+using GitHub's Git Data REST API with `base_tree` incremental updates so an outdated local copy
+CANNOT accidentally delete files added on the remote branch.
 
-File Selection Policy (Defense-in-Depth):
-  1. Primary: Reads `git ls-files -z` when a `.git` repository and `git` CLI exist,
-     ensuring untracked local files (`.env`, `secrets.plist`, etc.) are never included.
-  2. Fallback: Uses the explicit `VERSIONED_MANIFEST` allowlist when running in a
-     standalone archive without `.git` / `git` CLI (never blind `rglob("*")`).
-  3. Filter: Evaluates `.gitignore` rules (including directory, glob, and `!` negation
-     patterns) plus a hard secret-filename/token guard before uploading any blob.
+Safety Guarantees:
+  1. File Selection: Uses `git ls-files -z` when `.git` + `git` CLI exist; otherwise uses the
+     explicit `VERSIONED_MANIFEST` allowlist (never blind `rglob("*")`).
+  2. Ignore & Secret Guard: Enforces `.gitignore` rules + hardcoded token regex rejection.
+  3. Safe `base_tree` & Drift Guard: Fetches the remote parent commit's tree, computes exact
+     Git blob SHA-1 locally, uploads ONLY modified/added files via `base_tree`, and REFUSES
+     to delete any remote-only file unless explicitly confirmed via `--allow-delete <path>`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import argparse
 import base64
 import concurrent.futures
 import fnmatch
+import hashlib
 import json
 import re
 import shutil
@@ -32,7 +34,6 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 
-# Explicit version-controlled repository manifest used when `.git` / `git ls-files` is unavailable.
 VERSIONED_MANIFEST: tuple[str, ...] = (
     ".gitignore",
     "README.md",
@@ -80,8 +81,12 @@ _PAT_PREFIX = "".join(["github", "_pat_"])
 SECRET_TOKEN_REGEX = re.compile(rf"({_PAT_PREFIX}[A-Za-z0-9_]{{20,}}|ghp_[A-Za-z0-9]{{20,}}|sk-ant-[A-Za-z0-9_-]{{16,}})")
 
 
+def git_blob_sha1(data: bytes) -> str:
+    header = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(header + data).hexdigest()
+
+
 def load_gitignore_rules(workspace: Path) -> list[tuple[bool, bool, bool, str]]:
-    """Returns list of (negated, dir_only, anchored, pattern) tuples parsed from .gitignore."""
     gi_path = workspace / ".gitignore"
     if not gi_path.exists():
         return []
@@ -104,7 +109,6 @@ def load_gitignore_rules(workspace: Path) -> list[tuple[bool, bool, bool, str]]:
 
 
 def is_ignored_by_gitignore(rel_posix: str, rules: list[tuple[bool, bool, bool, str]]) -> bool:
-    """Evaluates standard .gitignore rules against a relative POSIX file path."""
     parts = rel_posix.split("/")
     basename = parts[-1]
     if ".git" in parts or "__pycache__" in parts:
@@ -129,7 +133,6 @@ def is_ignored_by_gitignore(rel_posix: str, rules: list[tuple[bool, bool, bool, 
 
 
 def collect_publish_files(workspace: Path = WORKSPACE) -> list[Path]:
-    """Selects publishable files strictly from Git index (or VERSIONED_MANIFEST) filtered by .gitignore."""
     rules = load_gitignore_rules(workspace)
     candidates: list[Path] = []
 
@@ -164,6 +167,35 @@ def collect_publish_files(workspace: Path = WORKSPACE) -> list[Path]:
     return selected
 
 
+def plan_incremental_tree_changes(
+    workspace: Path,
+    local_files: list[Path],
+    remote_blobs: dict[str, str],
+    allowed_deletes: set[str] | None = None,
+) -> tuple[list[Path], list[str], list[str]]:
+    """
+    Computes incremental diff against remote tree:
+      - to_upload: local files whose Git blob SHA-1 differs from remote (or are new)
+      - confirmed_deletes: remote-only paths explicitly allowed in `allowed_deletes`
+      - unexpected_remote_only: remote-only paths NOT allowed to be deleted (drift guard!)
+    """
+    allowed = allowed_deletes or set()
+    local_rel_set: set[str] = set()
+    to_upload: list[Path] = []
+
+    for fp in local_files:
+        rel = fp.relative_to(workspace).as_posix()
+        local_rel_set.add(rel)
+        local_sha = git_blob_sha1(fp.read_bytes())
+        if remote_blobs.get(rel) != local_sha:
+            to_upload.append(fp)
+
+    remote_only = sorted(p for p in remote_blobs if p not in local_rel_set)
+    confirmed_deletes = [p for p in remote_only if p in allowed]
+    unexpected_remote_only = [p for p in remote_only if p not in allowed]
+    return to_upload, confirmed_deletes, unexpected_remote_only
+
+
 def gh_api(method: str, path: str, token: str, payload: dict | None = None) -> tuple[int, dict]:
     url = f"https://api.github.com{path}"
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -193,14 +225,16 @@ def gh_api(method: str, path: str, token: str, payload: dict | None = None) -> t
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Push KIWI workspace to GitHub via REST API")
+    parser = argparse.ArgumentParser(description="Push KIWI workspace incrementally to GitHub via REST API (`base_tree`)")
     parser.add_argument("--owner", default="mmmWhale", help="GitHub owner (default: mmmWhale)")
     parser.add_argument("--repo", default="KIWI", help="GitHub repo (default: KIWI)")
     parser.add_argument("--branch", default="main", help="Branch name (default: main)")
     parser.add_argument("--token", required=True, help="GitHub PAT with Contents: Read and write")
+    parser.add_argument("--expected-parent", default="", help="Optional expected remote HEAD commit SHA to guard against concurrent remote updates")
+    parser.add_argument("--allow-delete", action="append", default=[], help="Explicitly confirm deletion of a remote-only file path (repeatable)")
     parser.add_argument(
         "--message",
-        default="fix: keychain dictionary syntax & shared keychain migration, strict connectionMode dispatch, 0% weekly usage bug, LAN bridge default bind, and VCS manifest gitignore sync",
+        default="fix: complete P1/P2 audit sweep (explicit shared Keychain migration, isolated tokens, atomic runtime merge, Swift 6 isolation, quota/calendar/weather accuracy, LAN auth, Worker hardening, base_tree sync)",
         help="Git commit message",
     )
     args = parser.parse_args()
@@ -212,15 +246,59 @@ def main() -> None:
         print(f"ERROR reading branch {args.branch} ({st}): {ref}", file=sys.stderr)
         sys.exit(1)
     parent_sha = ref["object"]["sha"]
+    if args.expected_parent and not parent_sha.startswith(args.expected_parent):
+        print(f"ABORT: remote HEAD is {parent_sha}, expected {args.expected_parent}. Pull/reconcile first.", file=sys.stderr)
+        sys.exit(1)
 
-    print(f"Uploading {len(files)} version-controlled files to {args.owner}/{args.repo}@{args.branch}...")
+    cm_code, cm_resp = gh_api("GET", f"/repos/{args.owner}/{args.repo}/git/commits/{parent_sha}", args.token)
+    if cm_code != 200:
+        print(f"ERROR reading parent commit {parent_sha} ({cm_code}): {cm_resp}", file=sys.stderr)
+        sys.exit(1)
+    parent_tree_sha = cm_resp["tree"]["sha"]
+
+    tr_code, tr_resp = gh_api("GET", f"/repos/{args.owner}/{args.repo}/git/trees/{parent_tree_sha}?recursive=1", args.token)
+    if tr_code != 200:
+        print(f"ERROR reading parent tree {parent_tree_sha} ({tr_code}): {tr_resp}", file=sys.stderr)
+        sys.exit(1)
+    if tr_resp.get("truncated"):
+        print("ABORT: remote tree listing was truncated; refusing to construct incremental diff safely.", file=sys.stderr)
+        sys.exit(1)
+
+    remote_blobs = {
+        entry["path"]: entry["sha"]
+        for entry in tr_resp.get("tree", [])
+        if entry.get("type") == "blob"
+    }
+
+    to_upload, confirmed_deletes, unexpected_remote_only = plan_incremental_tree_changes(
+        WORKSPACE,
+        files,
+        remote_blobs,
+        allowed_deletes=set(args.allow_delete),
+    )
+
+    if unexpected_remote_only:
+        print("ABORT: Remote branch contains files absent from local publish set (would be deleted):", file=sys.stderr)
+        for p in unexpected_remote_only:
+            print(f"  - {p}", file=sys.stderr)
+        print("Pull/sync remote changes first, or pass --allow-delete <path> for intentional deletions.", file=sys.stderr)
+        sys.exit(1)
+
+    if not to_upload and not confirmed_deletes:
+        print(f"Up-to-date! No file changes relative to {args.owner}/{args.repo}@{args.branch} ({parent_sha[:7]}).")
+        return
+
+    print(
+        f"Syncing {len(to_upload)} changed/new file(s) and {len(confirmed_deletes)} explicit deletion(s) "
+        f"on top of base_tree {parent_tree_sha[:7]} ({args.owner}/{args.repo}@{args.branch})..."
+    )
 
     def upload_blob(fp: Path) -> dict:
         rel = fp.relative_to(WORKSPACE).as_posix()
         b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
         code, resp = gh_api("POST", f"/repos/{args.owner}/{args.repo}/git/blobs", args.token, {"content": b64, "encoding": "base64"})
         if code != 201:
-            raise RuntimeError(f"403/Error uploading {rel} ({code}): {resp.get('message', resp)} (Check PAT 'Contents: Read and write' permission)")
+            raise RuntimeError(f"Error uploading {rel} ({code}): {resp.get('message', resp)}")
         return {
             "path": rel,
             "mode": "100755" if rel.endswith(".py") else "100644",
@@ -229,9 +307,22 @@ def main() -> None:
         }
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        tree_entries = sorted(pool.map(upload_blob, files), key=lambda x: x["path"])
+        delta_entries = sorted(pool.map(upload_blob, to_upload), key=lambda x: x["path"])
 
-    t_code, t_resp = gh_api("POST", f"/repos/{args.owner}/{args.repo}/git/trees", args.token, {"tree": tree_entries})
+    for del_path in confirmed_deletes:
+        delta_entries.append({
+            "path": del_path,
+            "mode": "100644",
+            "type": "blob",
+            "sha": None,
+        })
+
+    t_code, t_resp = gh_api(
+        "POST",
+        f"/repos/{args.owner}/{args.repo}/git/trees",
+        args.token,
+        {"base_tree": parent_tree_sha, "tree": delta_entries},
+    )
     if t_code != 201:
         raise RuntimeError(f"Tree creation failed ({t_code}): {t_resp}")
 
@@ -257,7 +348,7 @@ def main() -> None:
     if u_code != 200:
         raise RuntimeError(f"Branch ref update failed ({u_code}): {u_resp}")
 
-    print(f"Done! Pushed {len(tree_entries)} files -> https://github.com/{args.owner}/{args.repo}/commit/{c_resp['sha']}")
+    print(f"Done! Committed {len(delta_entries)} delta entry(s) -> https://github.com/{args.owner}/{args.repo}/commit/{c_resp['sha']}")
 
 
 if __name__ == "__main__":

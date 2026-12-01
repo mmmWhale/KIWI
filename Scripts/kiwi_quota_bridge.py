@@ -7,6 +7,16 @@ Reads REAL local AI CLI credentials & session logs on your computer:
   2. OpenAI Codex (`~/.codex/auth.json` -> chatgpt.com/backend-api/wham/usage)
   3. Google Antigravity (`~/.gemini/antigravity/brain` -> real 5H/7D transcript steps)
 
+Security Guarantees:
+  - Non-loopback bindings (default `0.0.0.0`) ALWAYS require Bearer authentication:
+    if `--auth-token` is omitted, a strong random pairing token is auto-generated
+    and printed on startup.
+  - Persistent override writes (`POST /api/v1/quota`) are DISABLED by default
+    (read-only HTTP 403) unless `--enable-write` is explicitly specified.
+  - Missing upstream windows are reported as `null` (NEVER copied from 5H usage),
+    and every payload carries `sampledAt` + absolute `resetAt` / `weeklyResetAt`
+    epoch timestamps so stale relays are accurately detected on iOS.
+
 Secure Non-LAN (5G / Remote) Modes:
   A) Zero-Port Private GitHub Gist Sync (Recommended — Zero Open Ports!):
        python Scripts/kiwi_quota_bridge.py \\
@@ -24,7 +34,7 @@ Secure Non-LAN (5G / Remote) Modes:
          --e2e-key <YOUR_PASSPHRASE>
        cloudflared tunnel --url http://127.0.0.1:8765
 
-  C) Local Wi-Fi LAN Mode:
+  C) Local Wi-Fi LAN Mode (Auto-generates Pairing Bearer Token):
        python Scripts/kiwi_quota_bridge.py --port 8765
 """
 
@@ -50,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 STATE_OVERRIDE_PATH = Path(__file__).with_name("kiwi_quota_state.json")
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def _http_json(
@@ -84,14 +95,14 @@ def _opt_float(val: Any) -> float | None:
         return None
 
 
-def _iso_to_remaining_sec(iso_str: str | None, default_sec: int) -> int:
-    if not iso_str:
-        return default_sec
+def _iso_to_epoch(iso_str: str | None) -> int | None:
+    if not iso_str or not isinstance(iso_str, str):
+        return None
     try:
         dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        return max(60, int(dt.timestamp() - time.time()))
+        return int(dt.timestamp())
     except Exception:
-        return default_sec
+        return None
 
 
 def _hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int = 32) -> bytes:
@@ -133,6 +144,17 @@ def encrypt_envelope(payload_dict: dict[str, Any], passphrase: str) -> dict[str,
     }
 
 
+def resolve_runtime_security(host: str, auth_token: str, enable_write: bool) -> tuple[str, bool, bool]:
+    """Enforces Bearer authentication on non-loopback bindings and read-only default."""
+    is_loopback = host in LOOPBACK_HOSTS
+    effective_token = auth_token.strip()
+    auto_generated = False
+    if not is_loopback and not effective_token:
+        effective_token = secrets.token_urlsafe(24)
+        auto_generated = True
+    return effective_token, auto_generated, bool(enable_write)
+
+
 def fetch_real_claude_quota() -> dict[str, Any] | None:
     cred_path = Path.home() / ".claude" / ".credentials.json"
     token = os.environ.get("CLAUDE_OAUTH_TOKEN", "")
@@ -152,28 +174,36 @@ def fetch_real_claude_quota() -> dict[str, Any] | None:
             "Authorization": f"Bearer {token}",
             "anthropic-beta": "oauth-2025-04-20",
             "Accept": "application/json",
-            "User-Agent": "KIWI-Quota-Bridge/2.1",
+            "User-Agent": "KIWI-Quota-Bridge/2.2",
         },
     )
     if code < 200 or code >= 300 or not data:
         return None
 
+    now = int(time.time())
     fh = data.get("five_hour") if isinstance(data.get("five_hour"), dict) else {}
     sd = data.get("seven_day") if isinstance(data.get("seven_day"), dict) else {}
-    u5_raw = _opt_float(fh.get("utilization"))
-    u7_raw = _opt_float(sd.get("utilization"))
-    u5 = u5_raw if u5_raw is not None else 0.0
-    u7 = u7_raw if u7_raw is not None else u5
+    u5 = _opt_float(fh.get("utilization"))
+    u7 = _opt_float(sd.get("utilization"))
+    if u5 is None and u7 is None:
+        return None
+
+    r5_epoch = _iso_to_epoch(fh.get("resets_at"))
+    r7_epoch = _iso_to_epoch(sd.get("resets_at"))
     return {
         "platform": "claudeCode",
         "planLabel": "Claude OAuth Live",
-        "usedValue": round(u5, 1),
-        "totalLimit": 100.0,
-        "weeklyUsedValue": round(u7, 1),
-        "weeklyTotalLimit": 100.0,
+        "usedValue": round(u5, 1) if u5 is not None else None,
+        "totalLimit": 100.0 if u5 is not None else None,
+        "weeklyUsedValue": round(u7, 1) if u7 is not None else None,
+        "weeklyTotalLimit": 100.0 if u7 is not None else None,
         "unit": "%",
-        "resetInSeconds": _iso_to_remaining_sec(fh.get("resets_at"), 18000),
-        "weeklyResetInSeconds": _iso_to_remaining_sec(sd.get("resets_at"), 604800),
+        "sampledAt": now,
+        "resetAt": r5_epoch,
+        "weeklyResetAt": r7_epoch,
+        "resetInSeconds": max(60, r5_epoch - now) if r5_epoch is not None else None,
+        "weeklyResetInSeconds": max(300, r7_epoch - now) if r7_epoch is not None else None,
+        "metricKind": "rollingWindow",
         "secondaryLabel": "Live OAuth API",
     }
 
@@ -195,34 +225,37 @@ def fetch_real_codex_quota() -> dict[str, Any] | None:
             {
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/json",
-                "User-Agent": "KIWI-Quota-Bridge/2.1",
+                "User-Agent": "KIWI-Quota-Bridge/2.2",
             },
         )
         if 200 <= code < 300 and data and isinstance(data.get("rate_limit"), dict):
+            now = int(time.time())
             rl = data["rate_limit"]
             pw = rl.get("primary_window") if isinstance(rl.get("primary_window"), dict) else {}
             sw = rl.get("secondary_window") if isinstance(rl.get("secondary_window"), dict) else {}
-            u5_raw = _opt_float(pw.get("used_percent"))
-            u7_raw = _opt_float(sw.get("used_percent"))
-            u5 = u5_raw if u5_raw is not None else 0.0
-            u7 = u7_raw if u7_raw is not None else u5
-            now = time.time()
-            pw_reset = _opt_float(pw.get("reset_at"))
-            sw_reset = _opt_float(sw.get("reset_at"))
-            r5 = max(60, int((pw_reset if pw_reset is not None else (now + 18000)) - now))
-            r7 = max(300, int((sw_reset if sw_reset is not None else (now + 604800)) - now))
-            return {
-                "platform": "codex",
-                "planLabel": data.get("plan_type", "Codex Live"),
-                "usedValue": round(u5, 1),
-                "totalLimit": 100.0,
-                "weeklyUsedValue": round(u7, 1),
-                "weeklyTotalLimit": 100.0,
-                "unit": "%",
-                "resetInSeconds": r5,
-                "weeklyResetInSeconds": r7,
-                "secondaryLabel": "wham/usage Live",
-            }
+            u5 = _opt_float(pw.get("used_percent"))
+            u7 = _opt_float(sw.get("used_percent"))
+            if u5 is not None or u7 is not None:
+                pw_reset = _opt_float(pw.get("reset_at"))
+                sw_reset = _opt_float(sw.get("reset_at"))
+                r5_epoch = int(pw_reset) if pw_reset is not None else None
+                r7_epoch = int(sw_reset) if sw_reset is not None else None
+                return {
+                    "platform": "codex",
+                    "planLabel": data.get("plan_type", "Codex Live"),
+                    "usedValue": round(u5, 1) if u5 is not None else None,
+                    "totalLimit": 100.0 if u5 is not None else None,
+                    "weeklyUsedValue": round(u7, 1) if u7 is not None else None,
+                    "weeklyTotalLimit": 100.0 if u7 is not None else None,
+                    "unit": "%",
+                    "sampledAt": now,
+                    "resetAt": r5_epoch,
+                    "weeklyResetAt": r7_epoch,
+                    "resetInSeconds": max(60, r5_epoch - now) if r5_epoch is not None else None,
+                    "weeklyResetInSeconds": max(300, r7_epoch - now) if r7_epoch is not None else None,
+                    "metricKind": "rollingWindow",
+                    "secondaryLabel": "wham/usage Live",
+                }
 
     codex_sessions = Path.home() / ".codex" / "sessions"
     if not codex_sessions.exists():
@@ -243,6 +276,7 @@ def fetch_real_codex_quota() -> dict[str, Any] | None:
         except OSError:
             continue
 
+    now_i = int(now)
     cap_5h = float(os.environ.get("KIWI_CODEX_5H_CAP", "300"))
     cap_7d = float(os.environ.get("KIWI_CODEX_7D_CAP", "1800"))
     return {
@@ -253,8 +287,12 @@ def fetch_real_codex_quota() -> dict[str, Any] | None:
         "weeklyUsedValue": round(min(100.0, (turns_7d / max(1.0, cap_7d)) * 100.0), 1),
         "weeklyTotalLimit": 100.0,
         "unit": "%",
+        "sampledAt": now_i,
+        "resetAt": now_i + 18000,
+        "weeklyResetAt": now_i + 604800,
         "resetInSeconds": 18000,
         "weeklyResetInSeconds": 604800,
+        "metricKind": "rollingWindow",
         "secondaryLabel": f"5H {turns_5h} events",
     }
 
@@ -284,6 +322,7 @@ def fetch_real_antigravity_quota(cap_5h: int = 1200, cap_7d: int = 6000) -> dict
         except OSError:
             continue
 
+    now_i = int(now)
     return {
         "platform": "antigravity",
         "planLabel": "Antigravity Live",
@@ -292,13 +331,18 @@ def fetch_real_antigravity_quota(cap_5h: int = 1200, cap_7d: int = 6000) -> dict
         "weeklyUsedValue": round(min(100.0, (steps_7d / max(1, cap_7d)) * 100.0), 1),
         "weeklyTotalLimit": 100.0,
         "unit": "%",
+        "sampledAt": now_i,
+        "resetAt": now_i + 18000,
+        "weeklyResetAt": now_i + 604800,
         "resetInSeconds": 18000,
         "weeklyResetInSeconds": 604800,
+        "metricKind": "rollingWindow",
         "secondaryLabel": f"5H:{steps_5h} · 7D:{steps_7d} steps",
     }
 
 
 def build_quota_payload(agy_5h_cap: int, agy_7d_cap: int, e2e_key: str = "") -> dict[str, Any]:
+    now_i = int(time.time())
     accounts_by_platform: dict[str, dict[str, Any]] = {}
     for item in (
         fetch_real_antigravity_quota(agy_5h_cap, agy_7d_cap),
@@ -312,12 +356,15 @@ def build_quota_payload(agy_5h_cap: int, agy_7d_cap: int, e2e_key: str = "") -> 
         try:
             saved = json.loads(STATE_OVERRIDE_PATH.read_text(encoding="utf-8"))
             for override in saved.get("accounts", []):
-                if "platform" in override:
+                if isinstance(override, dict) and "platform" in override:
                     accounts_by_platform[override["platform"]] = override
         except Exception:
             pass
 
-    raw_payload = {"accounts": list(accounts_by_platform.values())}
+    raw_payload = {
+        "sampledAt": now_i,
+        "accounts": list(accounts_by_platform.values()),
+    }
     if e2e_key:
         return encrypt_envelope(raw_payload, e2e_key)
     return raw_payload
@@ -331,7 +378,7 @@ def push_to_private_gist(gist_id: str, gist_token: str, payload: dict[str, Any])
             "Authorization": f"Bearer {gist_token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "KIWI-Quota-Bridge/2.1",
+            "User-Agent": "KIWI-Quota-Bridge/2.2",
         },
         payload={
             "files": {
@@ -345,7 +392,7 @@ def push_to_private_gist(gist_id: str, gist_token: str, payload: dict[str, Any])
 
 
 def push_to_remote_worker(worker_url: str, auth_token: str, payload: dict[str, Any]) -> bool:
-    headers = {"User-Agent": "KIWI-Quota-Bridge/2.1"}
+    headers = {"User-Agent": "KIWI-Quota-Bridge/2.2"}
     if auth_token:
         headers["Authorization"] = f"Bearer {auth_token}"
     code, _ = _http_json("PUT", worker_url, headers, payload=payload)
@@ -357,6 +404,7 @@ class QuotaBridgeHandler(BaseHTTPRequestHandler):
     agy_7d_cap = 6000
     auth_token = ""
     e2e_key = ""
+    enable_write = False
 
     def _is_authorized(self) -> bool:
         if not self.auth_token:
@@ -375,7 +423,7 @@ class QuotaBridgeHandler(BaseHTTPRequestHandler):
             self.wfile.write(b'{"error":"Unauthorized"}')
             return
 
-        if self.path.startswith("/api/v1/quota") or self.path == "/":
+        if self.path == "/api/v1/quota" or self.path == "/":
             payload_obj = build_quota_payload(self.agy_5h_cap, self.agy_7d_cap, self.e2e_key)
             payload = json.dumps(payload_obj, ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(200)
@@ -389,15 +437,29 @@ class QuotaBridgeHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_POST(self) -> None:
+        if not self.enable_write:
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"error":"Write endpoint disabled (start with --enable-write to allow overrides)"}')
+            return
         if not self._is_authorized():
             self.send_response(401)
+            self.send_header("Content-Type", "application/json")
             self.end_headers()
+            self.wfile.write(b'{"error":"Unauthorized"}')
             return
-        if self.path.startswith("/api/v1/quota"):
+        if self.path == "/api/v1/quota":
             length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length).decode("utf-8")
+            if length <= 0 or length > 65536:
+                self.send_response(413 if length > 65536 else 400)
+                self.end_headers()
+                return
+            raw = self.rfile.read(length).decode("utf-8", errors="strict")
             try:
                 parsed = json.loads(raw)
+                if not isinstance(parsed, dict) or not isinstance(parsed.get("accounts"), list):
+                    raise ValueError("Payload must be a JSON object containing an 'accounts' array")
                 STATE_OVERRIDE_PATH.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -405,6 +467,7 @@ class QuotaBridgeHandler(BaseHTTPRequestHandler):
                 self.wfile.write(b'{"ok":true}')
             except Exception as exc:
                 self.send_response(400)
+                self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(json.dumps({"error": str(exc)}).encode("utf-8"))
         else:
@@ -426,9 +489,10 @@ def detect_lan_ip() -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="KIWI Real AI Quota Bridge & Secure Remote Relay")
-    parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0 for iPhone Wi-Fi LAN; use 127.0.0.1 for local tunnel only)")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0 for LAN with auto-generated Bearer token; use 127.0.0.1 for local tunnel)")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--auth-token", default="", help="Require Authorization: Bearer <token> for HTTP server / Worker push")
+    parser.add_argument("--auth-token", default="", help="Bearer token (auto-generated automatically when binding to non-loopback hosts if omitted)")
+    parser.add_argument("--enable-write", action="store_true", help="Explicitly enable authenticated POST /api/v1/quota local override writes (disabled by default)")
     parser.add_argument("--e2e-key", default="", help="Optional AES-256-GCM E2E passphrase (matches KIWI iOS CryptoKit)")
     parser.add_argument("--gist-id", default="", help="Private GitHub Gist ID for zero-port non-LAN 5G sync")
     parser.add_argument("--gist-token", default="", help="GitHub PAT with gist scope only")
@@ -438,12 +502,16 @@ def main() -> None:
     parser.add_argument("--agy-7d-cap", type=int, default=6000)
     args = parser.parse_args()
 
+    effective_token, auto_generated, allow_write = resolve_runtime_security(
+        args.host, args.auth_token, args.enable_write
+    )
+
     QuotaBridgeHandler.agy_5h_cap = args.agy_5h_cap
     QuotaBridgeHandler.agy_7d_cap = args.agy_7d_cap
-    QuotaBridgeHandler.auth_token = args.auth_token
+    QuotaBridgeHandler.auth_token = effective_token
     QuotaBridgeHandler.e2e_key = args.e2e_key
+    QuotaBridgeHandler.enable_write = allow_write
 
-    # Background Cloud Relay Push Thread (Works over 5G with ZERO open inbound ports on PC!)
     if (args.gist_id and args.gist_token) or args.push_url:
         def relay_loop() -> None:
             while True:
@@ -461,9 +529,9 @@ def main() -> None:
 
         threading.Thread(target=relay_loop, daemon=True).start()
 
-    is_loopback_only = args.host in ("127.0.0.1", "localhost", "::1")
+    is_loopback_only = args.host in LOOPBACK_HOSTS
     display_host = args.host if is_loopback_only else (detect_lan_ip() if args.host in ("0.0.0.0", "::", "") else args.host)
-    print("=" * 64)
+    print("=" * 68)
     print("  KIWI Real AI Quota Bridge & Secure Remote Relay Running!")
     if args.gist_id:
         print(f"  Non-LAN 5G Gist URL : gist://{args.gist_id}")
@@ -473,9 +541,13 @@ def main() -> None:
         print(f"  Local Loopback URL  : http://{display_host}:{args.port}/api/v1/quota (127.0.0.1 only)")
     else:
         print(f"  Local LAN Bridge URL: http://{display_host}:{args.port}/api/v1/quota (listening on {args.host}:{args.port})")
-    print(f"  Bearer Auth         : {'ENABLED' if args.auth_token else 'OFF (localhost/LAN only)'}")
+    if auto_generated:
+        print(f"  Pairing Bearer Token: {effective_token}  (auto-generated; paste into KIWI)")
+    else:
+        print(f"  Bearer Auth         : {'ENABLED' if effective_token else 'OFF (loopback only)'}")
+    print(f"  POST Write Override : {'ENABLED' if allow_write else 'DISABLED (read-only)'}")
     print(f"  AES-256-GCM E2E     : {'ENABLED' if args.e2e_key else 'OFF'}")
-    print("=" * 64)
+    print("=" * 68)
 
     server = HTTPServer((args.host, args.port), QuotaBridgeHandler)
     try:

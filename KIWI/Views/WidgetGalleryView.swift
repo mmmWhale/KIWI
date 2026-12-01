@@ -401,7 +401,9 @@ struct WeatherQuickEditorSheet: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(store.weather.cityName)
                                 .font(.headline)
-                            Text("\(store.weather.condition.labelCN) · \(store.weather.temperature)°C (最高 \(store.weather.highTemp)° / 最低 \(store.weather.lowTemp)°)")
+                            Text(store.weather.hasValidReading
+                                 ? "\(store.weather.condition.labelCN) · \(store.weather.temperature)°C (最高 \(store.weather.highTemp)° / 最低 \(store.weather.lowTemp)°)"
+                                 : "离线 · 暂无该地区实况天气")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -490,10 +492,28 @@ struct WeatherQuickEditorSheet: View {
     private func selectCity(_ preset: WeatherCityPreset) {
         Task { @MainActor in
             isFetchingWeather = true
-            // Optimistically switch city immediately so UI NEVER gets stuck on old city!
-            store.weather.cityName = preset.name
-            store.weather.latitude = preset.latitude
-            store.weather.longitude = preset.longitude
+            // Show this city's own cached weather if available, otherwise honest offline placeholder (NEVER another city's temp!)
+            if let cached = WeatherService.cachedWeather(cityName: preset.name, latitude: preset.latitude, longitude: preset.longitude) {
+                store.weather = cached
+            } else {
+                store.weather = WeatherSnapshot(
+                    cityName: preset.name,
+                    latitude: preset.latitude,
+                    longitude: preset.longitude,
+                    temperature: 0,
+                    highTemp: 0,
+                    lowTemp: 0,
+                    feelsLike: 0,
+                    humidity: 0,
+                    uvIndex: 0,
+                    windSpeedKph: 0,
+                    aqi: 0,
+                    condition: .cloudy,
+                    hourly: [],
+                    hasValidReading: false,
+                    updatedAt: Date()
+                )
+            }
             store.saveAndReloadWidgets()
 
             let fresh = await WeatherService.fetchWeather(
@@ -504,7 +524,9 @@ struct WeatherQuickEditorSheet: View {
             )
             store.weather = fresh
             store.saveAndReloadWidgets()
-            statusText = "已切换至 \(fresh.cityName) · \(fresh.temperature)°C (\(fresh.condition.labelCN))"
+            statusText = fresh.hasValidReading
+                ? "已切换至 \(fresh.cityName) · \(fresh.temperature)°C (\(fresh.condition.labelCN))"
+                : "已切换至 \(fresh.cityName)（网络离线，暂无该地区实况）"
             isFetchingWeather = false
         }
     }

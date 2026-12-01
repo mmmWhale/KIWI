@@ -38,12 +38,14 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
     }
 }
 
-// MARK: - Shared Persistence Store (App Group + Deep-Link URL Quota Receiver)
+// MARK: - Shared Persistence Store (App Group + Atomic Field-Level Runtime Merge + Swift 6 @MainActor)
 
+@MainActor
 public final class KIWIStore: ObservableObject {
-    public static let appGroupID = "group.com.kiwi.widgets"
+    nonisolated public static let appGroupID = "group.com.kiwi.widgets"
     // Bumped to v2 so legacy hardcoded fake demo numbers are cleanly replaced with honest unconfigured/live states
-    private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
+    nonisolated private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
+    nonisolated private static let snapshotLock = NSLock()
 
     @Published public var theme: KIWIThemeConfiguration
     @Published public var quotaAccounts: [AIQuotaAccount]
@@ -57,8 +59,9 @@ public final class KIWIStore: ObservableObject {
     public static let shared = KIWIStore()
 
     public init() {
-        KeychainVault.migrateAllLegacySecrets()
         let initial = Self.loadSnapshot()
+        let knownKeys = initial.quotaAccounts.flatMap { [$0.id.uuidString, "custom." + $0.id.uuidString] }
+        KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
         self.theme = initial.theme
         self.quotaAccounts = initial.quotaAccounts
         self.quotaBridgeURL = initial.quotaBridgeURL
@@ -69,11 +72,17 @@ public final class KIWIStore: ObservableObject {
         self.folders = initial.folders
     }
 
-    public static var sharedDefaults: UserDefaults {
+    nonisolated public static var sharedDefaults: UserDefaults {
         UserDefaults(suiteName: appGroupID) ?? .standard
     }
 
-    public static func loadSnapshot() -> KIWIDashboardSnapshot {
+    nonisolated public static func loadSnapshot() -> KIWIDashboardSnapshot {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        return loadSnapshotLocked()
+    }
+
+    nonisolated private static func loadSnapshotLocked() -> KIWIDashboardSnapshot {
         let defaults = sharedDefaults
         if let data = defaults.data(forKey: snapshotKey),
            let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: data) {
@@ -99,6 +108,18 @@ public final class KIWIStore: ObservableObject {
         )
     }
 
+    /// Synchronizes main-app in-memory store with a newly merged snapshot (e.g. after `RefreshKIWIWidgetsIntent`).
+    public func applySnapshotFromDisk(_ snapshot: KIWIDashboardSnapshot) {
+        self.theme = snapshot.theme
+        self.quotaAccounts = snapshot.quotaAccounts
+        self.quotaBridgeURL = snapshot.quotaBridgeURL
+        self.countdowns = snapshot.countdowns
+        self.telemetry = snapshot.telemetry
+        self.weather = snapshot.weather
+        self.calendarEvents = snapshot.calendarEvents
+        self.folders = snapshot.folders
+    }
+
     public func saveAndReloadWidgets() {
         let snap = currentSnapshot()
         Self.persistSnapshot(snap)
@@ -107,10 +128,79 @@ public final class KIWIStore: ObservableObject {
         #endif
     }
 
-    public static func persistSnapshot(_ snapshot: KIWIDashboardSnapshot) {
+    nonisolated public static func persistSnapshot(_ snapshot: KIWIDashboardSnapshot) {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+        persistSnapshotLocked(snapshot)
+    }
+
+    nonisolated private static func persistSnapshotLocked(_ snapshot: KIWIDashboardSnapshot) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         sharedDefaults.set(data, forKey: snapshotKey)
         UserDefaults.standard.set(data, forKey: snapshotKey)
+    }
+
+    /// Atomically re-reads the latest user-configured snapshot from disk and merges ONLY freshly sampled
+    /// runtime fields (telemetry, quota metrics, weather, calendar) so background widget/intent refreshes
+    /// NEVER overwrite concurrent user edits to theme, folders, countdowns, or account settings!
+    @discardableResult
+    nonisolated public static func mergeAndPersistRuntimeData(
+        telemetry: TelemetrySnapshot? = nil,
+        refreshedQuotas: [AIQuotaAccount]? = nil,
+        weather: WeatherSnapshot? = nil,
+        weatherRequestedCity: String? = nil,
+        calendarEvents: [CalendarEventSummary]? = nil
+    ) -> KIWIDashboardSnapshot {
+        snapshotLock.lock()
+        defer { snapshotLock.unlock() }
+
+        var latest = loadSnapshotLocked()
+
+        if let telemetry {
+            latest.telemetry = telemetry
+        }
+
+        if let refreshedQuotas {
+            let refreshedByID = Dictionary(refreshedQuotas.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            for idx in latest.quotaAccounts.indices {
+                let current = latest.quotaAccounts[idx]
+                // Never clobber manual calibration or an account whose connectionMode changed mid-flight!
+                guard current.connectionMode != .manualOrPush,
+                      let fresh = refreshedByID[current.id],
+                      fresh.connectionMode == current.connectionMode else {
+                    continue
+                }
+                latest.quotaAccounts[idx].planLabel = fresh.planLabel
+                latest.quotaAccounts[idx].usedValue = fresh.usedValue
+                latest.quotaAccounts[idx].totalLimit = fresh.totalLimit
+                latest.quotaAccounts[idx].unit = fresh.unit
+                latest.quotaAccounts[idx].resetDate = fresh.resetDate
+                latest.quotaAccounts[idx].weeklyUsedValue = fresh.weeklyUsedValue
+                latest.quotaAccounts[idx].weeklyTotalLimit = fresh.weeklyTotalLimit
+                latest.quotaAccounts[idx].weeklyResetDate = fresh.weeklyResetDate
+                latest.quotaAccounts[idx].hasFiveHourData = fresh.hasFiveHourData
+                latest.quotaAccounts[idx].hasWeeklyData = fresh.hasWeeklyData
+                latest.quotaAccounts[idx].metricKind = fresh.metricKind
+                latest.quotaAccounts[idx].syncState = fresh.syncState
+                latest.quotaAccounts[idx].lastSyncMessage = fresh.lastSyncMessage
+                latest.quotaAccounts[idx].secondaryLabel = fresh.secondaryLabel
+                latest.quotaAccounts[idx].lastSyncedAt = fresh.lastSyncedAt
+            }
+        }
+
+        if let weather {
+            // Only apply weather if user did not switch to a different city while the fetch was in-flight
+            if weatherRequestedCity == nil || latest.weather.cityName == weatherRequestedCity {
+                latest.weather = weather
+            }
+        }
+
+        if let calendarEvents {
+            latest.calendarEvents = calendarEvents
+        }
+
+        persistSnapshotLocked(latest)
+        return latest
     }
 
     /// Supports real external quota updates via iOS Shortcuts / CLI URL scheme:
@@ -143,15 +233,20 @@ public final class KIWIStore: ObservableObject {
             if let r5 = rem5H {
                 quotaAccounts[idx].totalLimit = 100
                 quotaAccounts[idx].usedValue = max(0, min(100, 100 - r5))
+                quotaAccounts[idx].hasFiveHourData = true
             } else if let u5 = used5H {
                 quotaAccounts[idx].usedValue = u5
+                quotaAccounts[idx].hasFiveHourData = true
             }
             if let rw = remWK {
                 quotaAccounts[idx].weeklyTotalLimit = 100
                 quotaAccounts[idx].weeklyUsedValue = max(0, min(100, 100 - rw))
+                quotaAccounts[idx].hasWeeklyData = true
             } else if let uw = usedWK {
                 quotaAccounts[idx].weeklyUsedValue = uw
+                quotaAccounts[idx].hasWeeklyData = true
             }
+            quotaAccounts[idx].metricKind = .rollingWindow
             quotaAccounts[idx].syncState = .live
             quotaAccounts[idx].lastSyncedAt = Date()
             quotaAccounts[idx].lastSyncMessage = "已通过 URL Scheme 实时推送更新"
@@ -161,7 +256,7 @@ public final class KIWIStore: ObservableObject {
 
     // MARK: - Honest Default Snapshot (Zero Fake Quota Numbers!)
 
-    public static func defaultSnapshot(now: Date = Date()) -> KIWIDashboardSnapshot {
+    nonisolated public static func defaultSnapshot(now: Date = Date()) -> KIWIDashboardSnapshot {
         let cal = Calendar.current
         let nextYear = cal.component(.year, from: now) + 1
         let newYearDate = cal.date(from: DateComponents(year: nextYear, month: 1, day: 1)) ?? now.addingTimeInterval(86400 * 32)
@@ -237,7 +332,7 @@ public final class KIWIStore: ObservableObject {
 
     // MARK: - 48 Local iOS App Schemes (Matched with Info.plist LSApplicationQueriesSchemes for On-Device Install Detection!)
 
-    public static let presetAppLibrary: [LauncherAppItem] = [
+    nonisolated public static let presetAppLibrary: [LauncherAppItem] = [
         // 系统原生
         LauncherAppItem(name: "微信", urlScheme: "weixin://", bundleIdentifier: "com.tencent.xin", symbolName: "message.fill", tintHex: "#22C55E", category: "社交生活"),
         LauncherAppItem(name: "支付宝", urlScheme: "alipay://", bundleIdentifier: "com.alipay.iphoneclient", symbolName: "creditcard.fill", tintHex: "#3B82F6", category: "社交生活"),

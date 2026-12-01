@@ -185,15 +185,18 @@ public struct SinglePlatformQuotaView: View {
     public var body: some View {
         let dot: CGFloat = dotOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize)
         let gap: CGFloat = gapOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap)
+        let exactHeight = CGFloat(KIWIDesignTokens.matrixRows) * dot + CGFloat(KIWIDesignTokens.matrixRows - 1) * gap
+        let activeDisplayColor: Color = account.hasAnyDisplayData ? dotColor : Color.white.opacity(0.42)
+        let activeGlowIntensity: Double = account.hasAnyDisplayData ? theme.dotGlowIntensity : 0.15
 
         VStack(alignment: .leading, spacing: rowSpacing) {
-            // Top Row: Platform Name (Left) | `WK xx%` or `WK --%` when unconfigured (Right)
+            // Top Row: Platform Name (Left) | `WK/7D/BAL xx%` (Right)
             HStack(alignment: .firstTextBaseline) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Circle()
-                        .fill(account.hasRealData ? theme.accent.primaryColor : Color.white.opacity(0.28))
+                        .fill(account.syncState == .live || account.syncState == .manual ? theme.accent.primaryColor : Color.white.opacity(0.28))
                         .frame(width: 5.5, height: 5.5)
-                        .shadow(color: account.hasRealData ? theme.accent.primaryColor.opacity(0.65) : .clear, radius: 3.5)
+                        .shadow(color: account.syncState == .live ? theme.accent.primaryColor.opacity(0.65) : .clear, radius: 3.5)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.bottom] - 2 }
 
                     Text(account.platform.displayName)
@@ -207,14 +210,14 @@ public struct SinglePlatformQuotaView: View {
                 Spacer(minLength: 8)
 
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("WK")
+                    Text(account.syncState == .stale ? "OLD" : account.metricKind.secondaryHeaderCode)
                         .font(KIWIDesignTokens.cardTrailingValueFont)
                         .foregroundStyle(.white.opacity(0.46))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                     Text(account.weeklyDisplayString)
                         .font(KIWIDesignTokens.cardTrailingValueFont)
-                        .foregroundStyle(Color.white.opacity(account.hasRealData ? 0.92 : 0.48))
+                        .foregroundStyle(Color.white.opacity(account.hasValidWeekly ? 0.92 : 0.48))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -222,17 +225,70 @@ public struct SinglePlatformQuotaView: View {
 
             Spacer(minLength: 0)
 
-            // Main 7-Row Matrix Band: Left half = 5H (`78%` or `--%` if unconfigured), Right half = 50% centerline matrix!
-            CenterlineMatrixBand(
-                leftText: account.fiveHourDisplayString,
-                rightFraction: account.weeklyRemainingFraction,
-                dotSize: dot,
-                dotSpacing: gap,
-                activeColor: account.hasRealData ? dotColor : .white.opacity(0.42),
-                glowColor: glowTint,
-                glowIntensity: account.hasRealData ? theme.dotGlowIntensity : 0.15,
-                useDotMatrixDigits: theme.useDotMatrixDigits
-            )
+            // Main Visualization Band: Respects `theme.chartMode` (.progressBar / .ring / .hybrid)!
+            switch theme.chartMode {
+            case .ring:
+                HStack(alignment: .center, spacing: 10) {
+                    DotMatrixText(
+                        account.primaryDisplayString,
+                        dotSize: dot,
+                        dotSpacing: gap,
+                        activeColor: activeDisplayColor,
+                        accentPunctuationColor: nil,
+                        glowColor: glowTint,
+                        glowIntensity: activeGlowIntensity,
+                        inactiveOpacity: 0.08,
+                        enabled: theme.useDotMatrixDigits
+                    )
+                    .fixedSize()
+
+                    Spacer(minLength: 6)
+
+                    KIWIRingGauge(
+                        progress: account.hasValidWeekly ? account.weeklyRemainingFraction : account.primaryRemainingFraction,
+                        theme: theme,
+                        size: max(36, exactHeight + 8),
+                        lineWidth: size == .small ? 4.0 : 5.0,
+                        centerText: account.weeklyDisplayString,
+                        subtitleText: account.metricKind.secondaryHeaderCode
+                    )
+                }
+                .frame(height: max(36, exactHeight + 8))
+
+            case .hybrid:
+                HStack(alignment: .center, spacing: 10) {
+                    KIWIRingGauge(
+                        progress: account.primaryRemainingFraction,
+                        theme: theme,
+                        size: max(34, exactHeight + 4),
+                        lineWidth: 4.0,
+                        centerText: account.primaryDisplayString
+                    )
+
+                    FullSpanWeeklyDotMatrix(
+                        remainingFraction: account.weeklyRemainingFraction,
+                        dotSize: dot,
+                        dotSpacing: gap,
+                        activeColor: activeDisplayColor,
+                        glowColor: glowTint,
+                        glowIntensity: activeGlowIntensity,
+                        inactiveOpacity: 0.14
+                    )
+                }
+                .frame(height: max(34, exactHeight + 4))
+
+            case .progressBar:
+                CenterlineMatrixBand(
+                    leftText: account.primaryDisplayString,
+                    rightFraction: account.weeklyRemainingFraction,
+                    dotSize: dot,
+                    dotSpacing: gap,
+                    activeColor: activeDisplayColor,
+                    glowColor: glowTint,
+                    glowIntensity: activeGlowIntensity,
+                    useDotMatrixDigits: theme.useDotMatrixDigits
+                )
+            }
         }
     }
 }
@@ -370,7 +426,7 @@ public struct QuotaWidgetContentView: View {
     }
 
     public var body: some View {
-        if multiPlatform || size == .large || size == .extraLarge {
+        if multiPlatform {
             MultiPlatformQuotaCardView(accounts: accounts, theme: theme, size: size, now: now)
         } else {
             SinglePlatformQuotaView(account: targetAccount, theme: theme, size: size)
@@ -488,19 +544,19 @@ public struct WeatherMatrixContentView: View {
             KIWIHeaderBadge(
                 title: weather.cityName,
                 theme: theme,
-                trailingLabel: weather.condition.labelCN
+                trailingLabel: weather.hasValidReading ? weather.condition.labelCN : "离线"
             )
 
             Spacer(minLength: 0)
 
             HStack(alignment: .center) {
                 DotMatrixText(
-                    "\(weather.temperature)°",
+                    weather.hasValidReading ? "\(weather.temperature)°" : "--°",
                     dotSize: dot,
                     dotSpacing: gap,
-                    activeColor: .white,
+                    activeColor: weather.hasValidReading ? .white : .white.opacity(0.45),
                     glowColor: theme.accent.primaryColor,
-                    glowIntensity: theme.dotGlowIntensity,
+                    glowIntensity: weather.hasValidReading ? theme.dotGlowIntensity : 0.15,
                     enabled: theme.useDotMatrixDigits
                 )
                 Spacer()

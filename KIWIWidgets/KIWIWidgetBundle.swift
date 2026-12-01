@@ -61,20 +61,31 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: KIWIWidgetStyleIntent, in context: Context) async -> Timeline<KIWITimelineEntry> {
-        var snap = KIWIStore.loadSnapshot()
-        snap.telemetry = SystemTelemetryService.shared.sampleNow()
-        snap.quotaAccounts = await QuotaMonitorService.refreshAccounts(
-            existing: snap.quotaAccounts,
-            bridgeURLString: snap.quotaBridgeURL
+        let initial = KIWIStore.loadSnapshot()
+        let requestedCity = initial.weather.cityName
+
+        let telemetry = SystemTelemetryService.shared.sampleNow()
+        let quotas = await QuotaMonitorService.refreshAccounts(
+            existing: initial.quotaAccounts,
+            bridgeURLString: initial.quotaBridgeURL
         )
-        snap.weather = await WeatherService.fetchWeather(
-            cityName: snap.weather.cityName,
-            latitude: snap.weather.latitude,
-            longitude: snap.weather.longitude,
-            fallback: snap.weather
+        let weather = await WeatherService.fetchWeather(
+            cityName: initial.weather.cityName,
+            latitude: initial.weather.latitude,
+            longitude: initial.weather.longitude,
+            fallback: initial.weather
         )
-        snap.calendarEvents = await CalendarService.fetchUpcomingSystemEvents(fallback: snap.calendarEvents)
-        KIWIStore.persistSnapshot(snap)
+        let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initial.calendarEvents)
+
+        // Merge ONLY sampled runtime data into the LATEST persisted snapshot so concurrent
+        // main-app theme/folder/config edits are NEVER overwritten!
+        let snap = KIWIStore.mergeAndPersistRuntimeData(
+            telemetry: telemetry,
+            refreshedQuotas: quotas,
+            weather: weather,
+            weatherRequestedCity: requestedCity,
+            calendarEvents: events
+        )
 
         let now = Date()
         var entries: [KIWITimelineEntry] = []
@@ -238,8 +249,6 @@ struct KIWIQuotaWidgetEntryView: View {
     var body: some View {
         let size = mapFamilyToSize(family)
         let isMulti = (entry.configuration.quotaLayoutMode == .multiPlatform && size != .small)
-            || size == .large
-            || size == .extraLarge
 
         QuotaWidgetContentView(
             accounts: entry.snapshot.quotaAccounts,

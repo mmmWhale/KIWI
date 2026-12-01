@@ -97,6 +97,7 @@ public enum QuotaConnectionMode: String, Codable, CaseIterable, Identifiable, Se
 public enum QuotaSyncState: String, Codable, Equatable, Sendable {
     case unconfigured = "unconfigured"
     case live = "live"
+    case stale = "stale"
     case error = "error"
     case manual = "manual"
 
@@ -104,8 +105,23 @@ public enum QuotaSyncState: String, Codable, Equatable, Sendable {
         switch self {
         case .unconfigured: return "未接入"
         case .live: return "实时已接入"
+        case .stale: return "数据已过期"
         case .error: return "同步异常"
         case .manual: return "已校准"
+        }
+    }
+}
+
+public enum QuotaMetricKind: String, Codable, Equatable, Hashable, Sendable {
+    case rollingWindow = "rollingWindow"
+    case billingSpend = "billingSpend"
+    case accountBalance = "accountBalance"
+
+    public var secondaryHeaderCode: String {
+        switch self {
+        case .rollingWindow: return "WK"
+        case .billingSpend: return "7D"
+        case .accountBalance: return "BAL"
         }
     }
 }
@@ -121,10 +137,15 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
     public var unit: String
     public var resetDate: Date
 
-    // 7-Day Weekly Pool Quota
+    // 7-Day Weekly Pool / Budget Quota
     public var weeklyUsedValue: Double
     public var weeklyTotalLimit: Double
     public var weeklyResetDate: Date
+
+    // Explicit per-window availability & semantic metric type (prevents fabricating missing/billing windows!)
+    public var hasFiveHourData: Bool
+    public var hasWeeklyData: Bool
+    public var metricKind: QuotaMetricKind
 
     // Real Connection Configuration & Status
     public var connectionMode: QuotaConnectionMode
@@ -148,6 +169,9 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         weeklyUsedValue: Double = 100,
         weeklyTotalLimit: Double = 100,
         weeklyResetDate: Date = Date().addingTimeInterval(7 * 86400),
+        hasFiveHourData: Bool? = nil,
+        hasWeeklyData: Bool? = nil,
+        metricKind: QuotaMetricKind = .rollingWindow,
         connectionMode: QuotaConnectionMode = .directAPI,
         syncState: QuotaSyncState = .unconfigured,
         lastSyncMessage: String = "尚未配置 API 凭证或局域网桥接",
@@ -157,6 +181,7 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         isEnabled: Bool = true,
         lastSyncedAt: Date = Date()
     ) {
+        let defaultHasData = (syncState == .live || syncState == .manual || syncState == .stale)
         self.id = id
         self.platform = platform
         self.planLabel = planLabel
@@ -167,6 +192,9 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         self.weeklyUsedValue = weeklyUsedValue
         self.weeklyTotalLimit = max(weeklyTotalLimit, 0.01)
         self.weeklyResetDate = weeklyResetDate
+        self.hasFiveHourData = hasFiveHourData ?? defaultHasData
+        self.hasWeeklyData = hasWeeklyData ?? defaultHasData
+        self.metricKind = metricKind
         self.connectionMode = connectionMode
         self.syncState = syncState
         self.lastSyncMessage = lastSyncMessage
@@ -181,6 +209,7 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         case id, platform, planLabel
         case usedValue, totalLimit, unit, resetDate
         case weeklyUsedValue, weeklyTotalLimit, weeklyResetDate
+        case hasFiveHourData, hasWeeklyData, metricKind
         case connectionMode, syncState, lastSyncMessage, secondaryLabel
         case endpointURL, apiKeyHint, isEnabled, lastSyncedAt
     }
@@ -199,6 +228,10 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         weeklyResetDate = try c.decodeIfPresent(Date.self, forKey: .weeklyResetDate) ?? Date().addingTimeInterval(7 * 86400)
         connectionMode = try c.decodeIfPresent(QuotaConnectionMode.self, forKey: .connectionMode) ?? .directAPI
         syncState = try c.decodeIfPresent(QuotaSyncState.self, forKey: .syncState) ?? .unconfigured
+        let defaultHasData = (syncState == .live || syncState == .manual || syncState == .stale)
+        hasFiveHourData = try c.decodeIfPresent(Bool.self, forKey: .hasFiveHourData) ?? defaultHasData
+        hasWeeklyData = try c.decodeIfPresent(Bool.self, forKey: .hasWeeklyData) ?? defaultHasData
+        metricKind = try c.decodeIfPresent(QuotaMetricKind.self, forKey: .metricKind) ?? .rollingWindow
         lastSyncMessage = try c.decodeIfPresent(String.self, forKey: .lastSyncMessage) ?? ""
         secondaryLabel = try c.decodeIfPresent(String.self, forKey: .secondaryLabel) ?? ""
         endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
@@ -207,46 +240,77 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? Date()
     }
 
-    /// True only when backed by real synced API/Bridge data or explicit user calibration (never fake preset numbers!)
+    /// True only when backed by real synced API/Bridge data (live or stale) or explicit user calibration
     public var hasRealData: Bool {
-        syncState == .live || syncState == .manual
+        syncState == .live || syncState == .manual || syncState == .stale
+    }
+
+    public var hasValidFiveHour: Bool {
+        hasRealData && hasFiveHourData
+    }
+
+    public var hasValidWeekly: Bool {
+        hasRealData && hasWeeklyData
+    }
+
+    public var hasAnyDisplayData: Bool {
+        hasValidFiveHour || hasValidWeekly
     }
 
     // 5H Computed Properties
     public var usageFraction: Double {
-        guard hasRealData else { return 1.0 }
+        guard hasValidFiveHour else { return 1.0 }
         return min(max(usedValue / max(totalLimit, 0.001), 0.0), 1.0)
     }
     public var remainingFraction: Double {
-        guard hasRealData else { return 0.0 }
+        guard hasValidFiveHour else { return 0.0 }
         return max(0.0, 1.0 - usageFraction)
     }
     public var usagePercentInt: Int {
         Int((usageFraction * 100.0).rounded())
     }
     public var remainingPercentInt: Int {
-        guard hasRealData else { return 0 }
+        guard hasValidFiveHour else { return 0 }
         return max(0, 100 - usagePercentInt)
     }
     public var fiveHourDisplayString: String {
-        hasRealData ? "\(remainingPercentInt)%" : "--%"
+        hasValidFiveHour ? "\(remainingPercentInt)%" : "--%"
     }
 
-    // Weekly Computed Properties
+    // Weekly / Budget Computed Properties
     public var weeklyUsageFraction: Double {
-        guard hasRealData else { return 1.0 }
+        guard hasValidWeekly else { return 1.0 }
         return min(max(weeklyUsedValue / max(weeklyTotalLimit, 0.001), 0.0), 1.0)
     }
     public var weeklyRemainingFraction: Double {
-        guard hasRealData else { return 0.0 }
+        guard hasValidWeekly else { return 0.0 }
         return max(0.0, 1.0 - weeklyUsageFraction)
     }
     public var weeklyRemainingPercentInt: Int {
-        guard hasRealData else { return 0 }
+        guard hasValidWeekly else { return 0 }
         return max(0, 100 - Int((weeklyUsageFraction * 100.0).rounded()))
     }
     public var weeklyDisplayString: String {
-        hasRealData ? "\(weeklyRemainingPercentInt)%" : "--%"
+        hasValidWeekly ? "\(weeklyRemainingPercentInt)%" : "--%"
+    }
+
+    /// Primary headline string: 5H rolling window for `.rollingWindow`; budget/balance remaining for `.billingSpend`/`.accountBalance`
+    public var primaryDisplayString: String {
+        switch metricKind {
+        case .rollingWindow:
+            return fiveHourDisplayString
+        case .billingSpend, .accountBalance:
+            return hasValidFiveHour ? fiveHourDisplayString : weeklyDisplayString
+        }
+    }
+
+    public var primaryRemainingFraction: Double {
+        switch metricKind {
+        case .rollingWindow:
+            return remainingFraction
+        case .billingSpend, .accountBalance:
+            return hasValidFiveHour ? remainingFraction : weeklyRemainingFraction
+        }
     }
 }
 
@@ -408,6 +472,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
     public var aqi: Int
     public var condition: KIWIWeatherCondition
     public var hourly: [HourlyForecastItem]
+    public var hasValidReading: Bool
     public var updatedAt: Date
 
     public init(
@@ -430,6 +495,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
             HourlyForecastItem(hourLabel: "+3H", temperature: 16, condition: .partlyCloudy),
             HourlyForecastItem(hourLabel: "+4H", temperature: 14, condition: .clearNight)
         ],
+        hasValidReading: Bool = true,
         updatedAt: Date = Date()
     ) {
         self.cityName = cityName
@@ -445,7 +511,33 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
         self.aqi = aqi
         self.condition = condition
         self.hourly = hourly
+        self.hasValidReading = hasValidReading
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case cityName, latitude, longitude, temperature, highTemp, lowTemp
+        case feelsLike, humidity, uvIndex, windSpeedKph, aqi, condition
+        case hourly, hasValidReading, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cityName = try c.decodeIfPresent(String.self, forKey: .cityName) ?? "上海"
+        latitude = try c.decodeIfPresent(Double.self, forKey: .latitude) ?? 31.2304
+        longitude = try c.decodeIfPresent(Double.self, forKey: .longitude) ?? 121.4737
+        temperature = try c.decodeIfPresent(Int.self, forKey: .temperature) ?? 18
+        highTemp = try c.decodeIfPresent(Int.self, forKey: .highTemp) ?? 21
+        lowTemp = try c.decodeIfPresent(Int.self, forKey: .lowTemp) ?? 12
+        feelsLike = try c.decodeIfPresent(Int.self, forKey: .feelsLike) ?? 17
+        humidity = try c.decodeIfPresent(Int.self, forKey: .humidity) ?? 54
+        uvIndex = try c.decodeIfPresent(Int.self, forKey: .uvIndex) ?? 4
+        windSpeedKph = try c.decodeIfPresent(Double.self, forKey: .windSpeedKph) ?? 13.5
+        aqi = try c.decodeIfPresent(Int.self, forKey: .aqi) ?? 32
+        condition = try c.decodeIfPresent(KIWIWeatherCondition.self, forKey: .condition) ?? .partlyCloudy
+        hourly = try c.decodeIfPresent([HourlyForecastItem].self, forKey: .hourly) ?? []
+        hasValidReading = try c.decodeIfPresent(Bool.self, forKey: .hasValidReading) ?? true
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }
 

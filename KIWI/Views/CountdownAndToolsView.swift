@@ -40,7 +40,7 @@ struct CountdownAndToolsView: View {
                             if isRefreshingWeather {
                                 ProgressView().scaleEffect(0.8)
                             } else {
-                                Text("\(store.weather.cityName) · \(store.weather.temperature)°C")
+                                Text(store.weather.hasValidReading ? "\(store.weather.cityName) · \(store.weather.temperature)°C" : "\(store.weather.cityName) · --°")
                                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                                     .foregroundStyle(store.theme.accent.primaryColor)
                                     .lineLimit(1)
@@ -279,10 +279,27 @@ struct CountdownAndToolsView: View {
     private func switchToCity(_ preset: WeatherCityPreset) {
         Task { @MainActor in
             isRefreshingWeather = true
-            // Optimistic city update so switching NEVER snaps back to Shanghai if network is slow!
-            store.weather.cityName = preset.name
-            store.weather.latitude = preset.latitude
-            store.weather.longitude = preset.longitude
+            if let cached = WeatherService.cachedWeather(cityName: preset.name, latitude: preset.latitude, longitude: preset.longitude) {
+                store.weather = cached
+            } else {
+                store.weather = WeatherSnapshot(
+                    cityName: preset.name,
+                    latitude: preset.latitude,
+                    longitude: preset.longitude,
+                    temperature: 0,
+                    highTemp: 0,
+                    lowTemp: 0,
+                    feelsLike: 0,
+                    humidity: 0,
+                    uvIndex: 0,
+                    windSpeedKph: 0,
+                    aqi: 0,
+                    condition: .cloudy,
+                    hourly: [],
+                    hasValidReading: false,
+                    updatedAt: Date()
+                )
+            }
             store.saveAndReloadWidgets()
 
             let updated = await WeatherService.fetchWeather(
@@ -293,7 +310,9 @@ struct CountdownAndToolsView: View {
             )
             store.weather = updated
             store.saveAndReloadWidgets()
-            weatherStatusMessage = "已切换至 \(updated.cityName) · \(updated.temperature)°C (\(updated.condition.labelCN))"
+            weatherStatusMessage = updated.hasValidReading
+                ? "已切换至 \(updated.cityName) · \(updated.temperature)°C (\(updated.condition.labelCN))"
+                : "已切换至 \(updated.cityName)（当前离线，暂无实况数据）"
             isRefreshingWeather = false
         }
     }

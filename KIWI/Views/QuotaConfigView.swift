@@ -11,6 +11,8 @@ struct QuotaConfigView: View {
     @State private var showAddPlatformSheet = false
 
     @State private var tokenDrafts: [UUID: String] = [:]
+    @State private var customTokenDrafts: [UUID: String] = [:]
+    @State private var customEndpointHosts: [UUID: String] = [:]
     @State private var relayTokenDraft: String = ""
     @State private var relayE2EKeyDraft: String = ""
 
@@ -41,10 +43,16 @@ struct QuotaConfigView: View {
 
     private func loadExistingSecrets() {
         var map: [UUID: String] = [:]
+        var customMap: [UUID: String] = [:]
+        var hostMap: [UUID: String] = [:]
         for acc in store.quotaAccounts {
             map[acc.id] = KeychainVault.loadToken(for: acc.id)
+            customMap[acc.id] = KeychainVault.loadCustomEndpointToken(for: acc.id)
+            hostMap[acc.id] = URL(string: acc.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() ?? ""
         }
         tokenDrafts = map
+        customTokenDrafts = customMap
+        customEndpointHosts = hostMap
         relayTokenDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayTokenKey)
         relayE2EKeyDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
     }
@@ -310,7 +318,7 @@ struct QuotaConfigView: View {
                 case .customEndpoint:
                     VStack(alignment: .leading, spacing: 8) {
                         TextField(
-                            "自定义 HTTPS 接口 URL（返回 fiveHourUsed / weeklyUsed）",
+                            "自定义 HTTPS 接口 URL（返回 fiveHourUsed / fiveHourLimit / weeklyUsed / weeklyLimit）",
                             text: account.endpointURL
                         )
                         .font(.system(size: 12, design: .monospaced))
@@ -318,14 +326,27 @@ struct QuotaConfigView: View {
                         .autocorrectionDisabled()
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.07)))
+                        .onChange(of: acc.endpointURL) { _, newURL in
+                            let newHost = URL(string: newURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() ?? ""
+                            let prevHost = customEndpointHosts[acc.id] ?? ""
+                            if !prevHost.isEmpty && !newHost.isEmpty && newHost != prevHost {
+                                // Clear custom endpoint token when host changes so an old token is never sent to a new server!
+                                customTokenDrafts[acc.id] = ""
+                                KeychainVault.saveCustomEndpointToken("", for: acc.id)
+                            }
+                            if !newHost.isEmpty {
+                                customEndpointHosts[acc.id] = newHost
+                            }
+                            store.saveAndReloadWidgets()
+                        }
 
                         SecureField(
-                            "可选 Bearer Token（存入 Keychain）",
+                            "独立自定义接口 Bearer Token（与官方 API Key 隔离存储）",
                             text: Binding(
-                                get: { tokenDrafts[acc.id] ?? "" },
+                                get: { customTokenDrafts[acc.id] ?? "" },
                                 set: { newVal in
-                                    tokenDrafts[acc.id] = newVal
-                                    KeychainVault.saveToken(newVal, for: acc.id)
+                                    customTokenDrafts[acc.id] = newVal
+                                    KeychainVault.saveCustomEndpointToken(newVal, for: acc.id)
                                 }
                             )
                         )
@@ -359,6 +380,8 @@ struct QuotaConfigView: View {
                                     set: { remain in
                                         account.wrappedValue.totalLimit = 100
                                         account.wrappedValue.usedValue = max(0, 100 - remain)
+                                        account.wrappedValue.hasFiveHourData = true
+                                        account.wrappedValue.metricKind = .rollingWindow
                                         account.wrappedValue.syncState = .manual
                                         account.wrappedValue.lastSyncMessage = "已手动校准配额"
                                         store.saveAndReloadWidgets()
@@ -386,6 +409,8 @@ struct QuotaConfigView: View {
                                     set: { remain in
                                         account.wrappedValue.weeklyTotalLimit = 100
                                         account.wrappedValue.weeklyUsedValue = max(0, 100 - remain)
+                                        account.wrappedValue.hasWeeklyData = true
+                                        account.wrappedValue.metricKind = .rollingWindow
                                         account.wrappedValue.syncState = .manual
                                         account.wrappedValue.lastSyncMessage = "已手动校准配额"
                                         store.saveAndReloadWidgets()
