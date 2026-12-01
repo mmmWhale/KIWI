@@ -1,43 +1,8 @@
-# Xcode
-xcuserdata/
-*.xcscmblueprint
-*.xccheckout
-build/
+.build-tools/
 DerivedData/
-*.moved-aside
-*.pbxuser
-!default.pbxuser
-*.mode1v3
-!default.mode1v3
-*.mode2v3
-!default.mode2v3
-*.perspectivev3
-!default.perspectivev3
-*.hmap
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Swift Package Manager
-.build/
-.swiftpm/
-Package.resolved
-
-# macOS / Windows
-.DS_Store
-Thumbs.db
-Desktop.ini
-
-# Secrets & local configs
-.env
-.env.*
-*.local.json
-secrets.plist
-*secret*.plist
-*.pem
-*.p12
-*.key
-*.mobileprovision
-Scripts/kiwi_quota_state.json
+build/
+xcuserdata/
+*.xcuserstate
 __pycache__/
-*.pyc
+.DS_Store
+Duo-iOS-source.zip
