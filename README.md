@@ -17,7 +17,10 @@
   - **Claude Code**：支持系统 Keychain 存储 OAuth Token，直连 `https://api.anthropic.com/api/oauth/usage` 获取真实 `five_hour` 与 `seven_day` 配额利用率。
   - **OpenAI Codex**：支持直连 `https://chatgpt.com/backend-api/wham/usage`（读取真实 5H `primary_window` 与 7D `secondary_window`）及 OpenAI Organization Costs API。
   - **Cursor / OpenRouter / DeepSeek**：分别直连 `cursor.com/api/usage`、`openrouter.ai/api/v1/credits` 与 `api.deepseek.com/user/balance`。
-  - **电脑端实时桥接 (`Scripts/kiwi_quota_bridge.py`) & URL 推送**：自动读取本机 `~/.gemini/antigravity/brain`、`~/.codex/auth.json`、`~/.claude/.credentials.json`，并支持 `kiwi://update-quota?...` 快捷指令实时推送。
+  - **非局域网（5G 外出）安全远程同步方案**：
+    - **零端口私有 GitHub Gist 中继（推荐）**：电脑端运行 `python Scripts/kiwi_quota_bridge.py --gist-id <GIST_ID> --gist-token <GIST_PAT> --e2e-key <口令>`，每 3 分钟将 **AES-256-GCM + HKDF-SHA256** 加密后的配额密文推送至私有 Gist（无需公网 IP 或端口映射），手机端在 KIWI 中填入 `gist://<GIST_ID>` 与解密口令（通过原生 `CryptoKit` 端到端解密）。
+    - **HTTPS 安全中继（Cloudflare Worker / Tailscale / Cloudflare Tunnel）**：内置 [Scripts/cloudflare_worker_relay.js](Scripts/cloudflare_worker_relay.js) 轻量中继模板，支持 Bearer Token 常量时间鉴权与强制公网 HTTPS（自动拦截公网明文 HTTP）。
+    - **URL 推送**：支持 `kiwi://update-quota?...` 快捷指令实时推送。
 - **单/多平台同屏组件 & 50% 中线 1:1 点阵**：内置 `KIWIMultiPlatformWidget`（多平台同屏单控件）与各平台独立控件，左侧 5H 点阵与右侧严格从 **50% 垂直中线**起排的 7 行圆点矩阵共用 `DotMatrixPixel.draw`，圆圈直径像素级一致。
 
 ### 4. 大文件夹本地应用扫描、真实图标与独立外观 (`LocalAppDiscoveryService`)

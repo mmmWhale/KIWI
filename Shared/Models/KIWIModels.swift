@@ -86,9 +86,9 @@ public enum QuotaConnectionMode: String, Codable, CaseIterable, Identifiable, Se
 
     public var displayName: String {
         switch self {
-        case .directAPI: return "官方 API / OAuth 直连"
-        case .lanBridge: return "电脑端 Bridge 实时同步"
-        case .customEndpoint: return "自定义 JSON 接口"
+        case .directAPI: return "官方 API / OAuth 直连 (5G 可用)"
+        case .lanBridge: return "安全远程中继 / Bridge (5G & 局域网)"
+        case .customEndpoint: return "自定义 HTTPS JSON 接口"
         case .manualOrPush: return "URL 推送 / 手动校准"
         }
     }
@@ -403,7 +403,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
     public var updatedAt: Date
 
     public init(
-        cityName: String = "Shanghai",
+        cityName: String = "上海",
         latitude: Double = 31.2304,
         longitude: Double = 121.4737,
         temperature: Int = 18,

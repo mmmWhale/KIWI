@@ -16,12 +16,15 @@ public struct AppStoreSearchCandidate: Identifiable, Sendable {
 
 public enum LocalAppDiscoveryService {
 
-    /// Maps common iOS Bundle Identifiers to known native URL Schemes
+    /// Maps common iOS Bundle Identifiers to known native URL Schemes.
+    /// IMPORTANT: Uses `uniquingKeysWith` so multiple presets sharing one Bundle ID (e.g. Alipay & Alipay Scan)
+    /// NEVER trigger a Swift duplicate-key fatalError crash!
     public static let bundleToSchemeMap: [String: String] = Dictionary(
-        uniqueKeysWithValues: KIWIStore.presetAppLibrary.compactMap { item in
+        KIWIStore.presetAppLibrary.compactMap { item -> (String, String)? in
             guard !item.bundleIdentifier.isEmpty, !item.urlScheme.isEmpty else { return nil }
             return (item.bundleIdentifier, item.urlScheme)
-        }
+        },
+        uniquingKeysWith: { first, _ in first }
     )
 
     /// Scans `KIWIStore.presetAppLibrary` on the physical iPhone using `UIApplication.shared.canOpenURL(_:)`
@@ -59,37 +62,48 @@ public enum LocalAppDiscoveryService {
 
         struct ITunesResp: Decodable {
             struct Item: Decodable {
-                let trackId: Int
-                let trackName: String
-                let bundleId: String
+                let trackId: Int?
+                let trackName: String?
+                let bundleId: String?
                 let artworkUrl100: String?
                 let primaryGenreName: String?
             }
-            let results: [Item]
+            let results: [Item]?
         }
 
         var req = URLRequest(url: url)
-        req.timeoutInterval = 6.0
+        req.timeoutInterval = 7.0
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let parsed = try? JSONDecoder().decode(ITunesResp.self, from: data) else {
             return []
         }
 
-        return parsed.results.map {
-            AppStoreSearchCandidate(
-                trackId: $0.trackId,
-                trackName: $0.trackName,
-                bundleId: $0.bundleId,
-                artworkUrl100: $0.artworkUrl100 ?? "",
-                primaryGenreName: $0.primaryGenreName ?? "应用"
+        var seenIDs: Set<Int> = []
+        var list: [AppStoreSearchCandidate] = []
+        for item in parsed.results ?? [] {
+            guard let tid = item.trackId,
+                  let name = item.trackName, !name.isEmpty,
+                  seenIDs.insert(tid).inserted else {
+                continue
+            }
+            list.append(
+                AppStoreSearchCandidate(
+                    trackId: tid,
+                    trackName: name,
+                    bundleId: item.bundleId ?? "",
+                    artworkUrl100: item.artworkUrl100 ?? "",
+                    primaryGenreName: item.primaryGenreName ?? "应用"
+                )
             )
         }
+        return list
     }
 
     /// Downloads & compresses an app icon (or user photo) to <= 96x96 JPEG so WidgetKit App Group snapshots stay fast and tiny.
     public static func downloadCompressedIcon(from urlString: String) async -> Data? {
-        guard let url = URL(string: urlString),
+        guard !urlString.isEmpty,
+              let url = URL(string: urlString),
               let (data, resp) = try? await URLSession.shared.data(from: url),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             return nil
@@ -99,12 +113,15 @@ public enum LocalAppDiscoveryService {
 
     public static func downscaleImageData(_ rawData: Data, maxDimension: CGFloat = 96) -> Data? {
         #if canImport(UIKit)
-        guard let img = UIImage(data: rawData) else { return nil }
+        guard !rawData.isEmpty, let img = UIImage(data: rawData) else { return nil }
         let size = img.size
         guard size.width > 0, size.height > 0 else { return nil }
         let scale = min(1.0, maxDimension / max(size.width, size.height))
-        let targetSize = CGSize(width: round(size.width * scale), height: round(size.height * scale))
-        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        let targetSize = CGSize(width: max(1, round(size.width * scale)), height: max(1, round(size.height * scale)))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let resized = renderer.image { _ in
             img.draw(in: CGRect(origin: .zero, size: targetSize))
         }

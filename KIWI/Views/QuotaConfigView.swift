@@ -1,20 +1,25 @@
 import SwiftUI
 
-// MARK: - Real AI Quota Integration Studio (Keychain Credentials · Live API Test · LAN Bridge · URL Push)
+// MARK: - Real AI Quota Integration Studio (Direct Cloud HTTPS APIs + Secure Non-LAN Encrypted Relay)
 
 struct QuotaConfigView: View {
     @EnvironmentObject private var store: KIWIStore
     @State private var isSyncingAll = false
+    @State private var isTestingRelay = false
+    @State private var relayTestMessage: String = ""
     @State private var testingAccountID: UUID? = nil
     @State private var showAddPlatformSheet = false
+
     @State private var tokenDrafts: [UUID: String] = [:]
+    @State private var relayTokenDraft: String = ""
+    @State private var relayE2EKeyDraft: String = ""
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 headerSection
 
-                bridgeConfigCard
+                secureRemoteRelayCard
 
                 multiPlatformPreviewCard
 
@@ -27,19 +32,21 @@ struct QuotaConfigView: View {
                 Spacer(minLength: 96)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, 10)
         }
         .onAppear {
-            loadExistingTokens()
+            loadExistingSecrets()
         }
     }
 
-    private func loadExistingTokens() {
+    private func loadExistingSecrets() {
         var map: [UUID: String] = [:]
         for acc in store.quotaAccounts {
             map[acc.id] = KeychainVault.loadToken(for: acc.id)
         }
         tokenDrafts = map
+        relayTokenDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayTokenKey)
+        relayE2EKeyDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
     }
 
     private var headerSection: some View {
@@ -48,13 +55,15 @@ struct QuotaConfigView: View {
                 Text("AI 真实配额接入")
                     .font(KIWIDesignTokens.pageTitleFont)
                     .foregroundStyle(.white)
-                Text("未接入时诚实显示 --%，支持官方 OAuth/API Key 直连、电脑端 Bridge 与快捷指令推送")
+                    .lineLimit(1)
+                Text("支持 5G 非局域网加密云中继（私有 Gist / HTTPS 隧道）与官方 API 直连")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.58))
+                    .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 6)
             Button {
-                Task {
+                Task { @MainActor in
                     isSyncingAll = true
                     store.quotaAccounts = await QuotaMonitorService.refreshAccounts(
                         existing: store.quotaAccounts,
@@ -64,8 +73,10 @@ struct QuotaConfigView: View {
                     isSyncingAll = false
                 }
             } label: {
-                Text(isSyncingAll ? "拉取中..." : "全部同步")
+                Text(isSyncingAll ? "同步中" : "全部同步")
                     .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 7.5)
                     .background(Capsule().fill(Color.white))
@@ -75,24 +86,24 @@ struct QuotaConfigView: View {
         }
     }
 
-    // MARK: - Desktop LAN / Tunnel Bridge Card (`Scripts/kiwi_quota_bridge.py`)
+    // MARK: - Secure Non-LAN Encrypted Cloud Relay & LAN Bridge Card
 
-    private var bridgeConfigCard: some View {
+    private var secureRemoteRelayCard: some View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 KIWIHeaderBadge(
-                    title: "电脑端 CLI 实时桥接 (Antigravity / Codex / Claude)",
-                    icon: "link.icloud.fill",
+                    title: "安全远程中继（非局域网 5G 可用）",
+                    icon: "lock.shield.fill",
                     theme: store.theme,
-                    trailingLabel: store.quotaBridgeURL.isEmpty ? "未填写" : "已配置"
+                    trailingLabel: store.quotaBridgeURL.isEmpty ? "未配置" : (QuotaMonitorService.isNonLANAddress(store.quotaBridgeURL) ? "远程加密" : "局域网")
                 )
 
-                Text("在 Mac / Windows 运行 `python Scripts/kiwi_quota_bridge.py --port 8765`，自动读取本机 Antigravity 会话、`~/.codex/auth.json` 与 `~/.claude/.credentials.json` 真实配额：")
+                Text("支持三种安全模式：① 零端口私有 GitHub Gist（填 `gist://<GIST_ID>`）；② Cloudflare Worker / Tailscale HTTPS 中继（公网强制 HTTPS，自动拦截明文 HTTP）；③ 局域网 Bridge。可开启 AES-256-GCM 端到端加密。")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.58))
 
                 TextField(
-                    "http://192.168.1.100:8765/api/v1/quota",
+                    "gist://<私有GistID> 或 https://your-relay.workers.dev/api/v1/quota",
                     text: Binding(
                         get: { store.quotaBridgeURL },
                         set: { store.quotaBridgeURL = $0; store.saveAndReloadWidgets() }
@@ -102,11 +113,77 @@ struct QuotaConfigView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.07)))
 
-                Text("快捷指令 / Webhook 推送协议：kiwi://update-quota?platform=antigravity&fiveHourRemaining=78&weeklyRemaining=81")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.42))
+                SecureField(
+                    "远程鉴权 Bearer Token / Gist 仅读 Token（存入系统 Keychain）",
+                    text: Binding(
+                        get: { relayTokenDraft },
+                        set: { newVal in
+                            relayTokenDraft = newVal
+                            KeychainVault.saveSecret(newVal, forKey: KeychainVault.remoteRelayTokenKey)
+                        }
+                    )
+                )
+                .font(.system(size: 12, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.07)))
+
+                SecureField(
+                    "可选：AES-256-GCM 端到端解密口令（与电脑端 --e2e-key 一致）",
+                    text: Binding(
+                        get: { relayE2EKeyDraft },
+                        set: { newVal in
+                            relayE2EKeyDraft = newVal
+                            KeychainVault.saveSecret(newVal, forKey: KeychainVault.remoteRelayE2EKey)
+                        }
+                    )
+                )
+                .font(.system(size: 12, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.07)))
+
+                HStack {
+                    Text(relayTestMessage.isEmpty ? "电脑端运行 `kiwi_quota_bridge.py --gist-id ... --e2e-key ...` 即可零端口远程同步" : relayTestMessage)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.56))
+                        .lineLimit(2)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        Task { @MainActor in
+                            isTestingRelay = true
+                            switch await QuotaMonitorService.fetchSecureBridgeOrRelay(urlString: store.quotaBridgeURL) {
+                            case .success(let dto):
+                                relayTestMessage = "✓ 加密中继连通成功，已拉取 \(dto.accounts.count) 个平台配额"
+                                store.quotaAccounts = await QuotaMonitorService.refreshAccounts(
+                                    existing: store.quotaAccounts,
+                                    bridgeURLString: store.quotaBridgeURL
+                                )
+                                store.saveAndReloadWidgets()
+                            case .failure(let err):
+                                relayTestMessage = "⚠ \(err.localizedDescription)"
+                            }
+                            isTestingRelay = false
+                        }
+                    } label: {
+                        Text(isTestingRelay ? "校验中" : "测试中继")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6.5)
+                            .background(Capsule().fill(Color.white.opacity(0.16)))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isTestingRelay)
+                }
             }
         }
     }
@@ -117,11 +194,12 @@ struct QuotaConfigView: View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("多平台同屏单控件实时预览")
+                    Text("多平台同屏单控件预览")
                         .font(KIWIDesignTokens.sectionTitleFont)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
                     Spacer()
-                    Toggle("主页同屏聚合", isOn: Binding(
+                    Toggle("主页同屏", isOn: Binding(
                         get: { store.theme.combinePlatformsInOneCard },
                         set: { store.theme.combinePlatformsInOneCard = $0; store.saveAndReloadWidgets() }
                     ))
@@ -148,14 +226,16 @@ struct QuotaConfigView: View {
 
         return KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
             VStack(alignment: .leading, spacing: 13) {
-                // Header + Sync Status Pill + Enable Toggle
                 HStack(spacing: 8) {
                     Text(acc.platform.displayName)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
 
                     Text(acc.syncState.labelCN)
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
@@ -177,17 +257,16 @@ struct QuotaConfigView: View {
                         }
                 }
 
-                // Exact 1:1 Standalone Card Preview (`--%` when unconfigured, real % when live!)
                 SinglePlatformQuotaView(account: acc, theme: store.theme, size: .medium)
                     .frame(height: 76)
                     .padding(15)
                     .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
 
-                // Connection Mode Picker
                 HStack {
                     Text("接入方式")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
                     Spacer()
                     Picker("接入方式", selection: account.connectionMode) {
                         ForEach(QuotaConnectionMode.allCases) { mode in
@@ -201,7 +280,6 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                // Mode-Specific Real Credential Inputs
                 switch acc.connectionMode {
                 case .directAPI:
                     VStack(alignment: .leading, spacing: 6) {
@@ -210,7 +288,7 @@ struct QuotaConfigView: View {
                             .foregroundStyle(.white.opacity(0.52))
 
                         SecureField(
-                            "粘贴 \(acc.platform.displayName) OAuth Token / API Key（存入系统 Keychain）",
+                            "粘贴 \(acc.platform.displayName) OAuth Token / API Key（存入 Keychain）",
                             text: Binding(
                                 get: { tokenDrafts[acc.id] ?? "" },
                                 set: { newVal in
@@ -231,7 +309,7 @@ struct QuotaConfigView: View {
                 case .customEndpoint:
                     VStack(alignment: .leading, spacing: 8) {
                         TextField(
-                            "自定义配额 JSON URL (返回 fiveHourUsed / weeklyUsed)",
+                            "自定义 HTTPS 接口 URL（返回 fiveHourUsed / weeklyUsed）",
                             text: account.endpointURL
                         )
                         .font(.system(size: 12, design: .monospaced))
@@ -258,7 +336,7 @@ struct QuotaConfigView: View {
                     }
 
                 case .lanBridge:
-                    Text("将通过上方配置的电脑端 Bridge URL 自动拉取 \(acc.platform.displayName) 实时窗口配额。")
+                    Text("通过上方「安全远程中继 / Bridge」自动同步 \(acc.platform.displayName)，5G 环境下也可安全刷新。")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.55))
 
@@ -266,9 +344,10 @@ struct QuotaConfigView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text("手动校准 5H 剩余百分比")
+                                Text("手动校准 5H 剩余")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.white.opacity(0.7))
+                                    .lineLimit(1)
                                 Spacer()
                                 Text("\(acc.hasRealData ? acc.remainingPercentInt : 0)%")
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
@@ -292,9 +371,10 @@ struct QuotaConfigView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text("手动校准 WK 周剩余百分比")
+                                Text("手动校准 WK 周剩余")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.white.opacity(0.7))
+                                    .lineLimit(1)
                                 Spacer()
                                 Text("WK \(acc.hasRealData ? acc.weeklyRemainingPercentInt : 0)%")
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
@@ -318,18 +398,17 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                // Live Diagnostic Footer + One-Tap Test Sync Button
                 HStack {
                     Text(acc.lastSyncMessage)
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.54))
                         .lineLimit(2)
 
-                    Spacer()
+                    Spacer(minLength: 6)
 
                     if acc.connectionMode != .manualOrPush {
                         Button {
-                            Task {
+                            Task { @MainActor in
                                 testingAccountID = acc.id
                                 let (synced, _) = await QuotaMonitorService.syncSingleAccount(
                                     acc,
@@ -340,8 +419,10 @@ struct QuotaConfigView: View {
                                 testingAccountID = nil
                             }
                         } label: {
-                            Text(isTesting ? "请求中..." : "测试连接并拉取")
+                            Text(isTesting ? "请求中" : "测试连接")
                                 .font(.system(size: 11.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6.5)
                                 .background(Capsule().fill(Color.white.opacity(0.14)))
@@ -362,6 +443,7 @@ struct QuotaConfigView: View {
                 Image(systemName: "plus.circle.fill")
                 Text("添加更多 AI 平台配额控件")
                     .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)

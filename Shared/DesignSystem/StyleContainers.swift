@@ -308,6 +308,8 @@ public struct KIWIHeaderBadge: View {
                 .font(KIWIDesignTokens.cardTitleFont)
                 .foregroundStyle(.white.opacity(0.90))
                 .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .truncationMode(.tail)
 
             Spacer(minLength: 6)
 
@@ -317,11 +319,15 @@ public struct KIWIHeaderBadge: View {
                         Text(trailingLabel)
                             .font(KIWIDesignTokens.cardTrailingLabelFont)
                             .foregroundStyle(.white.opacity(0.54))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     if let trailingText {
                         Text(trailingText)
                             .font(KIWIDesignTokens.cardTrailingValueFont)
                             .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }

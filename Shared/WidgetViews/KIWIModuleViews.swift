@@ -200,6 +200,8 @@ public struct SinglePlatformQuotaView: View {
                         .font(KIWIDesignTokens.cardTitleFont)
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                        .truncationMode(.tail)
                 }
 
                 Spacer(minLength: 8)
@@ -208,9 +210,13 @@ public struct SinglePlatformQuotaView: View {
                     Text("WK")
                         .font(KIWIDesignTokens.cardTrailingValueFont)
                         .foregroundStyle(.white.opacity(0.46))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text(account.weeklyDisplayString)
                         .font(KIWIDesignTokens.cardTrailingValueFont)
                         .foregroundStyle(.white.opacity(account.hasRealData ? 0.92 : 0.48))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
@@ -598,10 +604,12 @@ public struct LargeFolderContentView: View {
 
         VStack(alignment: .leading, spacing: size == .small ? 12 : 16) {
             if folder.styleSettings.showFolderHeader {
+                // Clean folder title ONLY (never show style name like "Liquid Glass" on the right!)
                 KIWIHeaderBadge(
                     title: folder.title,
                     theme: fTheme,
-                    trailingLabel: folder.styleSettings.useIndependentStyle ? fTheme.style.shortName : nil
+                    trailingLabel: nil,
+                    trailingText: nil
                 )
             }
 
@@ -615,6 +623,8 @@ public struct LargeFolderContentView: View {
                                     .font(KIWIDesignTokens.appLabelFont)
                                     .foregroundStyle(.white.opacity(0.80))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .truncationMode(.tail)
                             }
                         }
                     }

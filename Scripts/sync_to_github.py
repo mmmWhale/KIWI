@@ -101,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "fix(widgets): isolate UIApplication.shared to main app target and guard extension-unavailable APIs for KIWIWidgets",
+            "message": "fix: weather multi-city switching & search, folder search-add crash & IME rename, remove folder style badge, fix Duo top-right nav safe area, prevent widget text wrap, and add AES-256-GCM non-LAN quota relay",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

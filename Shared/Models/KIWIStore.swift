@@ -122,10 +122,10 @@ public final class KIWIStore: ObservableObject {
             return
         }
 
-        let dict = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (String, String)? in
+        let dict = Dictionary(items.compactMap { item -> (String, String)? in
             guard let val = item.value else { return nil }
             return (item.name, val)
-        })
+        }, uniquingKeysWith: { _, last in last })
 
         guard let rawPlatform = dict["platform"],
               let platform = AIQuotaPlatform(rawValue: rawPlatform) else {
@@ -279,7 +279,7 @@ public final class KIWIStore: ObservableObject {
         LauncherAppItem(name: "YouTube", urlScheme: "youtube://", bundleIdentifier: "com.google.ios.youtube", symbolName: "play.rectangle.fill", tintHex: "#EF4444", category: "影音娱乐"),
         LauncherAppItem(name: "QQ", urlScheme: "mqq://", bundleIdentifier: "com.tencent.mqq", symbolName: "bubble.right.fill", tintHex: "#38BDF8", category: "社交生活"),
         LauncherAppItem(name: "微博", urlScheme: "sinaweibo://", bundleIdentifier: "com.sina.weibo", symbolName: "flame.fill", tintHex: "#F97316", category: "社交生活"),
-        LauncherAppItem(name: "知乎", urlScheme: "zhihu://", bundleIdentifier: "com.zhihu.ios", symbolName: "questionmark.Bubble.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "知乎", urlScheme: "zhihu://", bundleIdentifier: "com.zhihu.ios", symbolName: "questionmark.bubble.fill", tintHex: "#3B82F6", category: "社交生活"),
         LauncherAppItem(name: "Telegram", urlScheme: "tg://", bundleIdentifier: "ph.telegra.Telegraph", symbolName: "paperplane.fill", tintHex: "#38BDF8", category: "社交生活"),
         LauncherAppItem(name: "X", urlScheme: "twitter://", bundleIdentifier: "com.atebits.Tweetie2", symbolName: "at", tintHex: "#E2E8F0", category: "社交生活"),
         LauncherAppItem(name: "电话", urlScheme: "tel://", bundleIdentifier: "com.apple.mobilephone", symbolName: "phone.fill", tintHex: "#22C55E", category: "系统原生"),

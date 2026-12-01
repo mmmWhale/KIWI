@@ -1,17 +1,12 @@
 import Foundation
+import CryptoKit
 
-// MARK: - Real Multi-Platform AI Quota Sync Engine
-// Supports:
-// 1. Direct Cloud APIs & CLI OAuth Endpoints (KeychainVault secured):
-//    - Claude Code: GET https://api.anthropic.com/api/oauth/usage (five_hour & seven_day utilization)
-//    - OpenAI Codex: GET https://chatgpt.com/backend-api/wham/usage (primary_window 5H & secondary_window 7D)
-//                    or GET https://api.openai.com/v1/organization/costs (sk-admin-...)
-//    - Cursor Pro: GET https://www.cursor.com/api/usage (WorkosCursorSessionToken)
-//    - OpenRouter: GET https://openrouter.ai/api/v1/credits & /api/v1/auth/key
-//    - DeepSeek: GET https://api.deepseek.com/user/balance
-//    - Google Gemini / Antigravity Custom Endpoint
-// 2. Desktop LAN / Tunnel Bridge (`Scripts/kiwi_quota_bridge.py` -> /api/v1/quota)
-// 3. Custom JSON Webhook Endpoint (`{"fiveHourUsed": 22, "fiveHourLimit": 100, "weeklyUsed": 19, "weeklyLimit": 100}`)
+// MARK: - Secure Multi-Platform AI Quota Sync Engine (LAN + Non-LAN 5G Encrypted Remote Relay!)
+// Non-LAN Secure Channels Supported:
+// 1. Direct Cloud HTTPS APIs (Claude OAuth, OpenAI Codex wham/usage & Org Costs, Cursor, OpenRouter, DeepSeek)
+// 2. Private GitHub Gist Zero-Port Cloud Relay (`gist://<GIST_ID>` + Fine-Grained Read-Only Gist Token + Optional AES-256-GCM E2E Encryption!)
+// 3. Authenticated HTTPS Remote Tunnel / Cloudflare Worker (`https://...` + Bearer Token + Optional AES-256-GCM E2E Encryption!)
+//    - Enforces HTTPS strictly for all non-LAN public hosts (plain `http://` only allowed for RFC1918 LAN / localhost!).
 
 public struct KIWIBridgeResponseDTO: Codable, Sendable {
     public struct ItemDTO: Codable, Sendable {
@@ -29,9 +24,20 @@ public struct KIWIBridgeResponseDTO: Codable, Sendable {
     public var accounts: [ItemDTO]
 }
 
+/// Optional End-to-End Encrypted Envelope (AES-256-GCM + HKDF-SHA256)
+/// Compatible with `Scripts/kiwi_quota_bridge.py --e2e-key <PASSPHRASE>`!
+private struct KIWIEncryptedEnvelopeDTO: Decodable {
+    let encrypted: Bool
+    let alg: String
+    let salt: String       // Base64 16-byte salt
+    let nonce: String      // Base64 12-byte GCM nonce
+    let ciphertext: String // Base64 ciphertext
+    let tag: String        // Base64 16-byte GCM auth tag
+}
+
 public enum QuotaMonitorService {
 
-    /// Refreshes all enabled accounts via LAN Bridge and per-platform real APIs.
+    /// Refreshes all enabled accounts via Secure Remote Relay / LAN Bridge and per-platform real APIs.
     public static func refreshAccounts(
         existing: [AIQuotaAccount],
         bridgeURLString: String
@@ -39,40 +45,38 @@ public enum QuotaMonitorService {
         var updated = rollExpiredWindows(accounts: existing)
         let now = Date()
 
-        // 1. Sync from KIWI Desktop Bridge if URL is configured
         let trimmedBridge = bridgeURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         var bridgeDeliveredPlatforms: Set<AIQuotaPlatform> = []
 
-        if !trimmedBridge.isEmpty,
-           let bridgeURL = URL(string: trimmedBridge),
-           let scheme = bridgeURL.scheme, (scheme == "http" || scheme == "https") {
-            if let bridgeDTO = await fetchBridgePayload(url: bridgeURL) {
+        if !trimmedBridge.isEmpty {
+            let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
+            if case .success(let bridgeDTO) = relayResult {
                 for item in bridgeDTO.accounts {
                     guard let platform = AIQuotaPlatform(rawValue: item.platform) else { continue }
                     bridgeDeliveredPlatforms.insert(platform)
                     if let idx = updated.firstIndex(where: { $0.platform == platform }) {
-                        applyBridgeItem(item, to: &updated[idx], now: now)
+                        applyBridgeItem(item, to: &updated[idx], now: now, isRemote: isNonLANAddress(trimmedBridge))
                     } else {
                         var created = AIQuotaAccount(
                             platform: platform,
-                            planLabel: item.planLabel ?? "Bridge Sync",
+                            planLabel: item.planLabel ?? "Remote Sync",
                             usedValue: item.usedValue,
                             totalLimit: max(0.01, item.totalLimit),
                             unit: item.unit ?? "%",
                             connectionMode: .lanBridge,
                             syncState: .live,
-                            lastSyncMessage: "已通过 Bridge 实时同步",
-                            secondaryLabel: item.secondaryLabel ?? "Live Bridge",
+                            lastSyncMessage: "实时同步成功",
+                            secondaryLabel: item.secondaryLabel ?? "Live Relay",
                             lastSyncedAt: now
                         )
-                        applyBridgeItem(item, to: &created, now: now)
+                        applyBridgeItem(item, to: &created, now: now, isRemote: isNonLANAddress(trimmedBridge))
                         updated.append(created)
                     }
                 }
             }
         }
 
-        // 2. Sync individual accounts via Direct Cloud API / Custom Endpoint
+        // Sync individual accounts via Direct Cloud API / Custom Endpoint
         for index in updated.indices where updated[index].isEnabled {
             if bridgeDeliveredPlatforms.contains(updated[index].platform) && updated[index].connectionMode == .lanBridge {
                 continue
@@ -95,31 +99,41 @@ public enum QuotaMonitorService {
         let customEndpoint = account.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBridge = bridgeURLString.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Mode A: LAN Bridge
+        // Mode A: Secure Remote Cloud Relay (Private Gist / HTTPS Tunnel / Cloudflare Worker) or LAN Bridge
         if account.connectionMode == .lanBridge {
-            guard !trimmedBridge.isEmpty, let bURL = URL(string: trimmedBridge) else {
+            guard !trimmedBridge.isEmpty else {
                 if copy.syncState != .manual {
                     copy.syncState = .unconfigured
-                    copy.lastSyncMessage = "请先填入电脑端 Bridge 地址 (如 http://192.168.1.x:8765/api/v1/quota)"
+                    copy.lastSyncMessage = "请配置 HTTPS 远程中继 / gist://<ID> 或局域网 Bridge"
                 }
                 return (copy, elapsedMs(from: start))
             }
-            if let dto = await fetchBridgePayload(url: bURL),
-               let matched = dto.accounts.first(where: { $0.platform == account.platform.rawValue }) {
-                applyBridgeItem(matched, to: &copy, now: Date())
-                return (copy, elapsedMs(from: start))
-            } else {
+
+            switch await fetchSecureBridgeOrRelay(urlString: trimmedBridge) {
+            case .success(let dto):
+                if let matched = dto.accounts.first(where: { $0.platform == account.platform.rawValue }) {
+                    applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
+                } else {
+                    copy.syncState = .error
+                    copy.lastSyncMessage = "中继连通正常，但返回中未包含 \(account.platform.displayName)"
+                }
+            case .failure(let err):
                 copy.syncState = .error
-                copy.lastSyncMessage = "无法连接 Bridge 服务或返回中无 \(account.platform.displayName) 数据"
-                return (copy, elapsedMs(from: start))
+                copy.lastSyncMessage = err.localizedDescription
             }
+            return (copy, elapsedMs(from: start))
         }
 
-        // Mode B: Custom JSON Endpoint
+        // Mode B: Custom HTTPS JSON Endpoint
         if account.connectionMode == .customEndpoint || (!customEndpoint.isEmpty && account.connectionMode != .manualOrPush) {
             guard let url = URL(string: customEndpoint) else {
                 copy.syncState = .error
                 copy.lastSyncMessage = "自定义接口 URL 格式无效"
+                return (copy, elapsedMs(from: start))
+            }
+            if url.scheme?.lowercased() == "http" && isNonLANHost(url.host ?? "") {
+                copy.syncState = .error
+                copy.lastSyncMessage = "安全拦截：公网环境必须使用 HTTPS 加密连接"
                 return (copy, elapsedMs(from: start))
             }
             if let custom = await fetchCustomQuotaJSON(url: url, bearer: token) {
@@ -129,11 +143,11 @@ public enum QuotaMonitorService {
                 copy.weeklyTotalLimit = max(0.01, custom.weeklyLimit)
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = "自定义接口同步成功 (\(elapsedMs(from: start))ms)"
+                copy.lastSyncMessage = "自定义 HTTPS 接口同步成功 (\(elapsedMs(from: start))ms)"
                 return (copy, elapsedMs(from: start))
             } else {
                 copy.syncState = .error
-                copy.lastSyncMessage = "自定义 JSON 接口请求或解析失败"
+                copy.lastSyncMessage = "自定义接口请求或解析失败"
                 return (copy, elapsedMs(from: start))
             }
         }
@@ -143,7 +157,7 @@ public enum QuotaMonitorService {
             return (copy, elapsedMs(from: start))
         }
 
-        // Mode D: Direct Official Cloud APIs
+        // Mode D: Direct Official Cloud HTTPS APIs (Works on 5G anywhere!)
         guard !token.isEmpty else {
             if copy.syncState != .manual {
                 copy.syncState = .unconfigured
@@ -164,10 +178,10 @@ public enum QuotaMonitorService {
                 copy.unit = "%"
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = "Anthropic OAuth 实时同步成功 (\(elapsedMs(from: start))ms)"
+                copy.lastSyncMessage = "Anthropic OAuth 直连同步成功 (\(elapsedMs(from: start))ms)"
             } else {
                 copy.syncState = .error
-                copy.lastSyncMessage = "Claude OAuth 接口鉴权失败或 Token 已过期"
+                copy.lastSyncMessage = "Claude OAuth 鉴权失败或 Token 已过期"
             }
 
         case .codex:
@@ -177,10 +191,10 @@ public enum QuotaMonitorService {
                     copy.weeklyUsedValue = res.weeklyUsed
                     copy.syncState = .live
                     copy.lastSyncedAt = Date()
-                    copy.lastSyncMessage = "OpenAI Costs API 实时同步成功 (\(elapsedMs(from: start))ms)"
+                    copy.lastSyncMessage = "OpenAI Costs API 直连同步成功 (\(elapsedMs(from: start))ms)"
                 } else {
                     copy.syncState = .error
-                    copy.lastSyncMessage = "OpenAI Organization API 请求失败（需 Admin Key 或 OAuth Token）"
+                    copy.lastSyncMessage = "OpenAI Organization API 请求失败"
                 }
             } else if let res = await fetchCodexWhamUsage(accessToken: token) {
                 copy.usedValue = res.fiveHourPct
@@ -192,10 +206,10 @@ public enum QuotaMonitorService {
                 copy.unit = "%"
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = "Codex OAuth 窗口配额同步成功 (\(elapsedMs(from: start))ms)"
+                copy.lastSyncMessage = "Codex OAuth 直连同步成功 (\(elapsedMs(from: start))ms)"
             } else {
                 copy.syncState = .error
-                copy.lastSyncMessage = "Codex wham/usage 鉴权失败，请检查 auth.json access_token"
+                copy.lastSyncMessage = "Codex wham/usage 鉴权失败"
             }
 
         case .cursor:
@@ -206,7 +220,7 @@ public enum QuotaMonitorService {
                 copy.weeklyTotalLimit = max(1, res.limit)
                 copy.syncState = .live
                 copy.lastSyncedAt = Date()
-                copy.lastSyncMessage = "Cursor Usage 实时同步 (\(Int(res.used))/\(Int(res.limit)))"
+                copy.lastSyncMessage = "Cursor Usage 直连同步 (\(Int(res.used))/\(Int(res.limit)))"
             } else {
                 copy.syncState = .error
                 copy.lastSyncMessage = "Cursor Session Token 无效或已过期"
@@ -246,20 +260,18 @@ public enum QuotaMonitorService {
 
         case .antigravity:
             if await verifyGeminiAPIKey(apiKey: token) {
-                // Gemini key verified live; if user also has bridge URL, prefer bridge metrics
                 if !trimmedBridge.isEmpty,
-                   let bURL = URL(string: trimmedBridge),
-                   let dto = await fetchBridgePayload(url: bURL),
+                   case .success(let dto) = await fetchSecureBridgeOrRelay(urlString: trimmedBridge),
                    let matched = dto.accounts.first(where: { $0.platform == "antigravity" }) {
-                    applyBridgeItem(matched, to: &copy, now: Date())
+                    applyBridgeItem(matched, to: &copy, now: Date(), isRemote: isNonLANAddress(trimmedBridge))
                 } else {
                     copy.syncState = .live
                     copy.lastSyncedAt = Date()
-                    copy.lastSyncMessage = "Gemini API 连通正常（配额百分比建议开启电脑端 Bridge 同步）"
+                    copy.lastSyncMessage = "Gemini API 连通正常（配额窗口建议绑定加密远程中继）"
                 }
             } else {
                 copy.syncState = .error
-                copy.lastSyncMessage = "API Key 校验失败，建议使用电脑端 kiwi_quota_bridge.py 实时同步"
+                copy.lastSyncMessage = "API Key 校验失败，建议使用加密远程中继或私有 Gist 同步"
             }
         }
 
@@ -279,11 +291,158 @@ public enum QuotaMonitorService {
         }
     }
 
+    // MARK: - Secure Non-LAN Remote Relay Engine (Private Gist + HTTPS Tunnel + CryptoKit AES-256-GCM)
+
+    public enum RelayError: LocalizedError {
+        case invalidURL
+        case insecurePublicHTTP
+        case httpStatus(Int)
+        case missingE2EPassphrase
+        case decryptionFailed
+        case invalidPayload
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidURL: return "中继地址格式无效（支持 https://... 或 gist://<GIST_ID>）"
+            case .insecurePublicHTTP: return "安全拦截：非局域网公网地址必须使用 HTTPS 加密协议"
+            case .httpStatus(let code): return "远程中继返回 HTTP \(code)（请检查鉴权 Token）"
+            case .missingE2EPassphrase: return "收到端到端加密数据，请在设置中填入 E2E 解密口令"
+            case .decryptionFailed: return "AES-256-GCM 解密失败，请确认手机与电脑端 E2E 口令一致"
+            case .invalidPayload: return "返回数据解析失败（未找到有效的配额 JSON）"
+            }
+        }
+    }
+
+    public static func isNonLANAddress(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.hasPrefix("gist://") { return true }
+        guard let host = URL(string: raw)?.host else { return false }
+        return isNonLANHost(host)
+    }
+
+    private static func isNonLANHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        if h == "localhost" || h == "127.0.0.1" || h == "::1" || h.hasSuffix(".local") {
+            return false
+        }
+        if h.hasPrefix("192.168.") || h.hasPrefix("10.") {
+            return false
+        }
+        if h.hasPrefix("172.") {
+            let parts = h.split(separator: ".")
+            if parts.count >= 2, let second = Int(parts[1]), (16...31).contains(second) {
+                return false
+            }
+        }
+        return true
+    }
+
+    public static func fetchSecureBridgeOrRelay(urlString: String) async -> Result<KIWIBridgeResponseDTO, RelayError> {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let relayToken = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayTokenKey)
+        let e2ePassphrase = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
+
+        // Path 1: Zero-Port Private GitHub Gist Cloud Relay (`gist://<GIST_ID>`)
+        if trimmed.lowercased().hasPrefix("gist://") {
+            let gistID = String(trimmed.dropFirst("gist://".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            guard !gistID.isEmpty, let gistURL = URL(string: "https://api.github.com/gists/\(gistID)") else {
+                return .failure(.invalidURL)
+            }
+            var req = URLRequest(url: gistURL)
+            req.timeoutInterval = 8.0
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+            if !relayToken.isEmpty {
+                req.setValue("Bearer \(relayToken)", forHTTPHeaderField: "Authorization")
+            }
+
+            struct GistResp: Decodable {
+                struct GistFile: Decodable { let content: String? }
+                let files: [String: GistFile]
+            }
+
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse else {
+                return .failure(.invalidPayload)
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                return .failure(.httpStatus(http.statusCode))
+            }
+            guard let gist = try? JSONDecoder().decode(GistResp.self, from: data),
+                  let rawContent = gist.files["kiwi_quota.json"]?.content ?? gist.files.values.first?.content,
+                  let innerData = rawContent.data(using: .utf8) else {
+                return .failure(.invalidPayload)
+            }
+            return decodeOrDecryptBridgeData(innerData, passphrase: e2ePassphrase)
+        }
+
+        // Path 2: HTTPS Remote Tunnel / Cloudflare Worker / Tailscale / RFC1918 LAN HTTP
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https") else {
+            return .failure(.invalidURL)
+        }
+        // Security Enforcement: Never send credentials over cleartext HTTP on public non-LAN networks!
+        if scheme == "http" && isNonLANHost(url.host ?? "") {
+            return .failure(.insecurePublicHTTP)
+        }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 7.0
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if !relayToken.isEmpty {
+            req.setValue("Bearer \(relayToken)", forHTTPHeaderField: "Authorization")
+        }
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else {
+            return .failure(.invalidPayload)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            return .failure(.httpStatus(http.statusCode))
+        }
+        return decodeOrDecryptBridgeData(data, passphrase: e2ePassphrase)
+    }
+
+    /// Transparently decodes plaintext JSON or decrypts AES-256-GCM (HKDF-SHA256) E2E encrypted payloads!
+    private static func decodeOrDecryptBridgeData(_ data: Data, passphrase: String) -> Result<KIWIBridgeResponseDTO, RelayError> {
+        if let envelope = try? JSONDecoder().decode(KIWIEncryptedEnvelopeDTO.self, from: data), envelope.encrypted {
+            guard !passphrase.isEmpty else {
+                return .failure(.missingE2EPassphrase)
+            }
+            guard let salt = Data(base64Encoded: envelope.salt),
+                  let nonceBytes = Data(base64Encoded: envelope.nonce),
+                  let cipherBytes = Data(base64Encoded: envelope.ciphertext),
+                  let tagBytes = Data(base64Encoded: envelope.tag),
+                  let nonce = try? AES.GCM.Nonce(data: nonceBytes) else {
+                return .failure(.decryptionFailed)
+            }
+
+            let inputKey = SymmetricKey(data: Data(passphrase.utf8))
+            let derivedKey = HKDF<SHA256>.deriveKey(
+                inputKeyMaterial: inputKey,
+                salt: salt,
+                info: Data("KIWI-QUOTA-E2E-V1".utf8),
+                outputByteCount: 32
+            )
+
+            guard let sealedBox = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: cipherBytes, tag: tagBytes),
+                  let plaintext = try? AES.GCM.open(sealedBox, using: derivedKey),
+                  let dto = try? JSONDecoder().decode(KIWIBridgeResponseDTO.self, from: plaintext) else {
+                return .failure(.decryptionFailed)
+            }
+            return .success(dto)
+        }
+
+        if let dto = try? JSONDecoder().decode(KIWIBridgeResponseDTO.self, from: data) {
+            return .success(dto)
+        }
+        return .failure(.invalidPayload)
+    }
+
     private static func elapsedMs(from start: CFAbsoluteTime) -> Int {
         max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded()))
     }
 
-    private static func applyBridgeItem(_ item: KIWIBridgeResponseDTO.ItemDTO, to acc: inout AIQuotaAccount, now: Date) {
+    private static func applyBridgeItem(_ item: KIWIBridgeResponseDTO.ItemDTO, to acc: inout AIQuotaAccount, now: Date, isRemote: Bool) {
         acc.usedValue = item.usedValue
         acc.totalLimit = max(0.01, item.totalLimit)
         if let wUsed = item.weeklyUsedValue { acc.weeklyUsedValue = wUsed }
@@ -299,22 +458,10 @@ public enum QuotaMonitorService {
         if let sub = item.secondaryLabel { acc.secondaryLabel = sub }
         acc.syncState = .live
         acc.lastSyncedAt = now
-        acc.lastSyncMessage = "已通过电脑端 Bridge 实时同步"
+        acc.lastSyncMessage = isRemote ? "已通过加密远程云中继实时同步 (5G 可用)" : "已通过局域网 Bridge 实时同步"
     }
 
-    // MARK: - 1. KIWI LAN / Cloud Bridge
-
-    private static func fetchBridgePayload(url: URL) async -> KIWIBridgeResponseDTO? {
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 5.0
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return nil
-        }
-        return try? JSONDecoder().decode(KIWIBridgeResponseDTO.self, from: data)
-    }
-
-    // MARK: - 2. Anthropic Claude Code Real OAuth Usage API (`five_hour` & `seven_day`)
+    // MARK: - Direct Cloud Provider APIs
 
     private static func fetchClaudeOAuthUsage(
         token: String
@@ -344,7 +491,6 @@ public enum QuotaMonitorService {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let isoFallback = ISO8601DateFormatter()
-
         let parseDate: (String?) -> Date? = { raw in
             guard let raw else { return nil }
             return iso.date(from: raw) ?? isoFallback.date(from: raw)
@@ -352,13 +498,10 @@ public enum QuotaMonitorService {
 
         let u5 = parsed.five_hour?.utilization ?? 0
         let u7 = parsed.seven_day?.utilization ?? u5
-        // Normalize if API returns 0..1 vs 0..100
         let pct5 = u5 <= 1.0 && u5 > 0 && parsed.five_hour?.resets_at == nil ? u5 * 100.0 : u5
         let pct7 = u7 <= 1.0 && u7 > 0 && parsed.seven_day?.resets_at == nil ? u7 * 100.0 : u7
         return (pct5, pct7, parseDate(parsed.five_hour?.resets_at), parseDate(parsed.seven_day?.resets_at))
     }
-
-    // MARK: - 3A. OpenAI Codex CLI OAuth Window Quota API (`wham/usage`)
 
     private static func fetchCodexWhamUsage(
         accessToken: String
@@ -394,8 +537,6 @@ public enum QuotaMonitorService {
         let r7 = rl.secondary_window?.reset_at.map { Date(timeIntervalSince1970: $0) }
         return (p5, p7, r5, r7)
     }
-
-    // MARK: - 3B. OpenAI Official Organization Costs API (`sk-admin-...`)
 
     private static func fetchOpenAIOrgUsage(
         apiKey: String,
@@ -439,12 +580,9 @@ public enum QuotaMonitorService {
                 todaySpend = bucketSum
             }
         }
-        // Estimate 5H rolling spend proportionally from current day bucket
         let est5H = min(fiveHourCap, todaySpend * 0.45)
         return (est5H, min(weeklyCap, weekSpend))
     }
-
-    // MARK: - 4. Cursor Pro Official Usage API
 
     private static func fetchCursorUsage(sessionOrBearer: String) async -> (used: Double, limit: Double)? {
         guard let url = URL(string: "https://www.cursor.com/api/usage") else { return nil }
@@ -472,8 +610,6 @@ public enum QuotaMonitorService {
         }
         return nil
     }
-
-    // MARK: - 5. OpenRouter Credits & Key API
 
     private static func fetchOpenRouterCredits(apiKey: String) async -> (used5H: Double, totalUsed: Double, limit: Double)? {
         if let creditsURL = URL(string: "https://openrouter.ai/api/v1/credits") {
@@ -519,8 +655,6 @@ public enum QuotaMonitorService {
         return (used, used, limit)
     }
 
-    // MARK: - 6. DeepSeek Balance API
-
     private static func fetchDeepSeekBalance(apiKey: String) async -> (balance: Double, currency: String)? {
         guard let url = URL(string: "https://api.deepseek.com/user/balance") else { return nil }
         var req = URLRequest(url: url)
@@ -545,8 +679,6 @@ public enum QuotaMonitorService {
         return (val, first.currency ?? "CNY")
     }
 
-    // MARK: - 7. Google Gemini API Connectivity Check
-
     private static func verifyGeminiAPIKey(apiKey: String) async -> Bool {
         guard var comps = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models") else {
             return false
@@ -561,8 +693,6 @@ public enum QuotaMonitorService {
         }
         return (200..<300).contains(http.statusCode)
     }
-
-    // MARK: - 8. Flexible Custom Quota JSON Endpoint
 
     private static func fetchCustomQuotaJSON(
         url: URL,

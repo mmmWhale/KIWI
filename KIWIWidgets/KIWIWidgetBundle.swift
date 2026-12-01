@@ -110,14 +110,20 @@ struct StandalonePlatformWidgetEntryView: View {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(acc.platform.displayName).font(.caption.bold())
+                    Text(acc.platform.displayName)
+                        .font(.caption.bold())
+                        .lineLimit(1)
                     Spacer()
                     Text("WK \(acc.weeklyDisplayString)")
                         .font(.caption2.monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 HStack(spacing: 6) {
                     Text(acc.fiveHourDisplayString)
                         .font(.caption.bold().monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     ProgressView(value: acc.weeklyRemainingFraction)
                 }
             }

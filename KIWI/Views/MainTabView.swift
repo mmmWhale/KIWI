@@ -2,9 +2,9 @@ import SwiftUI
 
 enum KIWITab: String, CaseIterable, Identifiable {
     case gallery = "主页"
-    case folders = "大文件夹"
-    case quota = "平台控件"
-    case studio = "透明与辉光"
+    case folders = "文件夹"
+    case quota = "额度"
+    case studio = "风格"
     case tools = "工具"
 
     var id: String { rawValue }
@@ -39,24 +39,25 @@ struct MainTabView: View {
         GeometryReader { geo in
             let formFactor = resolveFormFactor(size: geo.size)
 
-            ZStack {
-                SimulatedHomeWallpaper(presetIndex: selectedWallpaperIndex, accent: store.theme.accent.primaryColor)
-                    .ignoresSafeArea()
-
+            Group {
                 switch formFactor {
                 case .unfoldedBook:
-                    // iPhone Duo 7.6" Full-Screen Mode: Navigation Rail anchored ergonomically on the RIGHT side!
-                    HStack(spacing: 0) {
+                    // iPhone Duo 7.6" Full-Screen Mode:
+                    // Right-side floating Liquid Glass Navigation Rail anchored strictly BELOW the system status bar icons!
+                    HStack(alignment: .top, spacing: 0) {
                         activePage(formFactor: .unfoldedBook)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        duoSideRail
-                            .padding(.trailing, 14)
-                            .padding(.vertical, 16)
+                        VStack(spacing: 0) {
+                            duoSideRail
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, 10)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 14)
                     }
 
                 case .tabletopFlex:
-                    // In 90° Tabletop Flex mode, navigation sits cleanly in the lower touch deck
                     ZStack(alignment: .bottom) {
                         activePage(formFactor: .tabletopFlex)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -77,6 +78,12 @@ struct MainTabView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        // Background placed outside GeometryReader so system status bar & Dynamic Island safe areas are strictly respected!
+        .background {
+            SimulatedHomeWallpaper(presetIndex: selectedWallpaperIndex, accent: store.theme.accent.primaryColor)
+                .ignoresSafeArea()
         }
     }
 
@@ -89,16 +96,12 @@ struct MainTabView: View {
         case .tabletopFlex:
             return .tabletopFlex
         case .auto:
-            // Automatic foldable posture detection from geometry & size classes:
-            // 1. Wide landscape / half-folded aspect -> Tabletop Flex
             if verticalSizeClass == .compact && size.width >= 560 {
                 return .tabletopFlex
             }
-            // 2. Unfolded 7.6" book inner display -> Unfolded Dual-Pane Book
             if horizontalSizeClass == .regular || size.width >= 600 {
                 return .unfoldedBook
             }
-            // 3. Folded 5.4" outer display -> Compact Outer
             return .foldedOuter
         }
     }
@@ -107,7 +110,11 @@ struct MainTabView: View {
     private func activePage(formFactor: ResolvedDuoFormFactor) -> some View {
         switch selectedTab {
         case .gallery:
-            WidgetGalleryView(wallpaperIndex: $selectedWallpaperIndex, formFactor: formFactor)
+            WidgetGalleryView(
+                wallpaperIndex: $selectedWallpaperIndex,
+                selectedTab: $selectedTab,
+                formFactor: formFactor
+            )
         case .folders:
             FolderBuilderView()
         case .quota:
@@ -120,8 +127,8 @@ struct MainTabView: View {
     }
 
     private var duoSideRail: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 30, padding: 8) {
-            VStack(spacing: 12) {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 7) {
+            VStack(spacing: 8) {
                 ForEach(KIWITab.allCases) { tab in
                     let isSelected = (selectedTab == tab)
                     Button {
@@ -129,17 +136,20 @@ struct MainTabView: View {
                             selectedTab = tab
                         }
                     } label: {
-                        VStack(spacing: 4) {
+                        VStack(spacing: 3.5) {
                             Image(systemName: tab.symbol)
-                                .font(.system(size: 15.5, weight: isSelected ? .semibold : .regular))
+                                .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
                             Text(tab.rawValue)
-                                .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.52))
-                        .frame(width: 56, height: 52)
+                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.55))
+                        .frame(width: 54, height: 48)
                         .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(isSelected ? Color.white.opacity(0.12) : Color.clear)
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(isSelected ? Color.white.opacity(0.13) : Color.clear)
                         )
                     }
                     .buttonStyle(.plain)
@@ -162,9 +172,11 @@ struct MainTabView: View {
                             Image(systemName: tab.symbol)
                                 .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
                             Text(tab.rawValue)
-                                .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
-                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.50))
+                        .foregroundStyle(isSelected ? store.theme.accent.primaryColor : .white.opacity(0.52))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(

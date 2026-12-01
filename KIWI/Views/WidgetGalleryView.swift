@@ -1,16 +1,18 @@
 import SwiftUI
 
-// MARK: - Minimalist iPhone Duo Home View Adapting Across All 3 Foldable Postures:
-// 1. Folded 5.4" Outer Screen: Clean vertical stack of standalone AI platform cards
-// 2. Unfolded 7.6" Book Inner Screen: Hinge-safe Left/Right dual-page canvas
-// 3. 90° Tabletop Flex Stand Mode: Upper display ambient quota HUD + Lower display touch launcher deck
+// MARK: - Minimalist Interactive iPhone Duo Home View
+// Tap any widget card directly to edit its data (Weather City, Large Folder Name/Apps, AI Quota, Countdown)!
 
 struct WidgetGalleryView: View {
     @EnvironmentObject private var store: KIWIStore
     @Binding var wallpaperIndex: Int
+    @Binding var selectedTab: KIWITab
     var formFactor: ResolvedDuoFormFactor = .foldedOuter
 
     @State private var syncedToast: Bool = false
+    @State private var showWeatherEditor: Bool = false
+    @State private var showFolderQuickEditor: Bool = false
+    @State private var folderRenameDraft: String = ""
 
     private var enabledPlatforms: [AIQuotaAccount] {
         let enabled = store.quotaAccounts.filter(\.isEnabled)
@@ -36,36 +38,42 @@ struct WidgetGalleryView: View {
                 Spacer(minLength: formFactor == .unfoldedBook ? 30 : 96)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, 10)
+        }
+        .sheet(isPresented: $showWeatherEditor) {
+            WeatherQuickEditorSheet()
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showFolderQuickEditor) {
+            folderQuickEditorSheet
         }
     }
 
-    // MARK: - 1. Unfolded 7.6" Book Dual-Page Layout (Hinge-Safe 22pt Center Gutter)
+    // MARK: - 1. Unfolded 7.6" Book Dual-Page Layout
 
     private var unfoldedBookCanvas: some View {
-        HStack(alignment: .top, spacing: 22) {
-            // Left Book Page: Standalone Cards OR Combined Multi-Platform Single Widget
+        HStack(alignment: .top, spacing: 20) {
             quotaSection
                 .frame(maxWidth: .infinity)
 
-            // Right Book Page: Independent Large Folder + Minimalist Status Pair
             VStack(spacing: 14) {
                 independentLargeFolderCard
                 minimalUtilityPair
+                countdownCalendarPair
             }
             .frame(maxWidth: .infinity)
         }
     }
 
-    // MARK: - 2. 90° Half-Folded Tabletop Flex Mode (Upper Ambient HUD + Hinge Crease + Lower Touch Deck)
+    // MARK: - 2. 90° Half-Folded Tabletop Flex Mode
 
     private var tabletopFlexCanvas: some View {
         VStack(spacing: 16) {
-            // Upper Screen (angled toward user on desk): Combined Single Widget or Side-by-Side Platform Cards
             if store.theme.combinePlatformsInOneCard {
                 KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
                     MultiPlatformQuotaCardView(accounts: enabledPlatforms, theme: store.theme, size: .extraLarge)
                 }
+                .onTapGesture { selectedTab = .quota }
             } else {
                 let cols = Array(repeating: GridItem(.flexible(), spacing: 14), count: min(2, max(1, enabledPlatforms.count)))
                 LazyVGrid(columns: cols, spacing: 14) {
@@ -75,29 +83,32 @@ struct WidgetGalleryView: View {
                 }
             }
 
-            // Horizontal Foldable Hinge Safe Zone Indicator
             HStack(spacing: 10) {
                 Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
                 Text("DUO HINGE · 90° FLEX")
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.36))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
             }
             .padding(.vertical, 2)
 
-            // Lower Screen (flat on desk for touch): Independent Quick App Dock + Telemetry/Weather
             HStack(alignment: .top, spacing: 14) {
                 independentLargeFolderCard
                     .frame(maxWidth: .infinity)
                 VStack(spacing: 14) {
                     KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                         WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
-                            .frame(height: 102)
+                            .frame(height: 92)
                     }
+                    .onTapGesture { showWeatherEditor = true }
+
                     KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                         SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
-                            .frame(height: 102)
+                            .frame(height: 92)
                     }
+                    .onTapGesture { selectedTab = .tools }
                 }
                 .frame(width: 176)
             }
@@ -111,10 +122,11 @@ struct WidgetGalleryView: View {
             quotaSection
             independentLargeFolderCard
             minimalUtilityPair
+            countdownCalendarPair
         }
     }
 
-    // MARK: - Reusable Quota Section (Standalone Cards vs Multi-Platform Single Widget)
+    // MARK: - Reusable Interactive Widget Cards
 
     @ViewBuilder
     private var quotaSection: some View {
@@ -122,6 +134,7 @@ struct WidgetGalleryView: View {
             KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
                 MultiPlatformQuotaCardView(accounts: enabledPlatforms, theme: store.theme, size: .large)
             }
+            .onTapGesture { selectedTab = .quota }
         } else {
             VStack(spacing: 14) {
                 ForEach(enabledPlatforms) { account in
@@ -136,6 +149,7 @@ struct WidgetGalleryView: View {
             SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium)
                 .frame(height: 76)
         }
+        .onTapGesture { selectedTab = .quota }
     }
 
     private var independentLargeFolderCard: some View {
@@ -143,7 +157,14 @@ struct WidgetGalleryView: View {
         let folderTheme = folder.resolvedTheme(fallback: store.theme)
 
         return KIWISurfaceCard(theme: folderTheme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.cardPadding) {
-            LargeFolderContentView(folder: folder, theme: store.theme, size: .large)
+            VStack(alignment: .leading, spacing: 10) {
+                LargeFolderContentView(folder: folder, theme: store.theme, size: .large)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            folderRenameDraft = folder.title
+            showFolderQuickEditor = true
         }
     }
 
@@ -151,19 +172,79 @@ struct WidgetGalleryView: View {
         HStack(spacing: 14) {
             KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
                 SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .small)
-                    .frame(height: 88)
+                    .frame(height: 84)
             }
+            .onTapGesture { selectedTab = .tools }
+
             KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
                 WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .small)
-                    .frame(height: 88)
+                    .frame(height: 84)
             }
+            .onTapGesture { showWeatherEditor = true }
         }
     }
 
-    // MARK: - Clean Minimal Top Controls
+    private var countdownCalendarPair: some View {
+        let firstCountdown = store.countdowns.first ?? KIWIStore.defaultSnapshot().countdowns[0]
+        return HStack(spacing: 14) {
+            KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
+                CountdownMatrixContentView(event: firstCountdown, theme: store.theme, size: .small)
+                    .frame(height: 84)
+            }
+            .onTapGesture { selectedTab = .tools }
+
+            KIWISurfaceCard(theme: store.theme, cornerRadius: KIWIDesignTokens.cardCornerRadius, padding: KIWIDesignTokens.smallCardPadding) {
+                CalendarMatrixContentView(events: store.calendarEvents, theme: store.theme, size: .small)
+                    .frame(height: 84)
+            }
+            .onTapGesture { selectedTab = .tools }
+        }
+    }
+
+    // MARK: - Quick Folder Rename Sheet (Directly from Home Card Tap)
+
+    private var folderQuickEditorSheet: some View {
+        NavigationStack {
+            Form {
+                Section("修改文件夹名称") {
+                    TextField("输入文件夹名称", text: $folderRenameDraft)
+                        .onSubmit { saveQuickFolderName() }
+                    Button("保存名称") {
+                        saveQuickFolderName()
+                    }
+                    .disabled(folderRenameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+
+                Section {
+                    Button("前往配置本机应用与独立外观") {
+                        showFolderQuickEditor = false
+                        selectedTab = .folders
+                    }
+                }
+            }
+            .navigationTitle("大文件夹快捷设置")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showFolderQuickEditor = false }
+                }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func saveQuickFolderName() {
+        let clean = folderRenameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !store.folders.isEmpty else { return }
+        store.folders[0].title = clean
+        store.saveAndReloadWidgets()
+        showFolderQuickEditor = false
+    }
+
+    // MARK: - Clean Minimal Top Controls (Strictly Single-Line, Zero Wrapping!)
 
     private var minimalTopBar: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 8) {
             HStack(spacing: 8) {
                 DotMatrixText(
                     "KIWI",
@@ -174,12 +255,16 @@ struct WidgetGalleryView: View {
                     glowIntensity: store.theme.dotGlowIntensity,
                     inactiveOpacity: 0.0
                 )
+                .fixedSize()
+
                 Text("iPhone Duo")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.48))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
-            Spacer()
+            Spacer(minLength: 6)
 
             HStack(spacing: 8) {
                 Button {
@@ -204,6 +289,8 @@ struct WidgetGalleryView: View {
                 } label: {
                     Text(syncedToast ? "已同步" : "同步桌面")
                         .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 6.5)
                         .background(Capsule().fill(Color.white))
@@ -216,7 +303,6 @@ struct WidgetGalleryView: View {
 
     private var postureAndStyleBar: some View {
         VStack(spacing: 9) {
-            // Foldable Posture Switcher (Auto / 7.6" Book / 5.4" Outer / 90° Flex)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach(iPhoneDuoPosture.allCases) { pos in
@@ -232,6 +318,8 @@ struct WidgetGalleryView: View {
                                     .font(.system(size: 11))
                                 Text(pos.displayName)
                                     .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6.5)
@@ -243,7 +331,6 @@ struct WidgetGalleryView: View {
                 }
             }
 
-            // Glass Material + Standalone / Multi-Platform Widget Mode Switcher
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     Button {
@@ -257,6 +344,8 @@ struct WidgetGalleryView: View {
                                 .font(.system(size: 11))
                             Text(store.theme.combinePlatformsInOneCard ? "多平台同屏" : "独立分卡")
                                 .font(KIWIDesignTokens.pillActiveFont)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6.5)
@@ -276,6 +365,8 @@ struct WidgetGalleryView: View {
                         } label: {
                             Text(style.shortName)
                                 .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 6.5)
                                 .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.06)))
@@ -286,6 +377,135 @@ struct WidgetGalleryView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - Reusable Weather City Editor Sheet (Accessible Directly from Home Weather Card!)
+
+struct WeatherQuickEditorSheet: View {
+    @EnvironmentObject private var store: KIWIStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var cityQuery: String = ""
+    @State private var searchResults: [WeatherCityPreset] = []
+    @State private var isSearching: Bool = false
+    @State private var isFetchingWeather: Bool = false
+    @State private var statusText: String = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("当前天气组件") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(store.weather.cityName)
+                                .font(.headline)
+                            Text("\(store.weather.condition.labelCN) · \(store.weather.temperature)°C (最高 \(store.weather.highTemp)° / 最低 \(store.weather.lowTemp)°)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if isFetchingWeather {
+                            ProgressView()
+                        }
+                    }
+                    if !statusText.isEmpty {
+                        Text(statusText)
+                            .font(.caption)
+                            .foregroundStyle(store.theme.accent.primaryColor)
+                    }
+                }
+
+                Section("搜索全球/全国任意城市或区县") {
+                    HStack {
+                        TextField("输入城市名 (如: 南京 / 青岛 / 三亚 / Osaka)", text: $cityQuery)
+                            .onSubmit { runCitySearch() }
+                        Button(isSearching ? "搜索中" : "搜索") {
+                            runCitySearch()
+                        }
+                        .disabled(cityQuery.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
+                    }
+
+                    ForEach(searchResults) { city in
+                        Button {
+                            selectCity(city)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(city.name).foregroundStyle(.white)
+                                    if !city.subtitle.isEmpty {
+                                        Text(city.subtitle).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Text(String(format: "%.2f, %.2f", city.latitude, city.longitude))
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section("热门城市快速切换") {
+                    ForEach(WeatherCityPreset.presets) { preset in
+                        Button {
+                            selectCity(preset)
+                        } label: {
+                            HStack {
+                                Text(preset.name).foregroundStyle(.white)
+                                Text(preset.subtitle).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                if store.weather.cityName == preset.name {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(store.theme.accent.primaryColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("修改天气地区")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func runCitySearch() {
+        let q = cityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        Task { @MainActor in
+            isSearching = true
+            searchResults = await WeatherService.searchCities(query: q)
+            statusText = searchResults.isEmpty ? "未找到匹配城市，请尝试输入地级市名称" : "找到 \(searchResults.count) 个地区，点击即可切换"
+            isSearching = false
+        }
+    }
+
+    private func selectCity(_ preset: WeatherCityPreset) {
+        Task { @MainActor in
+            isFetchingWeather = true
+            // Optimistically switch city immediately so UI NEVER gets stuck on old city!
+            store.weather.cityName = preset.name
+            store.weather.latitude = preset.latitude
+            store.weather.longitude = preset.longitude
+            store.saveAndReloadWidgets()
+
+            let fresh = await WeatherService.fetchWeather(
+                cityName: preset.name,
+                latitude: preset.latitude,
+                longitude: preset.longitude,
+                fallback: store.weather
+            )
+            store.weather = fresh
+            store.saveAndReloadWidgets()
+            statusText = "已切换至 \(fresh.cityName) · \(fresh.temperature)°C (\(fresh.condition.labelCN))"
+            isFetchingWeather = false
         }
     }
 }

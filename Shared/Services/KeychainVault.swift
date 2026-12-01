@@ -1,17 +1,30 @@
 import Foundation
 import Security
 
-// MARK: - Shared Keychain + App Group Credential Vault (Works in Both App & WidgetKit Extension)
+// MARK: - Shared Keychain + App Group Credential Vault (Supports Per-Account & Global Remote Relay Secrets)
 
 public enum KeychainVault {
     private static let service = "com.kiwi.app.ai-credentials"
     private static let fallbackPrefix = "kiwi.vault.fallback."
 
-    public static func saveToken(_ token: String, for accountID: UUID) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = accountID.uuidString
+    // Reserved global secret slot keys for Secure Non-LAN Remote Relay
+    public static let remoteRelayTokenKey = "kiwi.global.remote_relay_token"
+    public static let remoteRelayE2EKey = "kiwi.global.remote_relay_e2e_key"
 
-        // Mirror into App Group UserDefaults so unsigned/personal-team WidgetKit builds can still read in background timelines
+    public static func saveToken(_ token: String, for accountID: UUID) {
+        saveSecret(token, forKey: accountID.uuidString)
+    }
+
+    public static func loadToken(for accountID: UUID) -> String {
+        loadSecret(forKey: accountID.uuidString)
+    }
+
+    public static func hasToken(for accountID: UUID) -> Bool {
+        !loadToken(for: accountID).isEmpty
+    }
+
+    public static func saveSecret(_ secret: String, forKey key: String) {
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         let defaults = UserDefaults(suiteName: KIWIStore.appGroupID) ?? .standard
         if trimmed.isEmpty {
             defaults.removeObject(forKey: fallbackPrefix + key)
@@ -25,8 +38,7 @@ public enum KeychainVault {
         }
     }
 
-    public static func loadToken(for accountID: UUID) -> String {
-        let key = accountID.uuidString
+    public static func loadSecret(forKey key: String) -> String {
         if let data = readKeychainItem(account: key),
            let str = String(data: data, encoding: .utf8),
            !str.isEmpty {
@@ -39,10 +51,6 @@ public enum KeychainVault {
             return str
         }
         return ""
-    }
-
-    public static func hasToken(for accountID: UUID) -> Bool {
-        !loadToken(for: accountID).isEmpty
     }
 
     // MARK: - Native Security Framework Operations
@@ -61,7 +69,7 @@ public enum KeychainVault {
         if status == errSecItemNotFound {
             var insert = query
             insert[kSecValueData as String] = data
-            insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            insert[kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
             SecItemAdd(insert as CFDictionary, nil)
         }
     }
