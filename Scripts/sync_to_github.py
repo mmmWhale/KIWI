@@ -101,7 +101,7 @@ def main() -> None:
         f"/repos/{args.owner}/{args.repo}/git/commits",
         args.token,
         {
-            "message": "feat: connect real AI quota APIs & Keychain vault (no fake defaults), add local iPhone app discovery & custom icons for folders, and move Duo full-screen nav rail to right side",
+            "message": "fix(widgets): isolate UIApplication.shared to main app target and guard extension-unavailable APIs for KIWIWidgets",
             "tree": t_resp["sha"],
             "parents": [parent_sha],
         },

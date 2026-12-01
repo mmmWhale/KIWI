@@ -157,16 +157,18 @@ public final class SystemTelemetryService {
     // MARK: - Battery & Thermal
 
     private func readBatteryStats() -> (level: Double, charging: Bool) {
-        #if canImport(UIKit)
-        // UIDevice battery properties are safe to read; enable monitoring if on main thread
+        #if canImport(UIKit) && !KIWI_WIDGET_EXTENSION
         if Thread.isMainThread {
-            UIDevice.current.isBatteryMonitoringEnabled = true
+            return MainActor.assumeIsolated {
+                UIDevice.current.isBatteryMonitoringEnabled = true
+                let rawLevel = UIDevice.current.batteryLevel
+                let state = UIDevice.current.batteryState
+                let level = rawLevel >= 0 ? Double(rawLevel) : 0.86
+                let charging = (state == .charging || state == .full)
+                return (level, charging)
+            }
         }
-        let rawLevel = UIDevice.current.batteryLevel
-        let state = UIDevice.current.batteryState
-        let level = rawLevel >= 0 ? Double(rawLevel) : 0.86
-        let charging = (state == .charging || state == .full)
-        return (level, charging)
+        return (0.88, false)
         #else
         return (0.88, false)
         #endif
@@ -183,8 +185,13 @@ public final class SystemTelemetryService {
     }
 
     private func readDeviceName() -> String {
-        #if canImport(UIKit)
-        return UIDevice.current.model
+        #if canImport(UIKit) && !KIWI_WIDGET_EXTENSION
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated {
+                UIDevice.current.model
+            }
+        }
+        return "iPhone"
         #else
         return "iPhone"
         #endif

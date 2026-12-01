@@ -11,6 +11,7 @@ import UIKit
 
 struct FolderBuilderView: View {
     @EnvironmentObject private var store: KIWIStore
+    @Environment(\.openURL) private var openURL
     @State private var selectedFolderIndex: Int = 0
     @State private var installedSchemes: Set<String> = []
     @State private var hasScannedDevice: Bool = false
@@ -171,9 +172,9 @@ struct FolderBuilderView: View {
 
                         Spacer()
 
-                        // Test Open on Device
+                        // Test Open on Device via SwiftUI Environment openURL
                         Button {
-                            LocalAppDiscoveryService.openLocalApp(app)
+                            openURL(app.launchURL)
                         } label: {
                             Text("测试")
                                 .font(.system(size: 10.5, weight: .semibold))

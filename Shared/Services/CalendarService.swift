@@ -136,9 +136,11 @@ public enum CalendarService {
         let status = EKEventStore.authorizationStatus(for: .event)
 
         var granted = (status == .fullAccess)
+        #if !KIWI_WIDGET_EXTENSION
         if status == .notDetermined {
             granted = (try? await store.requestFullAccessToEvents()) ?? false
         }
+        #endif
         guard granted else { return fallback }
 
         let now = Date()

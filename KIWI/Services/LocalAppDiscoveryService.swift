@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 #endif
 
-// MARK: - On-Device Local App Scanner & App Icon Resolver
+// MARK: - On-Device Local App Scanner & App Icon Resolver (Main App Target Only)
 
 public struct AppStoreSearchCandidate: Identifiable, Sendable {
     public var id: Int { trackId }
@@ -26,10 +26,11 @@ public enum LocalAppDiscoveryService {
 
     /// Scans `KIWIStore.presetAppLibrary` on the physical iPhone using `UIApplication.shared.canOpenURL(_:)`
     /// (backed by the 48 `LSApplicationQueriesSchemes` entries in `KIWI/Info.plist`).
+    @available(iOSApplicationExtension, unavailable)
     @MainActor
     public static func scanInstalledPresetSchemes() -> Set<String> {
         var installed: Set<String> = []
-        #if canImport(UIKit)
+        #if canImport(UIKit) && !KIWI_WIDGET_EXTENSION
         for item in KIWIStore.presetAppLibrary {
             let url = item.launchURL
             if UIApplication.shared.canOpenURL(url) {
@@ -38,14 +39,6 @@ public enum LocalAppDiscoveryService {
         }
         #endif
         return installed
-    }
-
-    /// Tests opening a configured local app directly on the device.
-    @MainActor
-    public static func openLocalApp(_ item: LauncherAppItem) {
-        #if canImport(UIKit)
-        UIApplication.shared.open(item.launchURL, options: [:], completionHandler: nil)
-        #endif
     }
 
     /// Searches Apple's official software catalog so users can configure ANY app installed on their iPhone
