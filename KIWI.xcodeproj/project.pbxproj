@@ -7,47 +7,49 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		D6F0F16471556B48812E5403 /* KIWITheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3E8F8BF0303C06031CF10C /* KIWITheme.swift */; };
-		4C36F71EEB77F5FB955DCE1F /* KIWITheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3E8F8BF0303C06031CF10C /* KIWITheme.swift */; };
-		0E36F293564B5439ED4E4DE3 /* KIWIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11090A7235C8E057A44955CF /* KIWIModels.swift */; };
-		3B499955BBBCAF2405899A78 /* KIWIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11090A7235C8E057A44955CF /* KIWIModels.swift */; };
-		3221CD6D655086E1170EE234 /* KIWIStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130D3E291506AE59514F1F21 /* KIWIStore.swift */; };
-		4ABADBF37C3F65BF99E8710A /* KIWIStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130D3E291506AE59514F1F21 /* KIWIStore.swift */; };
-		46718E957690D079124E65D7 /* DotMatrixRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */; };
-		BA735A5C5FB526524CF23614 /* DotMatrixRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */; };
-		B24478A61DFF6F639CE4675B /* StyleContainers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */; };
-		4F01BFE0349D848E560634B6 /* StyleContainers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */; };
-		C979DA43814518A18C46816F /* ProgressAndRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */; };
-		FFA7EA1E71C973DA75F10C74 /* ProgressAndRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */; };
-		F8918C978318FE23F7D333CD /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */; };
-		C330CFA68004393C27BF3B16 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */; };
-		FF47B9551FD92B99EBCCF666 /* SystemTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */; };
-		7207D94A9D1093362F3B723A /* SystemTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */; };
-		65DEEF1083101C90A1A8F47C /* QuotaMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */; };
-		FBBB5A28E515A7BD1C3EF6B7 /* QuotaMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */; };
-		0C995C5AE4AC33A6F20D514A /* WeatherService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960FA235619F6746B1FD47CC /* WeatherService.swift */; };
-		7B2A2C658DB06548DDFEEFB9 /* WeatherService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960FA235619F6746B1FD47CC /* WeatherService.swift */; };
-		8D5B31507BB67A83F50609C1 /* CalendarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA960357C86416A56E35AD4 /* CalendarService.swift */; };
-		EAEBB54F4176D11FBFB5F17A /* CalendarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA960357C86416A56E35AD4 /* CalendarService.swift */; };
-		A2C0A39FACD9F3788D0A4332 /* RefreshIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */; };
-		F1D88042A447A5F826A8D2A6 /* RefreshIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */; };
-		850E8D158F717EF3FF06BC42 /* KIWIModuleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */; };
-		675171214EE184BE3AD2AD21 /* KIWIModuleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */; };
 		014C8AE04E1CB1C5E8F1A3A5 /* KIWIApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E22659ADA08CA7B924A0FA3 /* KIWIApp.swift */; };
 		02AABFFC2B621AB29D3D214D /* LocalAppDiscoveryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61E288E3F3523240F4515A18 /* LocalAppDiscoveryService.swift */; };
-		A165B696856EDAB5BCDCB23D /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E4CBE15945EA3507D58F52 /* MainTabView.swift */; };
-		AE37B15D2810A17D7DC833DC /* WidgetGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1BFF243E3193236CAF2D48 /* WidgetGalleryView.swift */; };
-		1F8940B5D88DB3F7C9F7A3CD /* StyleStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CC926CF75039024ED7D6E9A /* StyleStudioView.swift */; };
-		3923AAF210EAB1FB5CB50FE0 /* QuotaConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E04175C5DFD1A12B99D6EE6B /* QuotaConfigView.swift */; };
-		7874DD0E1B90A03AB4AF5085 /* FolderBuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9464C1E3356ED9C5FDD809F8 /* FolderBuilderView.swift */; };
+		0C995C5AE4AC33A6F20D514A /* WeatherService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960FA235619F6746B1FD47CC /* WeatherService.swift */; };
+		0E36F293564B5439ED4E4DE3 /* KIWIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11090A7235C8E057A44955CF /* KIWIModels.swift */; };
 		1078C0142570FDAE93789131 /* CountdownAndToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C0DA6369E71C417B186A0E2 /* CountdownAndToolsView.swift */; };
-		F3EC6E15DDEFD8F711E76372 /* KIWIWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006021A1384E5BB3899BB681 /* KIWIWidgetIntents.swift */; };
-		B31036D00585061A649CF516 /* KIWIWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27E52CF2385BE2BE3B7F2178 /* KIWIWidgetBundle.swift */; };
-		6A82E7A6E1EA79FA21FC5319 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 23BEC398284A6714B31ACD39 /* Assets.xcassets */; };
-		D673D5D09AEFE646163033E4 /* KIWIWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 367DCCBE91059AF54DC2DC84 /* KIWIWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		35B2028021389C54461E7B70 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 41FA2A7AEFF2C752CE98B828 /* WidgetKit.framework */; };
 		1F530DDB913CDBF4C6EE2FC7 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DA749F6627FD75143DF027CA /* SwiftUI.framework */; };
+		1F8940B5D88DB3F7C9F7A3CD /* StyleStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CC926CF75039024ED7D6E9A /* StyleStudioView.swift */; };
+		3221CD6D655086E1170EE234 /* KIWIStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130D3E291506AE59514F1F21 /* KIWIStore.swift */; };
+		35B2028021389C54461E7B70 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 41FA2A7AEFF2C752CE98B828 /* WidgetKit.framework */; };
+		3923AAF210EAB1FB5CB50FE0 /* QuotaConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E04175C5DFD1A12B99D6EE6B /* QuotaConfigView.swift */; };
+		3B499955BBBCAF2405899A78 /* KIWIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11090A7235C8E057A44955CF /* KIWIModels.swift */; };
+		46718E957690D079124E65D7 /* DotMatrixRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */; };
+		4ABADBF37C3F65BF99E8710A /* KIWIStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130D3E291506AE59514F1F21 /* KIWIStore.swift */; };
+		4C36F71EEB77F5FB955DCE1F /* KIWITheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3E8F8BF0303C06031CF10C /* KIWITheme.swift */; };
+		4F01BFE0349D848E560634B6 /* StyleContainers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */; };
+		65DEEF1083101C90A1A8F47C /* QuotaMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */; };
+		675171214EE184BE3AD2AD21 /* KIWIModuleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */; };
+		6A82E7A6E1EA79FA21FC5319 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 23BEC398284A6714B31ACD39 /* Assets.xcassets */; };
+		6B19D4E1AA0147C088991101 /* KIWIDotMatrix.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6B19D4E1AA0147C088991100 /* KIWIDotMatrix.ttf */; };
+		6B19D4E1AA0147C088991102 /* KIWIDotMatrix.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6B19D4E1AA0147C088991100 /* KIWIDotMatrix.ttf */; };
+		7207D94A9D1093362F3B723A /* SystemTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */; };
+		7874DD0E1B90A03AB4AF5085 /* FolderBuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9464C1E3356ED9C5FDD809F8 /* FolderBuilderView.swift */; };
+		7B2A2C658DB06548DDFEEFB9 /* WeatherService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960FA235619F6746B1FD47CC /* WeatherService.swift */; };
+		850E8D158F717EF3FF06BC42 /* KIWIModuleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */; };
+		8D5B31507BB67A83F50609C1 /* CalendarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA960357C86416A56E35AD4 /* CalendarService.swift */; };
+		A165B696856EDAB5BCDCB23D /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E4CBE15945EA3507D58F52 /* MainTabView.swift */; };
+		A2C0A39FACD9F3788D0A4332 /* RefreshIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */; };
+		AE37B15D2810A17D7DC833DC /* WidgetGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1BFF243E3193236CAF2D48 /* WidgetGalleryView.swift */; };
+		B24478A61DFF6F639CE4675B /* StyleContainers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */; };
+		B31036D00585061A649CF516 /* KIWIWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27E52CF2385BE2BE3B7F2178 /* KIWIWidgetBundle.swift */; };
+		BA735A5C5FB526524CF23614 /* DotMatrixRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */; };
+		C330CFA68004393C27BF3B16 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */; };
+		C979DA43814518A18C46816F /* ProgressAndRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */; };
+		D673D5D09AEFE646163033E4 /* KIWIWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 367DCCBE91059AF54DC2DC84 /* KIWIWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D6F0F16471556B48812E5403 /* KIWITheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3E8F8BF0303C06031CF10C /* KIWITheme.swift */; };
 		E508B5520AB951C8B20FCB9B /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 00DC2E3207A235B97717CC4A /* AppIntents.framework */; };
+		EAEBB54F4176D11FBFB5F17A /* CalendarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA960357C86416A56E35AD4 /* CalendarService.swift */; };
+		F1D88042A447A5F826A8D2A6 /* RefreshIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */; };
+		F3EC6E15DDEFD8F711E76372 /* KIWIWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006021A1384E5BB3899BB681 /* KIWIWidgetIntents.swift */; };
+		F8918C978318FE23F7D333CD /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */; };
+		FBBB5A28E515A7BD1C3EF6B7 /* QuotaMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */; };
+		FF47B9551FD92B99EBCCF666 /* SystemTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */; };
+		FFA7EA1E71C973DA75F10C74 /* ProgressAndRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -75,39 +77,42 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		1E3E8F8BF0303C06031CF10C /* KIWITheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWITheme.swift"; path = "Shared/Models/KIWITheme.swift"; sourceTree = "<group>"; };
-		11090A7235C8E057A44955CF /* KIWIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWIModels.swift"; path = "Shared/Models/KIWIModels.swift"; sourceTree = "<group>"; };
-		130D3E291506AE59514F1F21 /* KIWIStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWIStore.swift"; path = "Shared/Models/KIWIStore.swift"; sourceTree = "<group>"; };
-		0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DotMatrixRenderer.swift"; path = "Shared/DesignSystem/DotMatrixRenderer.swift"; sourceTree = "<group>"; };
-		C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StyleContainers.swift"; path = "Shared/DesignSystem/StyleContainers.swift"; sourceTree = "<group>"; };
-		CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProgressAndRings.swift"; path = "Shared/DesignSystem/ProgressAndRings.swift"; sourceTree = "<group>"; };
-		2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainVault.swift"; path = "Shared/Services/KeychainVault.swift"; sourceTree = "<group>"; };
-		64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SystemTelemetryService.swift"; path = "Shared/Services/SystemTelemetryService.swift"; sourceTree = "<group>"; };
-		501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QuotaMonitorService.swift"; path = "Shared/Services/QuotaMonitorService.swift"; sourceTree = "<group>"; };
-		960FA235619F6746B1FD47CC /* WeatherService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WeatherService.swift"; path = "Shared/Services/WeatherService.swift"; sourceTree = "<group>"; };
-		3DA960357C86416A56E35AD4 /* CalendarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CalendarService.swift"; path = "Shared/Services/CalendarService.swift"; sourceTree = "<group>"; };
-		65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RefreshIntent.swift"; path = "Shared/Services/RefreshIntent.swift"; sourceTree = "<group>"; };
-		AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWIModuleViews.swift"; path = "Shared/WidgetViews/KIWIModuleViews.swift"; sourceTree = "<group>"; };
-		0E22659ADA08CA7B924A0FA3 /* KIWIApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWIApp.swift"; path = "KIWI/KIWIApp.swift"; sourceTree = "<group>"; };
-		61E288E3F3523240F4515A18 /* LocalAppDiscoveryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocalAppDiscoveryService.swift"; path = "KIWI/Services/LocalAppDiscoveryService.swift"; sourceTree = "<group>"; };
-		79E4CBE15945EA3507D58F52 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MainTabView.swift"; path = "KIWI/Views/MainTabView.swift"; sourceTree = "<group>"; };
-		AD1BFF243E3193236CAF2D48 /* WidgetGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetGalleryView.swift"; path = "KIWI/Views/WidgetGalleryView.swift"; sourceTree = "<group>"; };
-		7CC926CF75039024ED7D6E9A /* StyleStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StyleStudioView.swift"; path = "KIWI/Views/StyleStudioView.swift"; sourceTree = "<group>"; };
-		E04175C5DFD1A12B99D6EE6B /* QuotaConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QuotaConfigView.swift"; path = "KIWI/Views/QuotaConfigView.swift"; sourceTree = "<group>"; };
-		9464C1E3356ED9C5FDD809F8 /* FolderBuilderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FolderBuilderView.swift"; path = "KIWI/Views/FolderBuilderView.swift"; sourceTree = "<group>"; };
-		4C0DA6369E71C417B186A0E2 /* CountdownAndToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CountdownAndToolsView.swift"; path = "KIWI/Views/CountdownAndToolsView.swift"; sourceTree = "<group>"; };
-		006021A1384E5BB3899BB681 /* KIWIWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWIWidgetIntents.swift"; path = "KIWIWidgets/KIWIWidgetIntents.swift"; sourceTree = "<group>"; };
-		27E52CF2385BE2BE3B7F2178 /* KIWIWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KIWIWidgetBundle.swift"; path = "KIWIWidgets/KIWIWidgetBundle.swift"; sourceTree = "<group>"; };
-		23BEC398284A6714B31ACD39 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "KIWI/Assets.xcassets"; sourceTree = "<group>"; };
-		68AA2F626A635BDAC0E32921 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "KIWI/Info.plist"; sourceTree = "<group>"; };
-		8247462BA8343B8BB74E097E /* KIWI.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "KIWI.entitlements"; path = "KIWI/KIWI.entitlements"; sourceTree = "<group>"; };
-		ACD0210F5BAF144C21540365 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "KIWIWidgets/Info.plist"; sourceTree = "<group>"; };
-		E1277052C89CF4CE4DA69120 /* KIWIWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "KIWIWidgets.entitlements"; path = "KIWIWidgets/KIWIWidgets.entitlements"; sourceTree = "<group>"; };
-		F1CE9AF62C04C51A7952EB15 /* KIWI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KIWI.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		367DCCBE91059AF54DC2DC84 /* KIWIWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KIWIWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		41FA2A7AEFF2C752CE98B828 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
-		DA749F6627FD75143DF027CA /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		006021A1384E5BB3899BB681 /* KIWIWidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWIWidgetIntents.swift; path = KIWIWidgets/KIWIWidgetIntents.swift; sourceTree = "<group>"; };
 		00DC2E3207A235B97717CC4A /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
+		0829BA9B6F294B25C6C21623 /* DotMatrixRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DotMatrixRenderer.swift; path = Shared/DesignSystem/DotMatrixRenderer.swift; sourceTree = "<group>"; };
+		0E22659ADA08CA7B924A0FA3 /* KIWIApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWIApp.swift; path = KIWI/KIWIApp.swift; sourceTree = "<group>"; };
+		11090A7235C8E057A44955CF /* KIWIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWIModels.swift; path = Shared/Models/KIWIModels.swift; sourceTree = "<group>"; };
+		130D3E291506AE59514F1F21 /* KIWIStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWIStore.swift; path = Shared/Models/KIWIStore.swift; sourceTree = "<group>"; };
+		1E3E8F8BF0303C06031CF10C /* KIWITheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWITheme.swift; path = Shared/Models/KIWITheme.swift; sourceTree = "<group>"; };
+		1F173FE830BED0A7000831EE /* KIWIWidgetsDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = KIWIWidgetsDebug.entitlements; path = KIWIWidgets/KIWIWidgetsDebug.entitlements; sourceTree = "<group>"; };
+		1F173FE930BED0AE000831EE /* KIWIDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = KIWIDebug.entitlements; path = KIWI/KIWIDebug.entitlements; sourceTree = "<group>"; };
+		2050CCEB0B9DCACE57A2DC84 /* KeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KeychainVault.swift; path = Shared/Services/KeychainVault.swift; sourceTree = "<group>"; };
+		23BEC398284A6714B31ACD39 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = KIWI/Assets.xcassets; sourceTree = "<group>"; };
+		27E52CF2385BE2BE3B7F2178 /* KIWIWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWIWidgetBundle.swift; path = KIWIWidgets/KIWIWidgetBundle.swift; sourceTree = "<group>"; };
+		367DCCBE91059AF54DC2DC84 /* KIWIWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KIWIWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		3DA960357C86416A56E35AD4 /* CalendarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CalendarService.swift; path = Shared/Services/CalendarService.swift; sourceTree = "<group>"; };
+		41FA2A7AEFF2C752CE98B828 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		4C0DA6369E71C417B186A0E2 /* CountdownAndToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CountdownAndToolsView.swift; path = KIWI/Views/CountdownAndToolsView.swift; sourceTree = "<group>"; };
+		501ED2498CDC90F88816ABF8 /* QuotaMonitorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuotaMonitorService.swift; path = Shared/Services/QuotaMonitorService.swift; sourceTree = "<group>"; };
+		61E288E3F3523240F4515A18 /* LocalAppDiscoveryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalAppDiscoveryService.swift; path = KIWI/Services/LocalAppDiscoveryService.swift; sourceTree = "<group>"; };
+		64ECA65404A8F7FB467FF6F6 /* SystemTelemetryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SystemTelemetryService.swift; path = Shared/Services/SystemTelemetryService.swift; sourceTree = "<group>"; };
+		65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefreshIntent.swift; path = Shared/Services/RefreshIntent.swift; sourceTree = "<group>"; };
+		68AA2F626A635BDAC0E32921 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = KIWI/Info.plist; sourceTree = "<group>"; };
+		6B19D4E1AA0147C088991100 /* KIWIDotMatrix.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = KIWIDotMatrix.ttf; path = Shared/Resources/KIWIDotMatrix.ttf; sourceTree = "<group>"; };
+		79E4CBE15945EA3507D58F52 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MainTabView.swift; path = KIWI/Views/MainTabView.swift; sourceTree = "<group>"; };
+		7CC926CF75039024ED7D6E9A /* StyleStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StyleStudioView.swift; path = KIWI/Views/StyleStudioView.swift; sourceTree = "<group>"; };
+		8247462BA8343B8BB74E097E /* KIWI.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = KIWI.entitlements; path = KIWI/KIWI.entitlements; sourceTree = "<group>"; };
+		9464C1E3356ED9C5FDD809F8 /* FolderBuilderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FolderBuilderView.swift; path = KIWI/Views/FolderBuilderView.swift; sourceTree = "<group>"; };
+		960FA235619F6746B1FD47CC /* WeatherService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WeatherService.swift; path = Shared/Services/WeatherService.swift; sourceTree = "<group>"; };
+		ACD0210F5BAF144C21540365 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = KIWIWidgets/Info.plist; sourceTree = "<group>"; };
+		AD1BFF243E3193236CAF2D48 /* WidgetGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WidgetGalleryView.swift; path = KIWI/Views/WidgetGalleryView.swift; sourceTree = "<group>"; };
+		AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KIWIModuleViews.swift; path = Shared/WidgetViews/KIWIModuleViews.swift; sourceTree = "<group>"; };
+		C4D61C7B7E70084DD3855C00 /* StyleContainers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StyleContainers.swift; path = Shared/DesignSystem/StyleContainers.swift; sourceTree = "<group>"; };
+		CD86ED2DC04AE1ACCD73C562 /* ProgressAndRings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProgressAndRings.swift; path = Shared/DesignSystem/ProgressAndRings.swift; sourceTree = "<group>"; };
+		DA749F6627FD75143DF027CA /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		E04175C5DFD1A12B99D6EE6B /* QuotaConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuotaConfigView.swift; path = KIWI/Views/QuotaConfigView.swift; sourceTree = "<group>"; };
+		E1277052C89CF4CE4DA69120 /* KIWIWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = KIWIWidgets.entitlements; path = KIWIWidgets/KIWIWidgets.entitlements; sourceTree = "<group>"; };
+		F1CE9AF62C04C51A7952EB15 /* KIWI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KIWI.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -131,15 +136,16 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		9D0F8F6D2709E354B007F475 = {
+		26373304893B8CA443E0E965 /* KIWIWidgets */ = {
 			isa = PBXGroup;
 			children = (
-				4F718C9B216F8D6339773318 /* Shared */,
-				E45ADA058D31A5F0287C5075 /* KIWI */,
-				26373304893B8CA443E0E965 /* KIWIWidgets */,
-				C875A50ABA6B47E37172BFAD /* Frameworks */,
-				D0E72E68B8A48084EE535660 /* Products */,
+				1F173FE830BED0A7000831EE /* KIWIWidgetsDebug.entitlements */,
+				006021A1384E5BB3899BB681 /* KIWIWidgetIntents.swift */,
+				27E52CF2385BE2BE3B7F2178 /* KIWIWidgetBundle.swift */,
+				ACD0210F5BAF144C21540365 /* Info.plist */,
+				E1277052C89CF4CE4DA69120 /* KIWIWidgets.entitlements */,
 			);
+			name = KIWIWidgets;
 			sourceTree = "<group>";
 		};
 		4F718C9B216F8D6339773318 /* Shared */ = {
@@ -158,37 +164,20 @@
 				3DA960357C86416A56E35AD4 /* CalendarService.swift */,
 				65C5B54DE9353E4EF2B171E8 /* RefreshIntent.swift */,
 				AF2DCEC0C99DC605BCCD0075 /* KIWIModuleViews.swift */,
+				6B19D4E1AA0147C088991100 /* KIWIDotMatrix.ttf */,
 			);
 			name = Shared;
 			sourceTree = "<group>";
 		};
-		E45ADA058D31A5F0287C5075 /* KIWI */ = {
+		9D0F8F6D2709E354B007F475 = {
 			isa = PBXGroup;
 			children = (
-				0E22659ADA08CA7B924A0FA3 /* KIWIApp.swift */,
-				61E288E3F3523240F4515A18 /* LocalAppDiscoveryService.swift */,
-				79E4CBE15945EA3507D58F52 /* MainTabView.swift */,
-				AD1BFF243E3193236CAF2D48 /* WidgetGalleryView.swift */,
-				7CC926CF75039024ED7D6E9A /* StyleStudioView.swift */,
-				E04175C5DFD1A12B99D6EE6B /* QuotaConfigView.swift */,
-				9464C1E3356ED9C5FDD809F8 /* FolderBuilderView.swift */,
-				4C0DA6369E71C417B186A0E2 /* CountdownAndToolsView.swift */,
-				23BEC398284A6714B31ACD39 /* Assets.xcassets */,
-				68AA2F626A635BDAC0E32921 /* Info.plist */,
-				8247462BA8343B8BB74E097E /* KIWI.entitlements */,
+				4F718C9B216F8D6339773318 /* Shared */,
+				E45ADA058D31A5F0287C5075 /* KIWI */,
+				26373304893B8CA443E0E965 /* KIWIWidgets */,
+				C875A50ABA6B47E37172BFAD /* Frameworks */,
+				D0E72E68B8A48084EE535660 /* Products */,
 			);
-			name = KIWI;
-			sourceTree = "<group>";
-		};
-		26373304893B8CA443E0E965 /* KIWIWidgets */ = {
-			isa = PBXGroup;
-			children = (
-				006021A1384E5BB3899BB681 /* KIWIWidgetIntents.swift */,
-				27E52CF2385BE2BE3B7F2178 /* KIWIWidgetBundle.swift */,
-				ACD0210F5BAF144C21540365 /* Info.plist */,
-				E1277052C89CF4CE4DA69120 /* KIWIWidgets.entitlements */,
-			);
-			name = KIWIWidgets;
 			sourceTree = "<group>";
 		};
 		C875A50ABA6B47E37172BFAD /* Frameworks */ = {
@@ -208,6 +197,25 @@
 				367DCCBE91059AF54DC2DC84 /* KIWIWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		E45ADA058D31A5F0287C5075 /* KIWI */ = {
+			isa = PBXGroup;
+			children = (
+				1F173FE930BED0AE000831EE /* KIWIDebug.entitlements */,
+				0E22659ADA08CA7B924A0FA3 /* KIWIApp.swift */,
+				61E288E3F3523240F4515A18 /* LocalAppDiscoveryService.swift */,
+				79E4CBE15945EA3507D58F52 /* MainTabView.swift */,
+				AD1BFF243E3193236CAF2D48 /* WidgetGalleryView.swift */,
+				7CC926CF75039024ED7D6E9A /* StyleStudioView.swift */,
+				E04175C5DFD1A12B99D6EE6B /* QuotaConfigView.swift */,
+				9464C1E3356ED9C5FDD809F8 /* FolderBuilderView.swift */,
+				4C0DA6369E71C417B186A0E2 /* CountdownAndToolsView.swift */,
+				23BEC398284A6714B31ACD39 /* Assets.xcassets */,
+				68AA2F626A635BDAC0E32921 /* Info.plist */,
+				8247462BA8343B8BB74E097E /* KIWI.entitlements */,
+			);
+			name = KIWI;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -269,7 +277,7 @@
 			};
 			buildConfigurationList = ADF5BB046D180DEDBD4ACB09 /* Build configuration list for PBXProject "KIWI" */;
 			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = zh-Hans;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
@@ -293,6 +301,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6A82E7A6E1EA79FA21FC5319 /* Assets.xcassets in Resources */,
+				6B19D4E1AA0147C088991101 /* KIWIDotMatrix.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,12 +309,35 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6B19D4E1AA0147C088991102 /* KIWIDotMatrix.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		2C8F05503FB7AEAABA7C3B46 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4C36F71EEB77F5FB955DCE1F /* KIWITheme.swift in Sources */,
+				3B499955BBBCAF2405899A78 /* KIWIModels.swift in Sources */,
+				4ABADBF37C3F65BF99E8710A /* KIWIStore.swift in Sources */,
+				BA735A5C5FB526524CF23614 /* DotMatrixRenderer.swift in Sources */,
+				4F01BFE0349D848E560634B6 /* StyleContainers.swift in Sources */,
+				FFA7EA1E71C973DA75F10C74 /* ProgressAndRings.swift in Sources */,
+				C330CFA68004393C27BF3B16 /* KeychainVault.swift in Sources */,
+				7207D94A9D1093362F3B723A /* SystemTelemetryService.swift in Sources */,
+				FBBB5A28E515A7BD1C3EF6B7 /* QuotaMonitorService.swift in Sources */,
+				7B2A2C658DB06548DDFEEFB9 /* WeatherService.swift in Sources */,
+				EAEBB54F4176D11FBFB5F17A /* CalendarService.swift in Sources */,
+				F1D88042A447A5F826A8D2A6 /* RefreshIntent.swift in Sources */,
+				675171214EE184BE3AD2AD21 /* KIWIModuleViews.swift in Sources */,
+				F3EC6E15DDEFD8F711E76372 /* KIWIWidgetIntents.swift in Sources */,
+				B31036D00585061A649CF516 /* KIWIWidgetBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E59D8460B0F054A61ACB340C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -334,28 +366,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		2C8F05503FB7AEAABA7C3B46 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				4C36F71EEB77F5FB955DCE1F /* KIWITheme.swift in Sources */,
-				3B499955BBBCAF2405899A78 /* KIWIModels.swift in Sources */,
-				4ABADBF37C3F65BF99E8710A /* KIWIStore.swift in Sources */,
-				BA735A5C5FB526524CF23614 /* DotMatrixRenderer.swift in Sources */,
-				4F01BFE0349D848E560634B6 /* StyleContainers.swift in Sources */,
-				FFA7EA1E71C973DA75F10C74 /* ProgressAndRings.swift in Sources */,
-				C330CFA68004393C27BF3B16 /* KeychainVault.swift in Sources */,
-				7207D94A9D1093362F3B723A /* SystemTelemetryService.swift in Sources */,
-				FBBB5A28E515A7BD1C3EF6B7 /* QuotaMonitorService.swift in Sources */,
-				7B2A2C658DB06548DDFEEFB9 /* WeatherService.swift in Sources */,
-				EAEBB54F4176D11FBFB5F17A /* CalendarService.swift in Sources */,
-				F1D88042A447A5F826A8D2A6 /* RefreshIntent.swift in Sources */,
-				675171214EE184BE3AD2AD21 /* KIWIModuleViews.swift in Sources */,
-				F3EC6E15DDEFD8F711E76372 /* KIWIWidgetIntents.swift in Sources */,
-				B31036D00585061A649CF516 /* KIWIWidgetBundle.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -367,27 +377,6 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		D75014EB8E202372C4BB2CCC /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				CLANG_ENABLE_MODULES = YES;
-				CLANG_ENABLE_OBJC_ARC = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_OPTIMIZATION_LEVEL = 0;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
-				ONLY_ACTIVE_ARCH = YES;
-				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
-			};
-			name = Debug;
-		};
 		536C76C20B107F08E88776F3 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -414,17 +403,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = KIWI/KIWI.entitlements;
+				CODE_SIGN_ENTITLEMENTS = KIWI/KIWIDebug.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3CHTY5V8HY;
 				INFOPLIST_FILE = KIWI/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kiwi.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.eat5kiwis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -438,25 +430,49 @@
 				CODE_SIGN_ENTITLEMENTS = KIWI/KIWI.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3CHTY5V8HY;
 				INFOPLIST_FILE = KIWI/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kiwi.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.eat5kiwis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
+		D75014EB8E202372C4BB2CCC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		D7AA4AEB7904ABF29425DB2E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = KIWIWidgets/KIWIWidgets.entitlements;
+				CODE_SIGN_ENTITLEMENTS = KIWIWidgets/KIWIWidgetsDebug.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3CHTY5V8HY;
 				INFOPLIST_FILE = KIWIWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -464,8 +480,9 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kiwi.app.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.eat5kiwis.app.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG KIWI_WIDGET_EXTENSION";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -479,6 +496,7 @@
 				CODE_SIGN_ENTITLEMENTS = KIWIWidgets/KIWIWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3CHTY5V8HY;
 				INFOPLIST_FILE = KIWIWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -486,7 +504,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.kiwi.app.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.eat5kiwis.app.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = KIWI_WIDGET_EXTENSION;
@@ -498,6 +516,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		937ABCC0DCF2DC57C3418869 /* Build configuration list for PBXNativeTarget "KIWIWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D7AA4AEB7904ABF29425DB2E /* Debug */,
+				DF4ACA3D98810E775143BF2B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		ADF5BB046D180DEDBD4ACB09 /* Build configuration list for PBXProject "KIWI" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -512,15 +539,6 @@
 			buildConfigurations = (
 				B6EFB6E28596D55E41BC0C77 /* Debug */,
 				D3B69749B4641EAE938B571F /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		937ABCC0DCF2DC57C3418869 /* Build configuration list for PBXNativeTarget "KIWIWidgets" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				D7AA4AEB7904ABF29425DB2E /* Debug */,
-				DF4ACA3D98810E775143BF2B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

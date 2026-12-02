@@ -8,27 +8,58 @@ struct KIWITimelineEntry: TimelineEntry {
     let date: Date
     let snapshot: KIWIDashboardSnapshot
     let configuration: KIWIWidgetStyleIntent
+    let gistOverrideAccount: AIQuotaAccount?
+
+    init(
+        date: Date,
+        snapshot: KIWIDashboardSnapshot,
+        configuration: KIWIWidgetStyleIntent,
+        gistOverrideAccount: AIQuotaAccount? = nil
+    ) {
+        self.date = date
+        self.snapshot = snapshot
+        self.configuration = configuration
+        self.gistOverrideAccount = gistOverrideAccount
+    }
 
     var effectiveTheme: KIWIThemeConfiguration {
         configuration.resolvedTheme(from: snapshot.theme)
     }
 
+    var resolvedDotText: String {
+        let custom = configuration.customDotText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty {
+            return custom
+        }
+        let global = snapshot.dotBanner.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return global.isEmpty ? "KIWI" : global
+    }
+
     func account(for platform: AIQuotaPlatform) -> AIQuotaAccount {
-        if let found = snapshot.quotaAccounts.first(where: { $0.platform == platform }) {
-            return found
+        if let gistOverrideAccount, gistOverrideAccount.platform == platform {
+            return configuration.applyQuotaValueOverride(to: gistOverrideAccount)
+        }
+        let candidates = snapshot.quotaAccounts.filter { $0.platform == platform }
+        let enabledList = candidates.filter(\.isEnabled)
+        let pool = enabledList.isEmpty ? candidates : enabledList
+        if !pool.isEmpty {
+            let clamped = max(0, min(pool.count - 1, configuration.slotIndex - 1))
+            if configuration.slotIndex > 1 {
+                return configuration.applyQuotaValueOverride(to: pool[clamped])
+            }
+            if pool.count == 1, let live = pool.first(where: \.hasRealData) {
+                return configuration.applyQuotaValueOverride(to: live)
+            }
+            return configuration.applyQuotaValueOverride(to: pool[0])
         }
         let defaults = KIWIStore.defaultSnapshot(now: date).quotaAccounts
-        return defaults.first(where: { $0.platform == platform })
+        let fallback = defaults.first(where: { $0.platform == platform })
             ?? AIQuotaAccount(
                 platform: platform,
                 planLabel: "Pro",
-                usedValue: 30,
-                totalLimit: 100,
-                resetDate: date.addingTimeInterval(3 * 3600),
-                weeklyUsedValue: 35,
-                weeklyTotalLimit: 100,
-                secondaryLabel: platform.displayName
+                syncState: .unconfigured
             )
+        return configuration.applyQuotaValueOverride(to: fallback)
     }
 
     var resolvedFolder: LauncherFolder {
@@ -41,22 +72,33 @@ struct KIWITimelineEntry: TimelineEntry {
     }
 
     var resolvedFolderTheme: KIWIThemeConfiguration {
-        resolvedFolder.resolvedTheme(fallback: effectiveTheme)
+        if configuration.styleOverride != .followApp {
+            return effectiveTheme
+        }
+        var base = resolvedFolder.resolvedTheme(fallback: effectiveTheme)
+        if configuration.dotColorOverride != .followApp {
+            base.dotColor = effectiveTheme.dotColor
+        }
+        return base
     }
 }
 
 enum WidgetRefreshScope: Sendable {
-    case localOnly   // Folders, Countdowns, CPU/RAM — instant render from shared App Group snapshot
+    case localOnly   // Folders, Countdowns, Dot-Text, Work Timer — fast render from shared App Group snapshot
+    case clock       // Dot-Matrix Clock & Pure Time widgets — 60 exact `:00` minute-boundary entries per hour
+    case telemetry   // CPU / RAM & Minimal Battery widgets — live two-point Mach delta + budget-optimal cadence
     case weather     // Weather widget — fetches weather only (instant if main app updated < 45s ago)
-    case quota       // AI Quota widgets — fetches quotas only (instant if main app synced < 30s ago)
-    case calendar    // Calendar widget — EventKit only
+    case quota       // AI Quota widgets — supports multi-account & per-widget independent Gist override
+    case calendar    // Calendar & To-Do widget — EventKit Events + Apple Reminders
 }
 
 struct KIWITimelineProvider: AppIntentTimelineProvider {
     let scope: WidgetRefreshScope
+    let fixedPlatform: AIQuotaPlatform?
 
-    init(scope: WidgetRefreshScope = .localOnly) {
+    init(scope: WidgetRefreshScope = .localOnly, fixedPlatform: AIQuotaPlatform? = nil) {
         self.scope = scope
+        self.fixedPlatform = fixedPlatform
     }
 
     func placeholder(in context: Context) -> KIWITimelineEntry {
@@ -68,23 +110,75 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: KIWIWidgetStyleIntent, in context: Context) async -> KIWITimelineEntry {
+        let now = Date()
         var snap = KIWIStore.loadSnapshot()
-        snap.telemetry = SystemTelemetryService.shared.sampleNow()
-        return KIWITimelineEntry(date: Date(), snapshot: snap, configuration: configuration)
+        let telemetryAge = now.timeIntervalSince(snap.telemetry.sampledAt)
+        if telemetryAge < 0 || telemetryAge > 8.0 {
+            snap.telemetry = context.isPreview
+                ? SystemTelemetryService.shared.sampleNow()
+                : await SystemTelemetryService.shared.sampleLiveAsync()
+        }
+        if !snap.weather.hasValidReading,
+           let cached = WeatherService.cachedWeather(
+               cityName: snap.weather.cityName,
+               latitude: snap.weather.latitude,
+               longitude: snap.weather.longitude
+           ) {
+            snap.weather = cached
+        }
+        return KIWITimelineEntry(date: now, snapshot: snap, configuration: configuration)
+    }
+
+    private func isAccountLiveConfigured(_ acc: AIQuotaAccount, trimmedBridgeURL: String) -> Bool {
+        switch acc.connectionMode {
+        case .lanBridge:
+            return !acc.effectiveRelayURL(globalBridgeURL: trimmedBridgeURL).isEmpty
+        case .directAPI:
+            return KeychainVault.hasToken(for: acc.id) || !trimmedBridgeURL.isEmpty
+        case .customEndpoint:
+            return !acc.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .manualOrPush:
+            return false
+        }
     }
 
     func timeline(for configuration: KIWIWidgetStyleIntent, in context: Context) async -> Timeline<KIWITimelineEntry> {
         let now = Date()
         var snap = KIWIStore.loadSnapshot()
-        let telemetry = SystemTelemetryService.shared.sampleNow()
+        var nextReloadSeconds: TimeInterval = 15 * 60
+        var perWidgetOverrideAccount: AIQuotaAccount? = nil
+
+        // Cross-widget CPU/RAM & Battery piggyback refresh:
+        // Whenever ANY sibling widget wakes the extension and telemetry is > 25s old, capture a fresh
+        // Mach two-point CPU/RAM + Battery sample and wake `KIWISystemWidget` & `KIWIBatteryWidget`!
+        if scope != .telemetry {
+            let piggybackAge = now.timeIntervalSince(snap.telemetry.sampledAt)
+            if piggybackAge < 0 || piggybackAge > 25.0 {
+                let freshTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
+                snap = KIWIStore.mergeAndPersistRuntimeData(telemetry: freshTelemetry)
+                WidgetCenter.shared.reloadTimelines(ofKind: "KIWISystemWidget")
+                WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
+            }
+        }
 
         switch scope {
-        case .localOnly:
-            snap.telemetry = telemetry
+        case .localOnly, .clock:
+            if snap.workTimer.isActivelyCounting(at: now),
+               let end = snap.workTimer.targetEndDate {
+                // Schedule exact refresh right when the 9-hour work timer completes!
+                nextReloadSeconds = min(nextReloadSeconds, max(15, end.timeIntervalSince(now)))
+            }
+
+        case .telemetry:
+            let telemetryAge = now.timeIntervalSince(snap.telemetry.sampledAt)
+            if telemetryAge < 0 || telemetryAge > 8.0 {
+                let liveTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
+                snap = KIWIStore.mergeAndPersistRuntimeData(telemetry: liveTelemetry)
+            }
+            // 180s (3 min) keeps daily reload count well inside WidgetKit's chronod budget so iOS never throttles it to 30m!
+            nextReloadSeconds = 180
 
         case .weather:
-            // If the main app just switched or refreshed this city within 45s, render immediately
-            // so Home Screen widgets reflect city changes instantaneously without WidgetKit timeout!
             let weatherAge = now.timeIntervalSince(snap.weather.updatedAt)
             if !snap.weather.hasValidReading || weatherAge > 45 {
                 let requestedCity = snap.weather.cityName
@@ -95,51 +189,152 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
                     fallback: snap.weather
                 )
                 snap = KIWIStore.mergeAndPersistRuntimeData(
-                    telemetry: telemetry,
                     weather: freshWeather,
                     weatherRequestedCity: requestedCity
                 )
-            } else {
-                snap.telemetry = telemetry
+            }
+            if !snap.weather.hasValidReading {
+                nextReloadSeconds = 5 * 60
             }
 
         case .quota:
-            // Only hit quota APIs if there is a live remote/API target AND data wasn't just synced by the main app
-            let enabledAccounts = snap.quotaAccounts.filter(\.isEnabled)
-            let newestSync = enabledAccounts.map(\.lastSyncedAt).max() ?? .distantPast
-            let hasLiveTarget = !snap.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || enabledAccounts.contains(where: { $0.connectionMode == .directAPI || $0.connectionMode == .customEndpoint })
-            let quotaAge = now.timeIntervalSince(newestSync)
-            if hasLiveTarget && (quotaAge > 30 || !enabledAccounts.contains(where: \.hasAnyDisplayData)) {
-                let quotas = await QuotaMonitorService.refreshAccounts(
-                    existing: snap.quotaAccounts,
-                    bridgeURLString: snap.quotaBridgeURL
+            let trimmedBridge = snap.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedSinglePlatform: AIQuotaPlatform? = fixedPlatform
+                ?? (configuration.quotaLayoutMode == .singlePlatform ? configuration.platformOption.toModelPlatform : nil)
+            let trimmedWidgetGistOverride = configuration.gistOverrideURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if !trimmedWidgetGistOverride.isEmpty, let targetPlatform = resolvedSinglePlatform {
+                let baseAcc = snap.quotaAccounts.first(where: { $0.platform == targetPlatform })
+                    ?? AIQuotaAccount(platform: targetPlatform, planLabel: "Gist Sync", connectionMode: .lanBridge)
+                perWidgetOverrideAccount = await QuotaMonitorService.fetchWidgetGistOverride(
+                    baseAccount: baseAcc,
+                    overrideURLString: trimmedWidgetGistOverride
                 )
-                snap = KIWIStore.mergeAndPersistRuntimeData(
-                    telemetry: telemetry,
-                    refreshedQuotas: quotas,
-                    requestedBridgeURL: snap.quotaBridgeURL
-                )
+                nextReloadSeconds = 5 * 60
             } else {
-                snap.telemetry = telemetry
+                let relevantAccounts: [AIQuotaAccount] = {
+                    if let targetPlatform = resolvedSinglePlatform {
+                        let matched = snap.quotaAccounts.filter { $0.platform == targetPlatform }
+                        return matched.isEmpty ? snap.quotaAccounts.filter(\.isEnabled) : matched
+                    }
+                    return snap.quotaAccounts.filter(\.isEnabled)
+                }()
+
+                let configuredRelevant = relevantAccounts.filter {
+                    isAccountLiveConfigured($0, trimmedBridgeURL: trimmedBridge)
+                }
+                let needsQuotaRefresh = configuredRelevant.contains { acc in
+                    !acc.hasAnyDisplayData
+                        || acc.syncState == .error
+                        || acc.syncState == .unconfigured
+                        || now.timeIntervalSince(acc.lastSyncedAt) > 12
+                } || (!trimmedBridge.isEmpty && relevantAccounts.isEmpty)
+
+                if needsQuotaRefresh {
+                    let quotas = await QuotaMonitorService.refreshAccounts(
+                        existing: snap.quotaAccounts,
+                        bridgeURLString: snap.quotaBridgeURL,
+                        forceIncludePlatform: resolvedSinglePlatform
+                    )
+                    snap = KIWIStore.mergeAndPersistRuntimeData(
+                        refreshedQuotas: quotas,
+                        requestedBridgeURL: snap.quotaBridgeURL
+                    )
+                }
+
+                let postSyncRelevant: [AIQuotaAccount] = {
+                    if let targetPlatform = resolvedSinglePlatform {
+                        return snap.quotaAccounts.filter { $0.platform == targetPlatform }
+                    }
+                    return snap.quotaAccounts.filter(\.isEnabled)
+                }()
+                let hasAnyRelay = !trimmedBridge.isEmpty || postSyncRelevant.contains(where: {
+                    $0.connectionMode == .lanBridge && !$0.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                })
+                if postSyncRelevant.contains(where: { $0.syncState == .error }) || hasAnyRelay {
+                    nextReloadSeconds = 5 * 60
+                }
             }
 
         case .calendar:
             let events = await CalendarService.fetchUpcomingSystemEvents(fallback: snap.calendarEvents)
             snap = KIWIStore.mergeAndPersistRuntimeData(
-                telemetry: telemetry,
                 calendarEvents: events
             )
         }
 
         let refreshedNow = Date()
-        var entries: [KIWITimelineEntry] = []
-        for offsetMin in stride(from: 0, through: 45, by: 15) {
-            let entryDate = refreshedNow.addingTimeInterval(TimeInterval(offsetMin * 60))
-            entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: configuration))
-        }
+        switch scope {
+        case .clock:
+            var clockEntries: [KIWITimelineEntry] = [
+                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: configuration)
+            ]
+            let cal = Calendar.current
+            let currentMinuteFloor = cal.dateInterval(of: .minute, for: refreshedNow)?.start ?? refreshedNow
+            for step in 1...60 {
+                let tickDate = currentMinuteFloor.addingTimeInterval(TimeInterval(step * 60))
+                if tickDate > refreshedNow {
+                    clockEntries.append(KIWITimelineEntry(date: tickDate, snapshot: snap, configuration: configuration))
+                }
+            }
+            let nextBatchDate = currentMinuteFloor.addingTimeInterval(60 * 60)
+            return Timeline(entries: clockEntries, policy: .after(nextBatchDate))
 
-        return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(15 * 60)))
+        case .quota:
+            let cal = Calendar.current
+            let currentMinuteFloor = cal.dateInterval(of: .minute, for: refreshedNow)?.start ?? refreshedNow
+            let tickCount = max(1, min(15, Int(nextReloadSeconds / 60)))
+            var quotaEntries: [KIWITimelineEntry] = [
+                KIWITimelineEntry(
+                    date: refreshedNow,
+                    snapshot: snap,
+                    configuration: configuration,
+                    gistOverrideAccount: perWidgetOverrideAccount
+                )
+            ]
+            for step in 1..<tickCount {
+                let tickDate = currentMinuteFloor.addingTimeInterval(TimeInterval(step * 60))
+                if tickDate > refreshedNow {
+                    quotaEntries.append(
+                        KIWITimelineEntry(
+                            date: tickDate,
+                            snapshot: snap,
+                            configuration: configuration,
+                            gistOverrideAccount: perWidgetOverrideAccount
+                        )
+                    )
+                }
+            }
+            return Timeline(entries: quotaEntries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
+
+        case .weather, .telemetry:
+            let entry = KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: configuration)
+            return Timeline(entries: [entry], policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
+
+        case .localOnly, .calendar:
+            var entries: [KIWITimelineEntry] = [
+                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: configuration)
+            ]
+            if snap.workTimer.isActivelyCounting(at: refreshedNow),
+               let end = snap.workTimer.targetEndDate {
+                // Emit 1-minute stepped entries + exact completion boundary entry so work progress bars stay live!
+                for step in 1...15 {
+                    let tick = refreshedNow.addingTimeInterval(TimeInterval(step * 60))
+                    if tick < end {
+                        entries.append(KIWITimelineEntry(date: tick, snapshot: snap, configuration: configuration))
+                    }
+                }
+                if end <= refreshedNow.addingTimeInterval(16 * 60) {
+                    entries.append(KIWITimelineEntry(date: end.addingTimeInterval(0.5), snapshot: snap, configuration: configuration))
+                }
+            } else {
+                for offsetMin in stride(from: 15, through: 45, by: 15) {
+                    let entryDate = refreshedNow.addingTimeInterval(TimeInterval(offsetMin * 60))
+                    entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: configuration))
+                }
+            }
+            return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
+        }
     }
 }
 
@@ -153,7 +348,7 @@ private func mapFamilyToSize(_ family: WidgetFamily) -> KIWICardSize {
     }
 }
 
-// MARK: - Reusable Single-Platform Widget Entry View
+// MARK: - Reusable Single-Platform Widget Entry View (Home Screen + Full Lock Screen Families)
 
 struct StandalonePlatformWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -167,33 +362,47 @@ struct StandalonePlatformWidgetEntryView: View {
 
     var body: some View {
         let acc = resolvedAccount
+        let headerPair = acc.trailingHeaderDisplay
         switch family {
+        case .accessoryInline:
+            Text("\(acc.platform.shortCode) \(acc.primaryDisplayString) · \(headerPair.code) \(headerPair.value)")
+
         case .accessoryCircular:
-            Gauge(value: acc.remainingFraction) {
+            Gauge(value: acc.primaryRemainingFraction) {
                 Text(acc.platform.shortCode)
             } currentValueLabel: {
-                Text(acc.fiveHourDisplayString)
+                Text(acc.primaryDisplayString)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .minimumScaleFactor(0.7)
             }
             .gaugeStyle(.accessoryCircular)
 
         case .accessoryRectangular:
+            let effectiveTheme = entry.effectiveTheme
+            let resetTag = effectiveTheme.showQuotaResetTime ? acc.compactInlineResetBadge(now: entry.date) : nil
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(acc.platform.displayName)
+                    Text(acc.displayTitle)
                         .font(.caption.bold())
                         .lineLimit(1)
                     Spacer()
-                    Text("WK \(acc.weeklyDisplayString)")
+                    if let resetTag {
+                        Text(resetTag)
+                            .font(.caption2.monospacedDigit())
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text("\(headerPair.code) \(headerPair.value)")
                         .font(.caption2.monospacedDigit())
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 HStack(spacing: 6) {
-                    Text(acc.fiveHourDisplayString)
+                    Text(acc.primaryDisplayString)
                         .font(.caption.bold().monospacedDigit())
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                    ProgressView(value: acc.weeklyRemainingFraction)
+                    ProgressView(value: acc.hasValidWeekly ? acc.weeklyRemainingFraction : acc.primaryRemainingFraction)
                 }
             }
 
@@ -201,7 +410,8 @@ struct StandalonePlatformWidgetEntryView: View {
             SinglePlatformQuotaView(
                 account: acc,
                 theme: entry.effectiveTheme,
-                size: mapFamilyToSize(family)
+                size: mapFamilyToSize(family),
+                now: entry.date
             )
         }
     }
@@ -213,29 +423,31 @@ struct KIWIAntigravityWidget: Widget {
     let kind: String = "KIWIAntigravityWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota, fixedPlatform: .antigravity)) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .antigravity)
+                .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Antigravity 独立控件")
-        .description("极简点阵显示 Antigravity 额度，右上角 WK 百分比配 1:1 等大圆点矩阵。")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持桌面与锁屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 1B. Dedicated OpenAI Codex Standalone Widget
+// MARK: - 1B. Dedicated Codex Standalone Widget
 
 struct KIWICodexWidget: Widget {
     let kind: String = "KIWICodexWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota, fixedPlatform: .codex)) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .codex)
+                .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("OpenAI Codex 独立控件")
-        .description("极简点阵显示 Codex 额度，右上角 WK 百分比配 1:1 等大圆点矩阵。")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+        .configurationDisplayName("Codex 独立控件")
+        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持桌面与锁屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -245,25 +457,27 @@ struct KIWIClaudeWidget: Widget {
     let kind: String = "KIWIClaudeWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota, fixedPlatform: .claudeCode)) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .claudeCode)
+                .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Claude Code 独立控件")
-        .description("极简点阵显示 Claude 额度，右上角 WK 百分比配 1:1 等大圆点矩阵。")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持桌面与锁屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 1D. Dedicated Multi-Platform Combined Single Widget (2–4 AI Platforms in ONE Card!)
+// MARK: - 1D. Dedicated Multi-Platform Combined Single Widget
 
 struct KIWIMultiPlatformWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
     var body: some View {
+        let mapped = entry.snapshot.quotaAccounts.map { entry.configuration.applyQuotaValueOverride(to: $0) }
         MultiPlatformQuotaCardView(
-            accounts: entry.snapshot.quotaAccounts,
+            accounts: mapped,
             theme: entry.effectiveTheme,
             size: mapFamilyToSize(family),
             now: entry.date
@@ -277,32 +491,48 @@ struct KIWIMultiPlatformWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             KIWIMultiPlatformWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("多平台同屏聚合控件")
-        .description("在同一个透明小组件内同时显示多个 AI 平台（中号 2 平台、大号 3-4 平台、Duo 超大号 2×2 四平台）。")
+        .description("在同一个小组件内同时显示多个 AI 平台或同平台多账号（中号 2 项、大号 3-4 项）。")
         .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 
-// MARK: - 1E. Configurable AI Platform Widget (Switchable Between Multi-Platform & Any Single Platform)
+// MARK: - 1E. Configurable AI Platform Widget (Switchable Single / Multi-Platform + Lock Screen)
 
 struct KIWIQuotaWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
     var body: some View {
-        let size = mapFamilyToSize(family)
-        let isMulti = (entry.configuration.quotaLayoutMode == .multiPlatform && size != .small)
+        switch family {
+        case .accessoryCircular, .accessoryRectangular, .accessoryInline:
+            StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: nil)
 
-        QuotaWidgetContentView(
-            accounts: entry.snapshot.quotaAccounts,
-            theme: entry.effectiveTheme,
-            size: size,
-            selectedPlatform: entry.configuration.platformOption.toModelPlatform,
-            multiPlatform: isMulti,
-            now: entry.date
-        )
+        default:
+            let size = mapFamilyToSize(family)
+            let isMulti = (entry.configuration.quotaLayoutMode == .multiPlatform && size != .small && entry.gistOverrideAccount == nil)
+            if let overrideAcc = entry.gistOverrideAccount {
+                SinglePlatformQuotaView(
+                    account: entry.configuration.applyQuotaValueOverride(to: overrideAcc),
+                    theme: entry.effectiveTheme,
+                    size: size,
+                    now: entry.date
+                )
+            } else {
+                QuotaWidgetContentView(
+                    accounts: entry.snapshot.quotaAccounts.map { entry.configuration.applyQuotaValueOverride(to: $0) },
+                    theme: entry.effectiveTheme,
+                    size: size,
+                    selectedPlatform: entry.configuration.platformOption.toModelPlatform,
+                    multiPlatform: isMulti,
+                    slotIndex: entry.configuration.slotIndex,
+                    now: entry.date
+                )
+            }
+        }
     }
 }
 
@@ -312,31 +542,274 @@ struct KIWIQuotaWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
             KIWIQuotaWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("AI 额度灵活控件（单/多平台）")
-        .description("长按自由切换多平台同屏显示或任选单一平台（Cursor / OpenRouter / DeepSeek 等）。")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .description("支持多平台同屏或指定任一平台账号序号与独立 Gist，兼容桌面与锁屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 2. Countdown Widget
+// MARK: - 2A. Luminous Dot-Matrix Clock / Time Widget (Taps Jump Directly to System Clock!)
+
+struct KIWIClockWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let metrics = CalendarService.computeTimeProgress(for: entry.date)
+        let showSecs = entry.effectiveTheme.showClockSeconds
+        let dayStart = Calendar.current.startOfDay(for: entry.date)
+        let dayEnd = dayStart.addingTimeInterval(86400)
+
+        switch family {
+        case .accessoryInline:
+            Text("\(CalendarService.clockTimeString(for: entry.date)) · \(CalendarService.weekdayCNTitle(for: entry.date))")
+
+        case .accessoryCircular:
+            Gauge(value: metrics.dayFraction) {
+                Image(systemName: "clock")
+            } currentValueLabel: {
+                Text(CalendarService.clockTimeString(for: entry.date))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+            }
+            .gaugeStyle(.accessoryCircular)
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(CalendarService.fullDateHeaderTitle(for: entry.date, compact: true))
+                        .font(.caption2.monospacedDigit())
+                    Spacer()
+                    Text(CalendarService.weekdayCNTitle(for: entry.date))
+                        .font(.caption2)
+                }
+                if showSecs {
+                    let cal = Calendar.current
+                    let h = cal.component(.hour, from: entry.date)
+                    let liveTxt: Text = (h < 10)
+                        ? (Text("0") + Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true))
+                        : Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true)
+                    liveTxt
+                        .font(KIWIDotFontRegistrar.font(size: 19, useDotMatrix: entry.effectiveTheme.useDotMatrixDigits))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                } else {
+                    Text(CalendarService.clockTimeString(for: entry.date))
+                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                }
+                ProgressView(value: metrics.dayFraction)
+            }
+
+        default:
+            ClockMatrixContentView(
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
+    }
+}
+
+struct KIWIClockWidget: Widget {
+    let kind: String = "KIWIClockWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .clock)) { entry in
+            KIWIClockWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=clock"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("点阵时钟组件")
+        .description("辉光 5×7 点阵实时时间（可开关秒数）、日期星期与今日进度，点击直达系统时钟。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: - 2A-Pure. Pure Minimalist Time-Only Widget (Taps Jump Directly to System Clock!)
+
+struct KIWIPureTimeWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let showSecs = entry.effectiveTheme.showClockSeconds
+        let dayStart = Calendar.current.startOfDay(for: entry.date)
+        let dayEnd = dayStart.addingTimeInterval(86400)
+
+        switch family {
+        case .accessoryInline:
+            Text(CalendarService.clockTimeString(for: entry.date))
+
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                Text(CalendarService.clockTimeString(for: entry.date))
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+            }
+
+        case .accessoryRectangular:
+            if showSecs {
+                let cal = Calendar.current
+                let h = cal.component(.hour, from: entry.date)
+                let liveTxt: Text = (h < 10)
+                    ? (Text("0") + Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true))
+                    : Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true)
+                liveTxt
+                    .font(KIWIDotFontRegistrar.font(size: 24, useDotMatrix: entry.effectiveTheme.useDotMatrixDigits))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+            } else {
+                Text(CalendarService.clockTimeString(for: entry.date))
+                    .font(.system(size: 26, weight: .bold, design: .monospaced))
+            }
+
+        default:
+            PureTimeMatrixContentView(
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
+    }
+}
+
+struct KIWIPureTimeWidget: Widget {
+    let kind: String = "KIWIPureTimeWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .clock)) { entry in
+            KIWIPureTimeWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=clock"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("极简纯时间组件")
+        .description("辉光 5×7 点阵时间，支持秒数显示开关，点击直达系统时钟。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: - 2B. Custom Dot-Matrix Text Banner Widget (Item 4)
+
+struct KIWIDotTextWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let text = entry.resolvedDotText
+        let sub = entry.configuration.customDotText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? entry.snapshot.dotBanner.subtitle
+            : ""
+
+        switch family {
+        case .accessoryInline:
+            Text("✦ \(text)")
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 3) {
+                if !sub.isEmpty {
+                    Text(sub)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Text(text)
+                    .font(.system(size: 18, weight: .heavy, design: .monospaced))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+
+        default:
+            DotTextMatrixContentView(
+                text: text,
+                subtitle: sub,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family)
+            )
+        }
+    }
+}
+
+struct KIWIDotTextWidget: Widget {
+    let kind: String = "KIWIDotTextWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .localOnly)) { entry in
+            KIWIDotTextWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("点阵文字组件")
+        .description("辉光 5×7 点阵自定义文字标语，长按小组件可单独输入任意文字与点阵颜色。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: - 2C. Countdown Widget (Supports Empty State + Lock Screen Families)
 
 struct KIWICountdownWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
-    var body: some View {
+    private var chosenEvent: CountdownEvent? {
         let list = entry.snapshot.countdowns
+        guard !list.isEmpty else { return nil }
         let idx = max(0, min(list.count - 1, entry.configuration.slotIndex - 1))
-        let chosen = list.isEmpty ? KIWIStore.defaultSnapshot().countdowns[0] : list[idx]
+        return list[idx]
+    }
 
-        CountdownMatrixContentView(
-            event: chosen,
-            theme: entry.effectiveTheme,
-            size: mapFamilyToSize(family),
-            now: entry.date
-        )
+    var body: some View {
+        let ev = chosenEvent
+        switch family {
+        case .accessoryInline:
+            if let ev {
+                Text("\(ev.title) · \(ev.daysRemaining(from: entry.date))D")
+            } else {
+                Text("暂无倒计时")
+            }
+
+        case .accessoryCircular:
+            if let ev {
+                Gauge(value: max(0.0, 1.0 - ev.progressFraction(at: entry.date))) {
+                    Image(systemName: "hourglass")
+                } currentValueLabel: {
+                    Text("\(ev.daysRemaining(from: entry.date))D")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                }
+                .gaugeStyle(.accessoryCircular)
+            } else {
+                ZStack {
+                    AccessoryWidgetBackground()
+                    Image(systemName: "hourglass")
+                }
+            }
+
+        case .accessoryRectangular:
+            if let ev {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ev.title)
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                    Text("剩余 \(ev.daysRemaining(from: entry.date)) 天")
+                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    ProgressView(value: max(0.0, 1.0 - ev.progressFraction(at: entry.date)))
+                }
+            } else {
+                Text("点击添加倒计时")
+                    .font(.caption)
+            }
+
+        default:
+            CountdownMatrixContentView(
+                event: ev,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
     }
 }
 
@@ -346,26 +819,206 @@ struct KIWICountdownWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
             KIWICountdownWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=tools"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵倒计时组件")
-        .description("点阵数字倒计时与月度圆点矩形点阵。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("点阵数字倒计时与月度圆点矩形点阵，支持桌面与锁屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 3. System CPU / RAM Telemetry Widget
+// MARK: - 2D. 9-Hour Work Countdown Widget + Lock Screen Interactive Control (Item 11)
+
+struct KIWIWorkTimerWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let timer = entry.snapshot.workTimer
+        let isCounting = timer.isActivelyCounting(at: entry.date)
+
+        switch family {
+        case .accessoryInline:
+            if isCounting, let endText = timer.endClockText {
+                Text("工作中 · 下班 \(endText)")
+            } else {
+                Text("工作倒计时 · 点击开始 9H")
+            }
+
+        case .accessoryCircular:
+            if isCounting {
+                Gauge(value: timer.remainingFraction(at: entry.date)) {
+                    Image(systemName: "briefcase.fill")
+                } currentValueLabel: {
+                    Text(timer.formattedHM(at: entry.date))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                }
+                .gaugeStyle(.accessoryCircular)
+            } else {
+                Button(intent: StartWorkTimerIntent()) {
+                    ZStack {
+                        AccessoryWidgetBackground()
+                        VStack(spacing: 1) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("9H")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+        case .accessoryRectangular:
+            if isCounting, let start = timer.startDate, let end = timer.targetEndDate {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("工作倒计时")
+                            .font(.caption2.bold())
+                        Spacer()
+                        if let endClock = timer.endClockText {
+                            Text("下班 \(endClock)")
+                                .font(.caption2.monospacedDigit())
+                        }
+                    }
+                    Text(timerInterval: start...end, countsDown: true, showsHours: true)
+                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                    ProgressView(value: timer.remainingFraction(at: entry.date))
+                }
+            } else {
+                Button(intent: StartWorkTimerIntent()) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("工作倒计时 · 9 小时")
+                            .font(.caption.bold())
+                        HStack(spacing: 5) {
+                            Image(systemName: "play.circle.fill")
+                            Text("点击开始 9H 倒计时")
+                                .font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
+
+        default:
+            WorkTimerContentView(
+                workTimer: timer,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
+    }
+}
+
+struct KIWIWorkTimerWidget: Widget {
+    let kind: String = "KIWIWorkTimerWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .localOnly)) { entry in
+            KIWIWorkTimerWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("工作倒计时 9H")
+        .description("点击一键开启 9 小时工作倒计时，桌面与锁屏实时同步读秒。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+@available(iOS 18.0, *)
+struct WorkTimerControlValue: Sendable {
+    let isRunning: Bool
+    let subtitle: String
+}
+
+@available(iOS 18.0, *)
+struct KIWIWorkTimerControlProvider: ControlValueProvider {
+    var previewValue: WorkTimerControlValue {
+        WorkTimerControlValue(isRunning: false, subtitle: "点击开始 9H")
+    }
+
+    func currentValue() async throws -> WorkTimerControlValue {
+        let now = Date()
+        let timer = KIWIStore.loadSnapshot().workTimer
+        if timer.isActivelyCounting(at: now) {
+            let endClock = timer.endClockText ?? timer.formattedHM(at: now)
+            return WorkTimerControlValue(isRunning: true, subtitle: "下班 \(endClock)")
+        }
+        return WorkTimerControlValue(isRunning: false, subtitle: "点击开始 9H")
+    }
+}
+
+@available(iOS 18.0, *)
+struct KIWIWorkTimerControl: ControlWidget {
+    static let kind: String = "KIWIWorkTimerControl"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind, provider: KIWIWorkTimerControlProvider()) { value in
+            ControlWidgetToggle(
+                "工作 9H",
+                isOn: value.isRunning,
+                action: ToggleWorkTimerControlIntent()
+            ) { isRunning in
+                Label(
+                    isRunning ? value.subtitle : "开始 9H",
+                    systemImage: isRunning ? "timer" : "play.circle.fill"
+                )
+            }
+            .tint(.cyan)
+        }
+        .displayName("工作倒计时 9H")
+        .description("添加至锁屏底部快捷控件或控制中心，点击立即开启 9 小时工作倒计时。")
+    }
+}
+
+// MARK: - 3A. System CPU / RAM Telemetry Widget (Fast Budget-Friendly Auto Refresh + Lock Screen)
 
 struct KIWISystemWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
     var body: some View {
-        SystemTelemetryContentView(
-            telemetry: entry.snapshot.telemetry,
-            theme: entry.effectiveTheme,
-            size: mapFamilyToSize(family)
-        )
+        let tel = entry.snapshot.telemetry
+        let cpuPct = Int((tel.cpuUsage * 100).rounded())
+        let ramPct = Int((tel.memoryUsage * 100).rounded())
+
+        switch family {
+        case .accessoryInline:
+            Text("CPU \(cpuPct)% · RAM \(ramPct)%")
+
+        case .accessoryCircular:
+            Gauge(value: min(max(tel.cpuUsage, 0.0), 1.0)) {
+                Text("CPU")
+            } currentValueLabel: {
+                Text("\(cpuPct)%")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+            }
+            .gaugeStyle(.accessoryCircular)
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("CPU \(cpuPct)%")
+                        .font(.caption.bold().monospacedDigit())
+                    Spacer()
+                    Text("RAM \(ramPct)%")
+                        .font(.caption2.monospacedDigit())
+                }
+                ProgressView(value: min(max(tel.cpuUsage, 0.0), 1.0))
+                ProgressView(value: min(max(tel.memoryUsage, 0.0), 1.0))
+            }
+
+        default:
+            SystemTelemetryContentView(
+                telemetry: tel,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family)
+            )
+        }
     }
 }
 
@@ -373,28 +1026,128 @@ struct KIWISystemWidget: Widget {
     let kind: String = "KIWISystemWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .telemetry)) { entry in
             KIWISystemWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=tools"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("CPU / 内存性能组件")
-        .description("实时显示处理器与内存占用。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("高频自动更新处理器与内存占用，点按右上角 RAM 胶囊即可即时采样。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 4. Weather Matrix Widget
+// MARK: - 3B. Minimal Battery Widget (Item 5 · Real Device Battery + Lock Screen)
+
+struct KIWIBatteryWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let tel = entry.snapshot.telemetry
+        let level = min(max(tel.batteryLevel, 0.0), 1.0)
+        let pct = Int((level * 100).rounded())
+
+        switch family {
+        case .accessoryInline:
+            let sym = tel.isCharging
+                ? "bolt.batteryblock.fill"
+                : (pct >= 88 ? "battery.100percent" : (pct >= 62 ? "battery.75percent" : (pct >= 38 ? "battery.50percent" : "battery.25percent")))
+            Label("\(pct)%", systemImage: sym)
+
+        case .accessoryCircular:
+            Gauge(value: level) {
+                Image(systemName: tel.isCharging ? "bolt.fill" : "battery.100")
+            } currentValueLabel: {
+                Text("\(pct)%")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+            }
+            .gaugeStyle(.accessoryCircular)
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: tel.isCharging ? "bolt.batteryblock.fill" : "battery.100")
+                        .font(.caption)
+                    Text(tel.isCharging ? "CHARGING" : "BATTERY")
+                        .font(.caption2.bold().monospaced())
+                    Spacer()
+                    Text("\(pct)%")
+                        .font(.caption.bold().monospacedDigit())
+                }
+                ProgressView(value: level)
+            }
+
+        default:
+            MinimalBatteryContentView(
+                telemetry: tel,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family)
+            )
+        }
+    }
+}
+
+struct KIWIBatteryWidget: Widget {
+    let kind: String = "KIWIBatteryWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .telemetry)) { entry in
+            KIWIBatteryWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("Minimal Battery 极简电量")
+        .description("充电状态、剩余续航预估与 0-50-100 柔光发光电量条，支持桌面与锁屏。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: - 4. Weather Matrix Widget (Taps Jump Directly to System Weather!)
 
 struct KIWIWeatherWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
     var body: some View {
-        WeatherMatrixContentView(
-            weather: entry.snapshot.weather,
-            theme: entry.effectiveTheme,
-            size: mapFamilyToSize(family)
-        )
+        let w = entry.snapshot.weather
+        switch family {
+        case .accessoryInline:
+            Text(w.hasValidReading ? "\(w.cityName) \(w.temperature)° \(w.condition.labelCN)" : "\(w.cityName) --°")
+
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 1) {
+                    Image(systemName: w.condition.sfSymbol)
+                        .font(.system(size: 12))
+                    Text(w.hasValidReading ? "\(w.temperature)°" : "--°")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                }
+            }
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Image(systemName: w.condition.sfSymbol)
+                    Text(w.cityName)
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                    Spacer()
+                    Text(w.hasValidReading ? w.condition.labelCN : "离线")
+                        .font(.caption2)
+                }
+                Text(w.hasValidReading ? "\(w.temperature)°C  H:\(w.highTemp)° L:\(w.lowTemp)°" : "--°C")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+            }
+
+        default:
+            WeatherMatrixContentView(
+                weather: w,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family)
+            )
+        }
     }
 }
 
@@ -404,27 +1157,73 @@ struct KIWIWeatherWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .weather)) { entry in
             KIWIWeatherWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=weather"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵天气组件")
-        .description("辉光点阵温度与点阵天气图标。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("辉光点阵温度与点阵天气图标，支持锁屏，点击直达系统天气。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 5. Calendar Matrix Widget
+// MARK: - 5. Calendar & To-Do Matrix Widget (Taps Jump Directly to System Calendar!)
 
 struct KIWICalendarWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
 
     var body: some View {
-        CalendarMatrixContentView(
-            events: entry.snapshot.calendarEvents,
-            theme: entry.effectiveTheme,
-            size: mapFamilyToSize(family),
-            now: entry.date
-        )
+        let dayNum = Calendar.current.component(.day, from: entry.date)
+        let weekday = CalendarService.weekdayCNTitle(for: entry.date)
+        let metrics = CalendarService.computeTimeProgress(for: entry.date)
+
+        switch family {
+        case .accessoryInline:
+            let nextTitle = entry.snapshot.calendarEvents.first?.title
+            if let nextTitle {
+                Text("\(weekday) \(dayNum)日 · \(nextTitle)")
+            } else {
+                Text("\(CalendarService.monthHeaderTitle(for: entry.date)).\(String(format: "%02d", dayNum)) \(weekday)")
+            }
+
+        case .accessoryCircular:
+            Gauge(value: metrics.monthFraction) {
+                Text(weekday)
+                    .font(.system(size: 8.5, weight: .semibold))
+            } currentValueLabel: {
+                Text("\(dayNum)")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+            }
+            .gaugeStyle(.accessoryCircular)
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("\(CalendarService.monthHeaderTitle(for: entry.date)).\(String(format: "%02d", dayNum))")
+                        .font(.caption.bold().monospacedDigit())
+                    Spacer()
+                    Text(weekday)
+                        .font(.caption2)
+                }
+                if let firstEv = entry.snapshot.calendarEvents.first {
+                    Text("\(firstEv.timeText) \(firstEv.title)")
+                        .font(.caption2)
+                        .lineLimit(1)
+                } else {
+                    Text("本月进度 \(Int((metrics.monthFraction * 100).rounded()))%")
+                        .font(.caption2.monospacedDigit())
+                }
+                ProgressView(value: metrics.monthFraction)
+            }
+
+        default:
+            CalendarMatrixContentView(
+                events: entry.snapshot.calendarEvents,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
     }
 }
 
@@ -434,15 +1233,16 @@ struct KIWICalendarWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .calendar)) { entry in
             KIWICalendarWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=calendar"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("点阵月历组件")
-        .description("点阵今日日期与简洁月历日程。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .configurationDisplayName("点阵日历组件")
+        .description("极简点阵日期、待办提醒与月度进度，支持锁屏，点击直达系统日历。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 6. Independent Large Folder Widget
+// MARK: - 6. Independent Large Folder Widget (Zero-Flash Direct App Launch!)
 
 struct KIWILargeFolderWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -451,8 +1251,10 @@ struct KIWILargeFolderWidgetEntryView: View {
     var body: some View {
         LargeFolderContentView(
             folder: entry.resolvedFolder,
-            theme: entry.effectiveTheme,
-            size: mapFamilyToSize(family)
+            theme: entry.resolvedFolderTheme,
+            size: mapFamilyToSize(family),
+            fitContainer: true,
+            ignoreFolderStyleOverride: true
         )
     }
 }
@@ -463,20 +1265,27 @@ struct KIWILargeFolderWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
             KIWILargeFolderWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=folders"))
                 .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)
         }
-        .configurationDisplayName("透明大文件夹 · 独立外观")
-        .description("支持单独配置透明底色与材质风格，点击图标直达对应应用。")
+        .configurationDisplayName("透明大文件夹")
+        .description("自适应各尺寸透明大文件夹，点击任意应用图标极速无闪直达目标应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
 
-// MARK: - Widget Bundle Entry Point
+// MARK: - Widget Bundle Entry Point (Home Screen + Lock Screen + iOS 18 Control Center / Lock Screen Control)
 
 @main
 struct KIWIWidgetBundle: WidgetBundle {
     var body: some Widget {
         KIWIMultiPlatformWidget()
+        KIWIPureTimeWidget()
+        KIWIClockWidget()
+        KIWIDotTextWidget()
+        KIWIBatteryWidget()
+        KIWIWorkTimerWidget()
+        KIWIWorkTimerControl()
         KIWIAntigravityWidget()
         KIWICodexWidget()
         KIWIClaudeWidget()

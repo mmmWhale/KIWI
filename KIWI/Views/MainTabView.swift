@@ -1,4 +1,32 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+enum KIWIKeyboard {
+    @MainActor
+    static func dismiss() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
+}
+
+extension View {
+    /// Dismisses keyboard cleanly when tapping non-control background regions or scrolling,
+    /// plus provides a convenient "收起" button above the system keyboard.
+    func kiwiDismissKeyboardOnTap() -> some View {
+        self
+            .scrollDismissesKeyboard(.immediately)
+            .background(
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        KIWIKeyboard.dismiss()
+                    }
+            )
+    }
+}
 
 enum KIWITab: String, CaseIterable, Identifiable, Hashable {
     case gallery = "主页"
@@ -46,7 +74,7 @@ struct MainTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("主页", systemImage: KIWITab.gallery.symbol, value: KIWITab.gallery) {
+            Tab("主页", image: "DuoTabIcon", value: KIWITab.gallery) {
                 tabContent(for: .gallery)
             }
             Tab("文件夹", systemImage: KIWITab.folders.symbol, value: KIWITab.folders) {
@@ -63,29 +91,44 @@ struct MainTabView: View {
             }
         }
         .tint(store.theme.accent.primaryColor)
+        .onChange(of: store.pendingDeepLinkTab) { _, target in
+            guard let target else { return }
+            switch target.lowercased() {
+            case "quota": selectedTab = .quota
+            case "tools": selectedTab = .tools
+            case "folders": selectedTab = .folders
+            case "studio": selectedTab = .studio
+            default: selectedTab = .gallery
+            }
+            store.pendingDeepLinkTab = nil
+        }
     }
 
     @ViewBuilder
     private func tabContent(for tab: KIWITab) -> some View {
-        Group {
-            switch tab {
-            case .gallery:
-                GeometryReader { geo in
+        GeometryReader { geo in
+            let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
+
+            Group {
+                switch tab {
+                case .gallery:
                     WidgetGalleryView(
                         wallpaperIndex: $selectedWallpaperIndex,
                         selectedTab: $selectedTab,
                         formFactor: resolveFormFactor(size: geo.size)
                     )
+                case .folders:
+                    FolderBuilderView()
+                case .quota:
+                    QuotaConfigView()
+                case .studio:
+                    StyleStudioView()
+                case .tools:
+                    CountdownAndToolsView()
                 }
-            case .folders:
-                FolderBuilderView()
-            case .quota:
-                QuotaConfigView()
-            case .studio:
-                StyleStudioView()
-            case .tools:
-                CountdownAndToolsView()
             }
+            .padding(.trailing, trailingRailInset)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -106,10 +149,10 @@ struct MainTabView: View {
         case .tabletopFlex:
             return .tabletopFlex
         case .auto:
-            if verticalSizeClass == .compact && size.width >= 560 {
+            if verticalSizeClass == .compact && size.width >= 560 && size.height < 460 {
                 return .tabletopFlex
             }
-            if horizontalSizeClass == .regular || size.width >= 600 {
+            if size.width >= 600 {
                 return .unfoldedBook
             }
             return .foldedOuter

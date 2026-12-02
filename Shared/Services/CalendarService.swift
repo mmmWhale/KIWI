@@ -128,44 +128,153 @@ public enum CalendarService {
         return formatter.string(from: date).uppercased()
     }
 
-    // MARK: - EventKit Live Schedule Sync (When Authorized on iOS)
+    public static func weekdayCNTitle(for date: Date = Date()) -> String {
+        let weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let idx = max(1, min(7, Calendar.current.component(.weekday, from: date))) - 1
+        return weekdays[idx]
+    }
+
+    public static func clockTimeString(for date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    public static func clockTimeWithSecondsString(for date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
+    public static func secondsOnlyString(for date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = ":ss"
+        return formatter.string(from: date)
+    }
+
+    public static func fullDateHeaderTitle(for date: Date = Date(), compact: Bool = false) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = compact ? "MM.dd" : "yyyy.MM.dd"
+        return formatter.string(from: date)
+    }
+
+    // MARK: - EventKit Live Schedule & Apple Reminders (To-Do) Sync
 
     public static func fetchUpcomingSystemEvents(fallback: [CalendarEventSummary]) async -> [CalendarEventSummary] {
+        let manualTodos = fallback.filter(\.isManualTodo)
         #if canImport(EventKit)
         let store = EKEventStore()
-        let status = EKEventStore.authorizationStatus(for: .event)
 
-        var granted = (status == .fullAccess)
+        // 1. Calendar Events Authorization & Fetch (Today + Next 7 Days)
+        let calStatus = EKEventStore.authorizationStatus(for: .event)
+        var calGranted = (calStatus == .fullAccess)
         #if !KIWI_WIDGET_EXTENSION
-        if status == .notDetermined {
-            granted = (try? await store.requestFullAccessToEvents()) ?? false
+        if calStatus == .notDetermined {
+            calGranted = (try? await store.requestFullAccessToEvents()) ?? false
         }
         #endif
-        // Clear cached events whenever permission is revoked/denied or not granted!
-        guard granted else { return [] }
+
+        // 2. System Reminders (待办事项) Authorization & Fetch
+        let remStatus = EKEventStore.authorizationStatus(for: .reminder)
+        var remGranted = (remStatus == .fullAccess)
+        #if !KIWI_WIDGET_EXTENSION
+        if remStatus == .notDetermined {
+            remGranted = (try? await store.requestFullAccessToReminders()) ?? false
+        }
+        #endif
 
         let now = Date()
-        let end = now.addingTimeInterval(86400 * 2)
-        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: nil)
-        let ekEvents = store.events(matching: predicate)
-            .sorted(by: { $0.startDate < $1.startDate })
-            .prefix(4)
-
-        // When EventKit query succeeds with 0 upcoming events, clear old cached schedules!
-        guard !ekEvents.isEmpty else { return [] }
+        let cal = Calendar.current
+        let startOfToday = cal.startOfDay(for: now)
+        let endWindow = now.addingTimeInterval(86400 * 7)
 
         let tf = DateFormatter()
+        tf.locale = Locale(identifier: "en_US_POSIX")
         tf.dateFormat = "HH:mm"
 
-        return ekEvents.map { ev in
-            CalendarEventSummary(
-                id: ev.eventIdentifier ?? UUID().uuidString,
-                title: ev.title ?? "日程事项",
-                timeText: ev.isAllDay ? "ALL DAY" : tf.string(from: ev.startDate),
-                colorHex: "#A3E635",
-                isAllDay: ev.isAllDay
-            )
+        let mdFormatter = DateFormatter()
+        mdFormatter.locale = Locale(identifier: "en_US_POSIX")
+        mdFormatter.dateFormat = "MM/dd"
+
+        var combined: [CalendarEventSummary] = manualTodos
+
+        if remGranted {
+            let reminderSummaries: [CalendarEventSummary] = await withCheckedContinuation { cont in
+                let predicate = store.predicateForIncompleteReminders(
+                    withDueDateStarting: nil,
+                    ending: endWindow,
+                    calendars: nil
+                )
+                store.fetchReminders(matching: predicate) { rawList in
+                    let items = (rawList ?? []).filter { !$0.isCompleted }
+                    let sorted = items.sorted { a, b in
+                        let da = a.dueDateComponents.flatMap { cal.date(from: $0) } ?? .distantFuture
+                        let db = b.dueDateComponents.flatMap { cal.date(from: $0) } ?? .distantFuture
+                        if da != db { return da < db }
+                        return a.priority < b.priority
+                    }
+                    let mapped: [CalendarEventSummary] = sorted.prefix(6).map { rem in
+                        let timeLabel: String
+                        if let comps = rem.dueDateComponents, let due = cal.date(from: comps) {
+                            if comps.hour != nil {
+                                timeLabel = cal.isDateInToday(due) ? tf.string(from: due) : mdFormatter.string(from: due)
+                            } else {
+                                timeLabel = cal.isDateInToday(due) ? "今日" : mdFormatter.string(from: due)
+                            }
+                        } else {
+                            timeLabel = "待办"
+                        }
+                        return CalendarEventSummary(
+                            id: "rem-" + rem.calendarItemIdentifier,
+                            title: (rem.title?.isEmpty == false) ? rem.title! : "待办事项",
+                            timeText: timeLabel,
+                            colorHex: "#5CE1F5",
+                            isAllDay: false,
+                            isReminder: true,
+                            isManualTodo: false
+                        )
+                    }
+                    cont.resume(returning: mapped)
+                }
+            }
+            combined.append(contentsOf: reminderSummaries)
         }
+
+        if calGranted {
+            let predicate = store.predicateForEvents(withStart: startOfToday, end: endWindow, calendars: nil)
+            let ekEvents = store.events(matching: predicate)
+                .filter { ev in
+                    ev.isAllDay ? ev.endDate >= startOfToday : ev.endDate > now
+                }
+                .sorted(by: { $0.startDate < $1.startDate })
+                .prefix(6)
+
+            for ev in ekEvents {
+                let timeLabel: String
+                if ev.isAllDay {
+                    timeLabel = cal.isDateInToday(ev.startDate) ? "全天" : mdFormatter.string(from: ev.startDate)
+                } else {
+                    timeLabel = cal.isDateInToday(ev.startDate) ? tf.string(from: ev.startDate) : mdFormatter.string(from: ev.startDate)
+                }
+                combined.append(
+                    CalendarEventSummary(
+                        id: "cal-" + (ev.eventIdentifier ?? UUID().uuidString),
+                        title: (ev.title?.isEmpty == false) ? ev.title! : "日程事项",
+                        timeText: timeLabel,
+                        colorHex: "#A3E635",
+                        isAllDay: ev.isAllDay,
+                        isReminder: false,
+                        isManualTodo: false
+                    )
+                )
+            }
+        }
+
+        return Array(combined.prefix(8))
         #else
         return fallback
         #endif

@@ -12,40 +12,46 @@ struct StyleStudioView: View {
                     .font(KIWIDesignTokens.pageTitleFont)
                     .foregroundStyle(.white)
 
-                // Live Specimen Card Showcasing Phosphor Glow + 2D Dot Matrix
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 20) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        KIWIHeaderBadge(
-                            title: store.theme.style.displayName,
-                            icon: store.theme.style.iconName,
-                            theme: store.theme,
-                            trailingText: store.theme.blockShape.displayName
-                        )
-                        HStack(alignment: .center) {
-                            DotMatrixText(
-                                "09:41",
-                                dotSize: KIWIDesignTokens.stdDotSize,
-                                dotSpacing: KIWIDesignTokens.stdDotGap,
-                                activeColor: .white,
-                                accentPunctuationColor: store.theme.accent.primaryColor,
-                                glowColor: store.theme.accent.primaryColor,
-                                glowIntensity: store.theme.dotGlowIntensity,
-                                enabled: store.theme.useDotMatrixDigits
-                            )
-                            Spacer()
-                            KIWIRingGauge(
-                                progress: 0.72,
+                // Live Specimen Card Showcasing Phosphor Glow + 2D Dot Matrix + Live Seconds Toggle
+                TimelineView(.periodic(from: .now, by: store.theme.showClockSeconds ? 1.0 : 15.0)) { context in
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 20) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            KIWIHeaderBadge(
+                                title: store.theme.style.displayName,
+                                icon: store.theme.style.iconName,
                                 theme: store.theme,
-                                size: 60,
-                                lineWidth: 5.2,
-                                centerText: "72%",
-                                subtitleText: "5H"
+                                trailingText: store.theme.dotColor.displayName
                             )
+                            HStack(alignment: .center) {
+                                DotMatrixText(
+                                    store.theme.showClockSeconds
+                                        ? CalendarService.clockTimeWithSecondsString(for: context.date)
+                                        : CalendarService.clockTimeString(for: context.date),
+                                    dotSize: store.theme.showClockSeconds ? 3.1 : KIWIDesignTokens.stdDotSize,
+                                    dotSpacing: store.theme.showClockSeconds ? 1.1 : KIWIDesignTokens.stdDotGap,
+                                    activeColor: store.theme.resolvedDotColor,
+                                    accentPunctuationColor: store.theme.resolvedPunctuationColor,
+                                    glowColor: store.theme.resolvedDotGlowColor,
+                                    glowIntensity: store.theme.dotGlowIntensity,
+                                    inactiveOpacity: store.theme.style == .dotMatrixPure ? 0.12 : 0.075,
+                                    enabled: store.theme.useDotMatrixDigits
+                                )
+                                Spacer()
+                                KIWIRingGauge(
+                                    progress: 0.72,
+                                    theme: store.theme,
+                                    tint: store.theme.resolvedDotColor,
+                                    size: 60,
+                                    lineWidth: 5.2,
+                                    centerText: "72%",
+                                    subtitleText: "5H"
+                                )
+                            }
+                            KIWIProgressBar(progress: 0.72, theme: store.theme, tint: store.theme.resolvedDotColor, height: 11, segments: 20, matrixRows: 3)
+                            Text(store.theme.style.subtitle)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.55))
                         }
-                        KIWIProgressBar(progress: 0.72, theme: store.theme, height: 11, segments: 20, matrixRows: 3)
-                        Text(store.theme.style.subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.55))
                     }
                 }
 
@@ -60,8 +66,7 @@ struct StyleStudioView: View {
                             let selected = (store.theme.style == style)
                             Button {
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                    store.theme.style = style
-                                    store.saveAndReloadWidgets()
+                                    store.applyGlobalStyle(style)
                                 }
                             } label: {
                                 HStack(spacing: 12) {
@@ -98,7 +103,59 @@ struct StyleStudioView: View {
                     }
                 }
 
-                // 2. 2D Matrix / Capsule / Slash Selector
+                // 2. Global & Per-Widget Dot-Matrix LED Color Picker
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("点阵数字与矩阵颜色")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                            Spacer()
+                            Text(store.theme.dotColor.displayName)
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(store.theme.resolvedDotColor)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+                            ForEach(KIWIDotColorPreset.allCases) { preset in
+                                let selected = (store.theme.dotColor == preset)
+                                let swatchColor: Color = preset == .auto ? store.theme.accent.primaryColor : preset.color
+                                Button {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        store.theme.dotColor = preset
+                                        store.saveAndReloadWidgets()
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(swatchColor)
+                                            .frame(width: 10, height: 10)
+                                            .overlay(
+                                                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.6)
+                                            )
+                                            .shadow(color: swatchColor.opacity(0.65), radius: 3.5)
+                                        Text(preset.displayName)
+                                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .padding(.horizontal, 6)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.white.opacity(0.18) : Color.white.opacity(0.05)))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? swatchColor.opacity(0.75) : Color.clear, lineWidth: 1.0))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        Text("提示：桌面长按任意单个小组件 → 编辑小组件，也可为该组件独立修改点阵颜色与视觉风格。")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.48))
+                    }
+                }
+
+                // 3. 2D Matrix / Capsule / Slash Selector
                 KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("进度矩阵几何形态")
@@ -127,9 +184,46 @@ struct StyleStudioView: View {
                     }
                 }
 
-                // 3. Glow & Optical Sliders
+                // 4. Glow, Calendar To-Do & Optical Sliders
                 KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                     VStack(alignment: .leading, spacing: 15) {
+                        Toggle(isOn: Binding(
+                            get: { store.theme.showClockSeconds },
+                            set: { store.theme.showClockSeconds = $0; store.saveAndReloadWidgets() }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("时间组件显示秒数 (HH:mm:ss)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("开启后时钟与极简纯时间显示实时秒数，桌面小组件也可单独开关")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.white.opacity(0.46))
+                            }
+                        }
+                        .tint(store.theme.accent.primaryColor)
+
+                        Toggle(isOn: Binding(
+                            get: { store.theme.showCalendarTodos },
+                            set: { store.theme.showCalendarTodos = $0; store.saveAndReloadWidgets() }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("日历组件中间显示待办提醒")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("关闭时恢复极简日历，开启后在顶部日期与底部矩阵之间展示待办")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.white.opacity(0.46))
+                            }
+                        }
+                        .tint(store.theme.accent.primaryColor)
+
+                        Toggle(isOn: Binding(
+                            get: { store.theme.showQuotaResetTime },
+                            set: { store.theme.showQuotaResetTime = $0; store.saveAndReloadWidgets() }
+                        )) {
+                            Text("AI 控件显示额度重置时间")
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .tint(store.theme.accent.primaryColor)
+
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text("点阵数字荧光辉光强度")

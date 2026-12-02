@@ -16,6 +16,8 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
     public var weather: WeatherSnapshot
     public var calendarEvents: [CalendarEventSummary]
     public var folders: [LauncherFolder]
+    public var workTimer: WorkTimerState
+    public var dotBanner: DotTextBannerConfig
 
     public init(
         theme: KIWIThemeConfiguration,
@@ -25,7 +27,9 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         telemetry: TelemetrySnapshot,
         weather: WeatherSnapshot,
         calendarEvents: [CalendarEventSummary],
-        folders: [LauncherFolder]
+        folders: [LauncherFolder],
+        workTimer: WorkTimerState = WorkTimerState(),
+        dotBanner: DotTextBannerConfig = DotTextBannerConfig()
     ) {
         self.theme = theme
         self.quotaAccounts = quotaAccounts
@@ -35,6 +39,29 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         self.weather = weather
         self.calendarEvents = calendarEvents
         self.folders = folders
+        self.workTimer = workTimer
+        self.dotBanner = dotBanner
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case theme, quotaAccounts, quotaBridgeURL, countdowns
+        case telemetry, weather, calendarEvents, folders
+        case workTimer, dotBanner
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = KIWIStore.defaultSnapshot()
+        theme = try c.decodeIfPresent(KIWIThemeConfiguration.self, forKey: .theme) ?? fallback.theme
+        quotaAccounts = try c.decodeIfPresent([AIQuotaAccount].self, forKey: .quotaAccounts) ?? fallback.quotaAccounts
+        quotaBridgeURL = try c.decodeIfPresent(String.self, forKey: .quotaBridgeURL) ?? ""
+        countdowns = try c.decodeIfPresent([CountdownEvent].self, forKey: .countdowns) ?? fallback.countdowns
+        telemetry = try c.decodeIfPresent(TelemetrySnapshot.self, forKey: .telemetry) ?? fallback.telemetry
+        weather = try c.decodeIfPresent(WeatherSnapshot.self, forKey: .weather) ?? fallback.weather
+        calendarEvents = try c.decodeIfPresent([CalendarEventSummary].self, forKey: .calendarEvents) ?? []
+        folders = try c.decodeIfPresent([LauncherFolder].self, forKey: .folders) ?? fallback.folders
+        workTimer = try c.decodeIfPresent(WorkTimerState.self, forKey: .workTimer) ?? WorkTimerState()
+        dotBanner = try c.decodeIfPresent(DotTextBannerConfig.self, forKey: .dotBanner) ?? DotTextBannerConfig()
     }
 }
 
@@ -42,13 +69,54 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
 
 @MainActor
 public final class KIWIStore: ObservableObject {
+    nonisolated private static let appGroupResolveLock = NSLock()
+    nonisolated(unsafe) private static var cachedResolvedAppGroupID: String?
+
+    /// Dynamically resolves the live entitled App Group container across both `KIWI` and `KIWIWidgets`,
+    /// testing `Info.plist`, runtime Bundle ID variants, and signed entitlements so cross-process sync
+    /// works reliably regardless of developer team or bundle identifier customization.
     nonisolated public static var appGroupID: String {
+        appGroupResolveLock.lock()
+        defer { appGroupResolveLock.unlock() }
+        if let cached = cachedResolvedAppGroupID {
+            return cached
+        }
+
+        var candidates: [String] = []
+        if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
+            let baseID = bundleID.hasSuffix(".widgets")
+                ? String(bundleID.dropLast(".widgets".count))
+                : bundleID
+            candidates.append("group.\(baseID).widgets")
+            candidates.append("group.\(baseID).wigets")
+        }
+
         if let configured = Bundle.main.object(forInfoDictionaryKey: "KIWIAppGroupID") as? String,
            !configured.isEmpty,
            !configured.contains("$(") {
-            return configured
+            candidates.append(configured)
         }
-        return "group.com.kiwi.widgets"
+
+        candidates.append(contentsOf: [
+            "group.com.eat5kiwis.app.widgets",
+            "group.com.eat3kiwis.app.wigets",
+            "group.com.eat3kiwis.app.widgets",
+            "group.com.kiwi.widgets"
+        ])
+
+        var seen = Set<String>()
+        let uniqueCandidates = candidates.filter { seen.insert($0).inserted }
+
+        for candidate in uniqueCandidates {
+            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) != nil {
+                cachedResolvedAppGroupID = candidate
+                return candidate
+            }
+        }
+
+        let fallback = uniqueCandidates.first ?? "group.com.eat3kiwis.app.wigets"
+        cachedResolvedAppGroupID = fallback
+        return fallback
     }
     nonisolated public static var isAppGroupContainerAvailable: Bool {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil
@@ -57,6 +125,8 @@ public final class KIWIStore: ObservableObject {
     nonisolated private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
     nonisolated private static let snapshotFileName = "kiwi_dashboard_snapshot_v2.json"
     nonisolated private static let snapshotLock = NSLock()
+    nonisolated private static let ioQueue = DispatchQueue(label: "com.eat5kiwis.store.io", qos: .userInitiated)
+    private var reloadDebounceTask: Task<Void, Never>? = nil
 
     @Published public var theme: KIWIThemeConfiguration
     @Published public var quotaAccounts: [AIQuotaAccount]
@@ -66,6 +136,9 @@ public final class KIWIStore: ObservableObject {
     @Published public var weather: WeatherSnapshot
     @Published public var calendarEvents: [CalendarEventSummary]
     @Published public var folders: [LauncherFolder]
+    @Published public var workTimer: WorkTimerState
+    @Published public var dotBanner: DotTextBannerConfig
+    @Published public var pendingDeepLinkTab: String? = nil
 
     public static let shared = KIWIStore()
 
@@ -81,6 +154,16 @@ public final class KIWIStore: ObservableObject {
         self.weather = initial.weather
         self.calendarEvents = initial.calendarEvents
         self.folders = initial.folders
+        self.workTimer = initial.workTimer
+        self.dotBanner = initial.dotBanner
+
+        #if !KIWI_WIDGET_EXTENSION
+        // Promote any existing snapshot previously saved in main-app `UserDefaults.standard`
+        // directly into the shared App Group container on launch so widgets read it immediately.
+        if let fileURL = Self.sharedSnapshotFileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
+            Self.persistSnapshot(initial)
+        }
+        #endif
     }
 
     nonisolated public static var sharedDefaults: UserDefaults {
@@ -93,37 +176,16 @@ public final class KIWIStore: ObservableObject {
             .appendingPathComponent(snapshotFileName, isDirectory: false)
     }
 
-    /// Serializes BOTH intra-process threads (`NSLock`) AND cross-process App Group access
-    /// (`NSFileCoordinator` between `KIWI` and `KIWIWidgets` processes).
+    /// Serializes intra-process threads (`NSLock`) while relying on POSIX `.atomic` write-and-rename
+    /// for lock-free, zero-XPC-stall cross-process safety between `KIWI` and `KIWIWidgets`.
     nonisolated private static func withCrossProcessSnapshotLock<T>(
         forWriting: Bool,
         _ body: (URL?) -> T
     ) -> T {
+        _ = forWriting
         snapshotLock.lock()
         defer { snapshotLock.unlock() }
-
-        guard let fileURL = sharedSnapshotFileURL else {
-            return body(nil)
-        }
-
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        var coordinationError: NSError?
-        var result: T?
-
-        if forWriting {
-            coordinator.coordinate(writingItemAt: fileURL, options: .forReplacing, error: &coordinationError) { coordinatedURL in
-                result = body(coordinatedURL)
-            }
-        } else {
-            coordinator.coordinate(readingItemAt: fileURL, options: [], error: &coordinationError) { coordinatedURL in
-                result = body(coordinatedURL)
-            }
-        }
-
-        if let result {
-            return result
-        }
-        return body(fileURL)
+        return body(sharedSnapshotFileURL)
     }
 
     nonisolated public static func loadSnapshot() -> KIWIDashboardSnapshot {
@@ -159,7 +221,9 @@ public final class KIWIStore: ObservableObject {
             telemetry: telemetry,
             weather: weather,
             calendarEvents: calendarEvents,
-            folders: folders
+            folders: folders,
+            workTimer: workTimer,
+            dotBanner: dotBanner
         )
     }
 
@@ -184,6 +248,7 @@ public final class KIWIStore: ObservableObject {
         self.quotaAccounts = inMemory.quotaAccounts
         self.weather = inMemory.weather
         self.calendarEvents = inMemory.calendarEvents
+        self.workTimer = merged.workTimer
     }
 
     /// Safely merges freshly sampled runtime metrics (quotas, telemetry, weather, calendar) into BOTH
@@ -212,26 +277,89 @@ public final class KIWIStore: ObservableObject {
         self.weather = inMemory.weather
         self.calendarEvents = inMemory.calendarEvents
 
-        _ = Self.mergeAndPersistRuntimeData(
-            telemetry: telemetry,
-            refreshedQuotas: refreshedQuotas,
-            requestedBridgeURL: requestedBridgeURL,
-            weather: weather,
-            weatherRequestedCity: weatherRequestedCity,
-            calendarEvents: calendarEvents
-        )
+        Self.ioQueue.async {
+            _ = Self.mergeAndPersistRuntimeData(
+                telemetry: telemetry,
+                refreshedQuotas: refreshedQuotas,
+                requestedBridgeURL: requestedBridgeURL,
+                weather: weather,
+                weatherRequestedCity: weatherRequestedCity,
+                calendarEvents: calendarEvents
+            )
+            #if canImport(WidgetKit)
+            Task { @MainActor in
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+            #endif
+        }
+    }
 
-        #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
-        #endif
+    public func applyGlobalStyle(_ style: KIWIVisualStyle) {
+        theme.style = style
+        // Migrate legacy untouched default folders (`useIndependentStyle == true` from earlier builds)
+        // so switching between Liquid Glass / Frosted Blur / MD3 / Pure Dot-Matrix updates folders too!
+        for idx in folders.indices {
+            let s = folders[idx].styleSettings
+            if s.useIndependentStyle,
+               s.customStyle == .liquidGlass,
+               s.customAccent == .cyberCyan,
+               abs(s.backgroundOpacity - 0.03) < 0.001,
+               abs(s.iconCornerRatio - 0.28) < 0.001 {
+                folders[idx].styleSettings.useIndependentStyle = false
+            }
+        }
+        saveAndReloadWidgets()
     }
 
     public func saveAndReloadWidgets() {
         let snap = currentSnapshot()
+        #if KIWI_WIDGET_EXTENSION
         Self.persistSnapshot(snap)
-        #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
+        #else
+        Self.ioQueue.async {
+            Self.persistSnapshot(snap)
+        }
+        scheduleDebouncedWidgetReload()
         #endif
+    }
+
+    public func saveHostPreferencesAsync() {
+        let snap = currentSnapshot()
+        Self.ioQueue.async {
+            Self.persistSnapshot(snap)
+        }
+    }
+
+    private func scheduleDebouncedWidgetReload() {
+        reloadDebounceTask?.cancel()
+        reloadDebounceTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled else { return }
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
+        }
+    }
+
+    nonisolated public static func mergeAndPersistRuntimeDataAsync(
+        telemetry: TelemetrySnapshot? = nil,
+        refreshedQuotas: [AIQuotaAccount]? = nil,
+        requestedBridgeURL: String? = nil,
+        weather: WeatherSnapshot? = nil,
+        weatherRequestedCity: String? = nil,
+        calendarEvents: [CalendarEventSummary]? = nil
+    ) {
+        ioQueue.async {
+            _ = mergeAndPersistRuntimeData(
+                telemetry: telemetry,
+                refreshedQuotas: refreshedQuotas,
+                requestedBridgeURL: requestedBridgeURL,
+                weather: weather,
+                weatherRequestedCity: weatherRequestedCity,
+                calendarEvents: calendarEvents
+            )
+        }
     }
 
     nonisolated public static func persistSnapshot(_ snapshot: KIWIDashboardSnapshot) {
@@ -290,10 +418,16 @@ public final class KIWIStore: ObservableObject {
                 if current.connectionMode == .directAPI && fresh.apiKeyHint != current.apiKeyHint {
                     continue
                 }
-                if current.connectionMode == .lanBridge,
-                   let reqBridge = normalizedRequestedBridge,
-                   reqBridge != normalizedCurrentBridge {
-                    continue
+                if current.connectionMode == .lanBridge {
+                    if current.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines) !=
+                        fresh.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines) {
+                        continue
+                    }
+                    if current.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let reqBridge = normalizedRequestedBridge,
+                       reqBridge != normalizedCurrentBridge {
+                        continue
+                    }
                 }
 
                 target.quotaAccounts[idx].planLabel = fresh.planLabel
@@ -306,11 +440,22 @@ public final class KIWIStore: ObservableObject {
                 target.quotaAccounts[idx].weeklyResetDate = fresh.weeklyResetDate
                 target.quotaAccounts[idx].hasFiveHourData = fresh.hasFiveHourData
                 target.quotaAccounts[idx].hasWeeklyData = fresh.hasWeeklyData
+                target.quotaAccounts[idx].hasFiveHourReset = fresh.hasFiveHourReset
+                target.quotaAccounts[idx].hasWeeklyReset = fresh.hasWeeklyReset
                 target.quotaAccounts[idx].metricKind = fresh.metricKind
+                if fresh.unit == "$" || fresh.unit == "¥" {
+                    target.quotaAccounts[idx].currencySymbol = fresh.unit
+                }
                 target.quotaAccounts[idx].syncState = fresh.syncState
                 target.quotaAccounts[idx].lastSyncMessage = fresh.lastSyncMessage
                 target.quotaAccounts[idx].secondaryLabel = fresh.secondaryLabel
                 target.quotaAccounts[idx].lastSyncedAt = fresh.lastSyncedAt
+            }
+
+            // If relay returned a newly auto-discovered platform account missing from `target.quotaAccounts`, append it cleanly!
+            let existingPlatforms = Set(target.quotaAccounts.map(\.platform))
+            for fresh in refreshedQuotas where !existingPlatforms.contains(fresh.platform) && fresh.hasAnyDisplayData {
+                target.quotaAccounts.append(fresh)
             }
         }
 
@@ -322,7 +467,20 @@ public final class KIWIStore: ObservableObject {
         }
 
         if let calendarEvents {
-            target.calendarEvents = calendarEvents
+            // Preserve user-created manual to-do items (`isManualTodo == true`) alongside freshly synced EventKit items!
+            let manualTodos = target.calendarEvents.filter(\.isManualTodo)
+            let syncedItems = calendarEvents.filter { !$0.isManualTodo }
+            target.calendarEvents = manualTodos + syncedItems
+        }
+    }
+
+    @discardableResult
+    nonisolated public static func updateWorkTimer(_ newState: WorkTimerState) -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            latest.workTimer = newState
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
         }
     }
 
@@ -359,7 +517,20 @@ public final class KIWIStore: ObservableObject {
     @MainActor
     public func handleIncomingURL(_ url: URL) {
         guard url.scheme?.lowercased() == "kiwi" else { return }
-        guard url.host?.lowercased() == "update-quota",
+        let host = url.host?.lowercased() ?? ""
+
+        if host == "open" {
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let tabVal = comps.queryItems?.first(where: { $0.name == "tab" })?.value,
+               !tabVal.isEmpty {
+                pendingDeepLinkTab = tabVal
+            } else {
+                pendingDeepLinkTab = "gallery"
+            }
+            return
+        }
+
+        guard host == "update-quota",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let items = comps.queryItems else {
             return
@@ -379,25 +550,51 @@ public final class KIWIStore: ObservableObject {
         let remWK = Double(dict["weeklyRemaining"] ?? "")
         let used5H = Double(dict["fiveHourUsed"] ?? "")
         let usedWK = Double(dict["weeklyUsed"] ?? "")
+        let balanceVal = Double(dict["balance"] ?? dict["remainingAmount"] ?? "")
+        let spendVal = Double(dict["spend"] ?? dict["cost"] ?? dict["usedAmount"] ?? "")
+        let limitVal = Double(dict["limit"] ?? dict["budget"] ?? "")
+        let rawCurrency = (dict["currency"] ?? dict["unit"] ?? "").uppercased()
 
         if let idx = quotaAccounts.firstIndex(where: { $0.platform == platform }) {
-            if let r5 = rem5H {
-                quotaAccounts[idx].totalLimit = 100
-                quotaAccounts[idx].usedValue = max(0, min(100, 100 - r5))
-                quotaAccounts[idx].hasFiveHourData = true
-            } else if let u5 = used5H {
-                quotaAccounts[idx].usedValue = u5
-                quotaAccounts[idx].hasFiveHourData = true
-            }
-            if let rw = remWK {
-                quotaAccounts[idx].weeklyTotalLimit = 100
-                quotaAccounts[idx].weeklyUsedValue = max(0, min(100, 100 - rw))
+            if let balanceVal {
+                let cap = max(balanceVal, limitVal ?? max(quotaAccounts[idx].weeklyTotalLimit, balanceVal))
+                quotaAccounts[idx].hasFiveHourData = false
                 quotaAccounts[idx].hasWeeklyData = true
-            } else if let uw = usedWK {
-                quotaAccounts[idx].weeklyUsedValue = uw
+                quotaAccounts[idx].weeklyTotalLimit = max(0.01, cap)
+                quotaAccounts[idx].weeklyUsedValue = max(0, cap - balanceVal)
+                quotaAccounts[idx].metricKind = .accountBalance
+                let sym = (rawCurrency == "CNY" || rawCurrency == "RMB" || rawCurrency == "¥") ? "¥" : "$"
+                quotaAccounts[idx].unit = sym
+                quotaAccounts[idx].currencySymbol = sym
+            } else if let spendVal {
+                let cap = max(spendVal, limitVal ?? max(quotaAccounts[idx].weeklyTotalLimit, 50.0))
+                quotaAccounts[idx].hasFiveHourData = false
                 quotaAccounts[idx].hasWeeklyData = true
+                quotaAccounts[idx].weeklyTotalLimit = max(0.01, cap)
+                quotaAccounts[idx].weeklyUsedValue = max(0, spendVal)
+                quotaAccounts[idx].metricKind = .billingSpend
+                let sym = (rawCurrency == "CNY" || rawCurrency == "RMB" || rawCurrency == "¥") ? "¥" : "$"
+                quotaAccounts[idx].unit = sym
+                quotaAccounts[idx].currencySymbol = sym
+            } else {
+                if let r5 = rem5H {
+                    quotaAccounts[idx].totalLimit = 100
+                    quotaAccounts[idx].usedValue = max(0, min(100, 100 - r5))
+                    quotaAccounts[idx].hasFiveHourData = true
+                } else if let u5 = used5H {
+                    quotaAccounts[idx].usedValue = u5
+                    quotaAccounts[idx].hasFiveHourData = true
+                }
+                if let rw = remWK {
+                    quotaAccounts[idx].weeklyTotalLimit = 100
+                    quotaAccounts[idx].weeklyUsedValue = max(0, min(100, 100 - rw))
+                    quotaAccounts[idx].hasWeeklyData = true
+                } else if let uw = usedWK {
+                    quotaAccounts[idx].weeklyUsedValue = uw
+                    quotaAccounts[idx].hasWeeklyData = true
+                }
+                quotaAccounts[idx].metricKind = .rollingWindow
             }
-            quotaAccounts[idx].metricKind = .rollingWindow
             quotaAccounts[idx].syncState = .live
             quotaAccounts[idx].lastSyncedAt = Date()
             quotaAccounts[idx].lastSyncMessage = "已通过 URL Scheme 实时推送更新"
@@ -475,7 +672,7 @@ public final class KIWIStore: ObservableObject {
             quotaBridgeURL: "",
             countdowns: countdowns,
             telemetry: TelemetrySnapshot(sampledAt: now),
-            weather: WeatherSnapshot(updatedAt: now),
+            weather: WeatherSnapshot(hasValidReading: false, updatedAt: .distantPast),
             calendarEvents: [],
             folders: folders
         )

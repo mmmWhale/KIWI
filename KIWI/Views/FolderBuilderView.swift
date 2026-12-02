@@ -73,6 +73,22 @@ struct FolderBuilderView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
+            .background(
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { KIWIKeyboard.dismiss() }
+            )
+        }
+        .kiwiDismissKeyboardOnTap()
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("收起键盘") {
+                    KIWIKeyboard.dismiss()
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(store.theme.accent.primaryColor)
+            }
         }
         .onAppear {
             syncTitleDraft(index: safeIdx)
@@ -581,7 +597,7 @@ struct FolderBuilderView: View {
                         .lineLimit(1)
                     Spacer()
                     Toggle("独立风格", isOn: Binding(
-                        get: { safeIdx < store.folders.count ? store.folders[safeIdx].styleSettings.useIndependentStyle : true },
+                        get: { safeIdx < store.folders.count ? store.folders[safeIdx].styleSettings.useIndependentStyle : false },
                         set: { newVal in
                             guard safeIdx < store.folders.count else { return }
                             store.folders[safeIdx].styleSettings.useIndependentStyle = newVal

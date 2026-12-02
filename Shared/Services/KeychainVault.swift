@@ -13,23 +13,44 @@ import Security
 
 public enum KeychainVault {
     private static let service = "com.kiwi.app.ai-credentials"
-    private static let sharedAccessGroupSuffix = "com.kiwi.app.shared"
-    private static let accessGroupProbeAccount = "kiwi.access_group.probe"
+    private static let accessGroupProbeAccount = "kiwi.access_group.probe.v2"
     private static let customEndpointAccountPrefix = "custom."
     private static let legacyFallbackPrefix = "kiwi.vault.fallback."
 
     private static let resolvedGroupLock = NSLock()
     private static var hasResolvedSharedGroup = false
     private static var cachedSharedAccessGroup: String?
+    private static var cachedTeamPrefix: String?
 
     // Reserved global secret slot keys for Secure Non-LAN Remote Relay
     public static let remoteRelayTokenKey = "kiwi.global.remote_relay_token"
     public static let remoteRelayE2EKey = "kiwi.global.remote_relay_e2e_key"
 
-    /// Resolves the REAL `<TeamID>.com.kiwi.app.shared` Keychain access group at runtime!
-    /// Note: Xcode ONLY expands `$(AppIdentifierPrefix)` inside `.entitlements`, NEVER inside `Info.plist`.
-    /// Querying a non-secret probe item's `kSecAttrAccessGroup` attribute returns the exact TeamID-prefixed
-    /// group signed into both `KIWI.entitlements` and `KIWIWidgets.entitlements`.
+    private static var baseAppBundleID: String {
+        guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else {
+            return "com.eat3kiwis.app"
+        }
+        if bundleID.hasSuffix(".widgets") {
+            return String(bundleID.dropLast(".widgets".count))
+        }
+        return bundleID
+    }
+
+    private static func canAccessExplicitGroup(_ group: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accessGroupProbeAccount,
+            kSecAttrAccessGroup as String: group,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    /// Resolves the REAL `<TeamID>.<bundle>.shared` Keychain access group at runtime!
+    /// Works dynamically with `$(AppIdentifierPrefix)com.eat3kiwis.app.shared`,
+    /// `$(AppIdentifierPrefix)com.kiwi.app.shared`, or any signed `.shared` Keychain group.
     public static var sharedAccessGroup: String? {
         resolvedGroupLock.lock()
         defer { resolvedGroupLock.unlock() }
@@ -42,8 +63,14 @@ public enum KeychainVault {
            !raw.isEmpty,
            !raw.contains("$(") {
             let prefix = raw.hasSuffix(".") ? raw : (raw + ".")
-            cachedSharedAccessGroup = prefix + sharedAccessGroupSuffix
-            return cachedSharedAccessGroup
+            cachedTeamPrefix = prefix
+            for suffix in ["\(baseAppBundleID).shared", "com.eat3kiwis.app.shared", "com.kiwi.app.shared"] {
+                let candidate = prefix + suffix
+                if canAccessExplicitGroup(candidate) {
+                    cachedSharedAccessGroup = candidate
+                    return candidate
+                }
+            }
         }
 
         let probeQuery: [String: Any] = [
@@ -72,32 +99,59 @@ public enum KeychainVault {
         if status == errSecSuccess,
            let attrs = result as? [String: Any],
            let group = attrs[kSecAttrAccessGroup as String] as? String,
-           group.hasSuffix("." + sharedAccessGroupSuffix) {
-            cachedSharedAccessGroup = group
-            return group
+           !group.isEmpty {
+            if let dotIdx = group.firstIndex(of: ".") {
+                cachedTeamPrefix = String(group[...dotIdx])
+            }
+            if group.hasSuffix(".shared") {
+                cachedSharedAccessGroup = group
+                return group
+            }
+            if let prefix = cachedTeamPrefix {
+                var candidates: [String] = [
+                    "\(prefix)\(baseAppBundleID).shared",
+                    "\(prefix)com.eat3kiwis.app.shared",
+                    "\(prefix)com.kiwi.app.shared"
+                ]
+                var seen = Set<String>()
+                candidates = candidates.filter { seen.insert($0).inserted }
+                for candidate in candidates where canAccessExplicitGroup(candidate) {
+                    cachedSharedAccessGroup = candidate
+                    return candidate
+                }
+            }
         }
 
         cachedSharedAccessGroup = nil
         return nil
     }
 
-    /// Resolved TeamID prefix (e.g. `"ABCDE12345."`) derived from the live signed shared Keychain group.
+    /// Resolved TeamID prefix (e.g. `"ZB884VNVZ2."`) derived from the live signed Keychain probe.
     private static var appIdentifierPrefix: String? {
-        guard let shared = sharedAccessGroup,
-              shared.hasSuffix("." + sharedAccessGroupSuffix) else {
-            return nil
-        }
-        return String(shared.dropLast(sharedAccessGroupSuffix.count))
+        _ = sharedAccessGroup
+        resolvedGroupLock.lock()
+        defer { resolvedGroupLock.unlock() }
+        return cachedTeamPrefix
     }
 
-    /// Legacy main-app private access group (`<TeamID>.com.kiwi.app`) used before shared Keychain entitlement was added.
-    /// Widget extensions never hold entitlement for the main app's private group, so this is always `nil` in extensions.
-    private static var legacyPrivateAccessGroup: String? {
+    /// Legacy main-app private access groups (`<TeamID>.<bundleID>`) used before shared Keychain entitlement was active.
+    /// Widget extensions never hold entitlement for the main app's private group, so this is empty in extensions.
+    private static var legacyPrivateAccessGroups: [String] {
         #if KIWI_WIDGET_EXTENSION
-        return nil
+        return []
         #else
-        guard let prefix = appIdentifierPrefix else { return nil }
-        return prefix + "com.kiwi.app"
+        guard let prefix = appIdentifierPrefix else { return [] }
+        let shared = sharedAccessGroup
+        var groups: [String] = [
+            "\(prefix)\(baseAppBundleID)",
+            "\(prefix)com.eat3kiwis.app",
+            "\(prefix)com.kiwi.app"
+        ]
+        var seen = Set<String>()
+        groups = groups.filter { g in
+            g != shared && seen.insert(g).inserted
+        }
+        return groups
         #endif
     }
 
@@ -132,9 +186,9 @@ public enum KeychainVault {
         let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             // Explicit user clear: delete target shared group (with unsigned-simulator fallback),
-            // plus strictly scoped deletion of legacy private group (never widening legacy delete!).
+            // plus strictly scoped deletion of legacy private groups (never widening legacy delete!).
             deleteKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: true)
-            if let legacyGroup = legacyPrivateAccessGroup, legacyGroup != sharedAccessGroup {
+            for legacyGroup in legacyPrivateAccessGroups {
                 deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
             }
             purgeLegacyFallbackValue(forKey: key)
@@ -152,10 +206,10 @@ public enum KeychainVault {
             // Only remove legacy private Keychain item if the new value is VERIFIED inside the
             // explicit shared access group (NOT an unscoped fallback that might map to the same group!),
             // and NEVER drop `kSecAttrAccessGroup` when deleting the legacy group.
-            if result.storedInExplicitGroup,
-               let legacyGroup = legacyPrivateAccessGroup,
-               legacyGroup != sharedAccessGroup {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
+            if result.storedInExplicitGroup {
+                for legacyGroup in legacyPrivateAccessGroups {
+                    deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
+                }
             }
             purgeLegacyFallbackValue(forKey: key)
         }
@@ -169,22 +223,22 @@ public enum KeychainVault {
            !str.isEmpty {
             return str
         }
-        // If migration from the legacy private group temporarily failed, still allow read-only fallback
-        // from the strictly scoped legacy group without losing the user's credential.
-        if let legacyGroup = legacyPrivateAccessGroup,
-           legacyGroup != sharedAccessGroup,
-           let legacyData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
-           let str = String(data: legacyData, encoding: .utf8),
-           !str.isEmpty {
-            return str
+        // If migration from a legacy private group temporarily failed, still allow read-only fallback
+        // from strictly scoped legacy groups without losing the user's credential.
+        for legacyGroup in legacyPrivateAccessGroups {
+            if let legacyData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
+               let str = String(data: legacyData, encoding: .utf8),
+               !str.isEmpty {
+                return str
+            }
         }
         return ""
     }
 
     /// Migrates all legacy credentials from both:
-    ///   1. Legacy main-app private Keychain access group (`<TeamID>.com.kiwi.app`), and
+    ///   1. Legacy main-app private Keychain access groups (`<TeamID>.<bundleID>`), and
     ///   2. Legacy Base64 entries in App Group / standard UserDefaults (`kiwi.vault.fallback.*`)
-    /// into the explicit shared Keychain group (`<TeamID>.com.kiwi.app.shared`), deleting old copies
+    /// into the explicit shared Keychain group (`<TeamID>.<bundleID>.shared`), deleting old copies
     /// ONLY after verified target write + read-back succeeds and NEVER dropping `kSecAttrAccessGroup`.
     public static func migrateAllLegacySecrets(knownAccountKeys: [String] = []) {
         var candidateKeys = Set<String>(knownAccountKeys)
@@ -205,8 +259,8 @@ public enum KeychainVault {
             }
         }
 
-        // Collect accounts present in legacy private Keychain group (main app only)
-        if let legacyGroup = legacyPrivateAccessGroup, legacyGroup != sharedAccessGroup {
+        // Collect accounts present in legacy private Keychain groups (main app only)
+        for legacyGroup in legacyPrivateAccessGroups {
             for acct in listAccounts(inAccessGroup: legacyGroup) {
                 candidateKeys.insert(acct)
             }
@@ -223,32 +277,33 @@ public enum KeychainVault {
         if let existingShared = readKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: false),
            !existingShared.isEmpty {
             // Target shared group verified present -> safe to clean up stale legacy copies strictly by group.
-            if sharedAccessGroup != nil,
-               let legacyGroup = legacyPrivateAccessGroup,
-               legacyGroup != sharedAccessGroup {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
+            if sharedAccessGroup != nil {
+                for legacyGroup in legacyPrivateAccessGroups {
+                    deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
+                }
             }
             purgeLegacyFallbackValue(forKey: key)
             return
         }
 
-        // 2. Try migrating from legacy private Bundle-ID Keychain group strictly into explicit shared group.
-        if let targetShared = sharedAccessGroup,
-           let legacyGroup = legacyPrivateAccessGroup,
-           legacyGroup != targetShared,
-           let legacyKeychainData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
-           !legacyKeychainData.isEmpty {
-            let result = upsertAndVerify(
-                data: legacyKeychainData,
-                account: key,
-                accessGroup: targetShared,
-                allowUnscopedFallback: false
-            )
-            if result.saved && result.storedInExplicitGroup {
-                deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
-                purgeLegacyFallbackValue(forKey: key)
+        // 2. Try migrating from legacy private Bundle-ID Keychain groups strictly into explicit shared group.
+        if let targetShared = sharedAccessGroup {
+            for legacyGroup in legacyPrivateAccessGroups {
+                if let legacyKeychainData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
+                   !legacyKeychainData.isEmpty {
+                    let result = upsertAndVerify(
+                        data: legacyKeychainData,
+                        account: key,
+                        accessGroup: targetShared,
+                        allowUnscopedFallback: false
+                    )
+                    if result.saved && result.storedInExplicitGroup {
+                        deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
+                        purgeLegacyFallbackValue(forKey: key)
+                    }
+                    return
+                }
             }
-            return
         }
 
         // 3. Fall back to migrating from legacy UserDefaults Base64 copy ONLY if still present.

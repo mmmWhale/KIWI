@@ -94,29 +94,39 @@ public enum WeatherService {
         }
     }
 
-    /// Fetches live weather for the chosen city across 3 independent zero-key HTTPS providers.
-    /// Never copies another city's temperature onto the requested city when offline:
-    /// returns THIS city's last cached snapshot (preserving its original `updatedAt`), or an honest
-    /// `hasValidReading = false` placeholder if this city has never been fetched.
+    /// Fetches live weather for the chosen city by racing Open-Meteo and Met.no concurrently (preventing
+    /// 16s sequential timeouts from triggering WidgetKit watchdog kills on cellular networks), with wttr.in as
+    /// tertiary fallback. Never copies another city's temperature onto the requested city when offline.
     public static func fetchWeather(
         cityName: String,
         latitude: Double,
         longitude: Double,
         fallback: WeatherSnapshot
     ) async -> WeatherSnapshot {
-        // 1. Primary Provider: Open-Meteo Forecast API (null-safe decoding)
-        if let openMeteo = await fetchFromOpenMeteo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
-            storeCityCache(openMeteo)
-            return openMeteo
+        // 1 & 2. Race Primary Providers (Open-Meteo + Met.no) concurrently so slow/blocked routes never stall WidgetKit!
+        let racedPrimary: WeatherSnapshot? = await withTaskGroup(of: WeatherSnapshot?.self) { group in
+            group.addTask {
+                await fetchFromOpenMeteo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback)
+            }
+            group.addTask {
+                await fetchFromMetNo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback)
+            }
+
+            for await candidate in group {
+                if let valid = candidate, valid.hasValidReading {
+                    group.cancelAll()
+                    return valid
+                }
+            }
+            return nil
         }
 
-        // 2. Secondary Provider: Met.no Locationforecast 2.0 (fast global zero-key HTTPS JSON)
-        if let metNo = await fetchFromMetNo(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
-            storeCityCache(metNo)
-            return metNo
+        if let racedPrimary {
+            storeCityCache(racedPrimary)
+            return racedPrimary
         }
 
-        // 3. Tertiary Provider: wttr.in JSON API
+        // 3. Tertiary Provider: wttr.in JSON API (coordinate first, then city name)
         if let wttr = await fetchFromWttr(cityName: cityName, latitude: latitude, longitude: longitude, fallback: fallback) {
             storeCityCache(wttr)
             return wttr
@@ -149,6 +159,19 @@ public enum WeatherService {
             updatedAt: Date()
         )
     }
+
+    #if canImport(CoreLocation) && !KIWI_WIDGET_EXTENSION
+    public struct LocationLookupError: LocalizedError, Sendable {
+        public let message: String
+        public var errorDescription: String? { message }
+    }
+
+    /// Resolves the user's current physical city/district via CoreLocation + CLGeocoder (Main App only).
+    @MainActor
+    public static func resolveCurrentDeviceCity() async -> Result<WeatherCityPreset, LocationLookupError> {
+        await OneShotLocationCoordinator.shared.requestCurrentCity()
+    }
+    #endif
 
     /// Searches any city/district worldwide or in China using Apple CoreLocation `CLGeocoder` first
     /// (works natively in China without proxy), then Open-Meteo Geocoding API as fallback.
@@ -249,7 +272,7 @@ public enum WeatherService {
 
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 5.5
+        request.timeoutInterval = 4.5
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -260,8 +283,9 @@ public enum WeatherService {
             return nil
         }
 
-        let isDay = (decoded.current.is_day ?? 1) == 1
-        let cond = mapWMO(code: decoded.current.weather_code ?? 0, isDay: isDay)
+        let isDay = Int((decoded.current.is_day ?? 1.0).rounded()) == 1
+        let curCode = Int((decoded.current.weather_code ?? 0.0).rounded())
+        let cond = mapWMO(code: curCode, isDay: isDay)
 
         var hourlyItems: [HourlyForecastItem] = []
         if let hourly = decoded.hourly,
@@ -288,7 +312,8 @@ public enum WeatherService {
                         label = "+\(step)H"
                     }
                 }
-                let hCond = mapWMO(code: codes[idx] ?? (decoded.current.weather_code ?? 0), isDay: isDay)
+                let hCode = codes[idx].map { Int($0.rounded()) } ?? curCode
+                let hCond = mapWMO(code: hCode, isDay: isDay)
                 hourlyItems.append(
                     HourlyForecastItem(
                         hourLabel: label,
@@ -311,7 +336,7 @@ public enum WeatherService {
             highTemp: Int(maxT.rounded()),
             lowTemp: Int(minT.rounded()),
             feelsLike: Int((decoded.current.apparent_temperature ?? currentTemp).rounded()),
-            humidity: decoded.current.relative_humidity_2m ?? 50,
+            humidity: Int((decoded.current.relative_humidity_2m ?? 50.0).rounded()),
             uvIndex: uv,
             windSpeedKph: decoded.current.wind_speed_10m ?? 10.0,
             aqi: fallback.aqi,
@@ -336,7 +361,7 @@ public enum WeatherService {
             return nil
         }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 5.5
+        req.timeoutInterval = 4.5
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("KIWIWidgetStudio/1.0 (https://github.com/mmmWhale/KIWI)", forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -375,22 +400,41 @@ public enum WeatherService {
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let decoded = try? JSONDecoder().decode(MetResp.self, from: data),
               let series = decoded.properties?.timeseries,
-              let first = series.first,
-              let curTemp = first.data?.instant?.details?.air_temperature else {
+              !series.isEmpty else {
             return nil
         }
 
-        let symbolCode = first.data?.next_1_hours?.summary?.symbol_code
-            ?? first.data?.next_6_hours?.summary?.symbol_code
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        var bestIdx = 0
+        var smallestDelta = TimeInterval.greatestFiniteMagnitude
+        for (idx, entry) in series.prefix(6).enumerated() {
+            guard entry.data?.instant?.details?.air_temperature != nil else { continue }
+            if let rawTime = entry.time, let entryDate = iso.date(from: rawTime) {
+                let delta = abs(entryDate.timeIntervalSince(now))
+                if delta < smallestDelta {
+                    smallestDelta = delta
+                    bestIdx = idx
+                }
+            }
+        }
+
+        let currentEntry = series[bestIdx]
+        guard let curTemp = currentEntry.data?.instant?.details?.air_temperature else {
+            return nil
+        }
+
+        let symbolCode = currentEntry.data?.next_1_hours?.summary?.symbol_code
+            ?? currentEntry.data?.next_6_hours?.summary?.symbol_code
             ?? "partlycloudy_day"
         let cond = mapMetSymbol(symbolCode)
 
-        let next24Temps = series.prefix(24).compactMap { $0.data?.instant?.details?.air_temperature }
+        let next24Temps = series.dropFirst(bestIdx).prefix(24).compactMap { $0.data?.instant?.details?.air_temperature }
         let hi = Int((next24Temps.max() ?? (curTemp + 3)).rounded())
         let lo = Int((next24Temps.min() ?? (curTemp - 4)).rounded())
 
         var hourlyItems: [HourlyForecastItem] = []
-        for (step, entry) in series.prefix(5).enumerated() {
+        for (step, entry) in series.dropFirst(bestIdx).prefix(5).enumerated() {
             guard let t = entry.data?.instant?.details?.air_temperature else { continue }
             let code = entry.data?.next_1_hours?.summary?.symbol_code
                 ?? entry.data?.next_6_hours?.summary?.symbol_code
@@ -404,8 +448,8 @@ public enum WeatherService {
             )
         }
 
-        let humidity = Int((first.data?.instant?.details?.relative_humidity ?? 52.0).rounded())
-        let windKph = (first.data?.instant?.details?.wind_speed ?? 3.0) * 3.6
+        let humidity = Int((currentEntry.data?.instant?.details?.relative_humidity ?? 52.0).rounded())
+        let windKph = (currentEntry.data?.instant?.details?.wind_speed ?? 3.0) * 3.6
 
         return WeatherSnapshot(
             cityName: cityName,
@@ -435,11 +479,16 @@ public enum WeatherService {
         fallback: WeatherSnapshot
     ) async -> WeatherSnapshot? {
         let coordStr = String(format: "%.4f,%.4f", latitude, longitude)
-        guard let url = URL(string: "https://wttr.in/\(coordStr)?format=j1") else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 5.0
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.setValue("curl/8.4.0", forHTTPHeaderField: "User-Agent")
+        var candidateURLs: [URL] = []
+        if let coordURL = URL(string: "https://wttr.in/\(coordStr)?format=j1") {
+            candidateURLs.append(coordURL)
+        }
+        let cleanCity = cityName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanCity.isEmpty,
+           let encodedCity = cleanCity.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+           let cityURL = URL(string: "https://wttr.in/\(encodedCity)?format=j1") {
+            candidateURLs.append(cityURL)
+        }
 
         struct WttrResp: Decodable {
             struct CurrentCond: Decodable {
@@ -463,37 +512,45 @@ public enum WeatherService {
             return Int(d.rounded())
         }
 
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let decoded = try? JSONDecoder().decode(WttrResp.self, from: data),
-              let cur = decoded.current_condition?.first,
-              let temp = parseInt(cur.temp_C) else {
-            return nil
+        for url in candidateURLs {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 3.8
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.setValue("curl/8.4.0", forHTTPHeaderField: "User-Agent")
+
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let decoded = try? JSONDecoder().decode(WttrResp.self, from: data),
+                  let cur = decoded.current_condition?.first,
+                  let temp = parseInt(cur.temp_C) else {
+                continue
+            }
+
+            let code = parseInt(cur.weatherCode) ?? 116
+            let cond = mapWttrCode(code)
+            let day = decoded.weather?.first
+            let hi = parseInt(day?.maxtempC) ?? (temp + 3)
+            let lo = parseInt(day?.mintempC) ?? (temp - 4)
+
+            return WeatherSnapshot(
+                cityName: cityName,
+                latitude: latitude,
+                longitude: longitude,
+                temperature: temp,
+                highTemp: hi,
+                lowTemp: lo,
+                feelsLike: parseInt(cur.FeelsLikeC) ?? temp,
+                humidity: parseInt(cur.humidity) ?? 50,
+                uvIndex: parseInt(cur.uvIndex) ?? 4,
+                windSpeedKph: Double(cur.windspeedKmph ?? "") ?? 10.0,
+                aqi: fallback.aqi,
+                condition: cond,
+                hourly: [],
+                hasValidReading: true,
+                updatedAt: Date()
+            )
         }
-
-        let code = parseInt(cur.weatherCode) ?? 116
-        let cond = mapWttrCode(code)
-        let day = decoded.weather?.first
-        let hi = parseInt(day?.maxtempC) ?? (temp + 3)
-        let lo = parseInt(day?.mintempC) ?? (temp - 4)
-
-        return WeatherSnapshot(
-            cityName: cityName,
-            latitude: latitude,
-            longitude: longitude,
-            temperature: temp,
-            highTemp: hi,
-            lowTemp: lo,
-            feelsLike: parseInt(cur.FeelsLikeC) ?? temp,
-            humidity: parseInt(cur.humidity) ?? 50,
-            uvIndex: parseInt(cur.uvIndex) ?? 4,
-            windSpeedKph: Double(cur.windspeedKmph ?? "") ?? 10.0,
-            aqi: fallback.aqi,
-            condition: cond,
-            hourly: [],
-            hasValidReading: true,
-            updatedAt: Date()
-        )
+        return nil
     }
 
     public static func mapMetSymbol(_ symbol: String) -> KIWIWeatherCondition {
@@ -546,16 +603,16 @@ private struct OpenMeteoDTO: Decodable {
     struct CurrentBlock: Decodable {
         let time: String?
         let temperature_2m: Double?
-        let relative_humidity_2m: Int?
+        let relative_humidity_2m: Double?
         let apparent_temperature: Double?
-        let is_day: Int?
-        let weather_code: Int?
+        let is_day: Double?
+        let weather_code: Double?
         let wind_speed_10m: Double?
     }
     struct HourlyBlock: Decodable {
         let time: [String]?
         let temperature_2m: [Double?]?
-        let weather_code: [Int?]?
+        let weather_code: [Double?]?
     }
     struct DailyBlock: Decodable {
         let temperature_2m_max: [Double?]?
@@ -566,3 +623,90 @@ private struct OpenMeteoDTO: Decodable {
     let hourly: HourlyBlock?
     let daily: DailyBlock?
 }
+
+#if canImport(CoreLocation) && !KIWI_WIDGET_EXTENSION
+@MainActor
+private final class OneShotLocationCoordinator: NSObject, CLLocationManagerDelegate {
+    static let shared = OneShotLocationCoordinator()
+
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<Result<CLLocation, WeatherService.LocationLookupError>, Never>?
+
+    private override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+    }
+
+    func requestCurrentCity() async -> Result<WeatherCityPreset, WeatherService.LocationLookupError> {
+        let locResult: Result<CLLocation, WeatherService.LocationLookupError> = await withCheckedContinuation { cont in
+            if let prev = self.continuation {
+                prev.resume(returning: .failure(.init(message: "定位请求已更新")))
+            }
+            self.continuation = cont
+
+            let status = manager.authorizationStatus
+            switch status {
+            case .authorizedWhenInUse, .authorizedAlways:
+                manager.requestLocation()
+            case .notDetermined:
+                manager.requestWhenInUseAuthorization()
+            case .denied, .restricted:
+                self.continuation = nil
+                cont.resume(returning: .failure(.init(message: "定位权限未开启，请在系统设置中允许 KIWI 使用位置信息")))
+            @unknown default:
+                manager.requestLocation()
+            }
+        }
+
+        switch locResult {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let loc):
+            let lat = loc.coordinate.latitude
+            let lon = loc.coordinate.longitude
+            let geocoder = CLGeocoder()
+            if let pms = try? await geocoder.reverseGeocodeLocation(loc), let pm = pms.first {
+                let city = pm.subLocality ?? pm.locality ?? pm.administrativeArea ?? "当前位置"
+                let sub = [pm.locality, pm.administrativeArea].compactMap { $0 }.filter { $0 != city }.joined(separator: " · ")
+                return .success(WeatherCityPreset(name: city, subtitle: sub, latitude: lat, longitude: lon))
+            }
+            return .success(WeatherCityPreset(name: "当前位置", subtitle: String(format: "%.2f, %.2f", lat, lon), latitude: lat, longitude: lon))
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor in
+            guard self.continuation != nil else { return }
+            switch status {
+            case .authorizedWhenInUse, .authorizedAlways:
+                self.manager.requestLocation()
+            case .denied, .restricted:
+                let cont = self.continuation
+                self.continuation = nil
+                cont?.resume(returning: .failure(.init(message: "未授予位置权限，请直接搜索或点选城市")))
+            default:
+                break
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let loc = locations.last else { return }
+        Task { @MainActor in
+            let cont = self.continuation
+            self.continuation = nil
+            cont?.resume(returning: .success(loc))
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in
+            let cont = self.continuation
+            self.continuation = nil
+            cont?.resume(returning: .failure(.init(message: "获取当前定位失败，请检查定位开关或直接搜索城市")))
+        }
+    }
+}
+#endif

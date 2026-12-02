@@ -1,4 +1,30 @@
 import SwiftUI
+#if canImport(CoreText)
+import CoreText
+#endif
+
+public enum KIWIDotFontRegistrar {
+    private static let registered: Bool = {
+        #if canImport(CoreText)
+        if let url = Bundle.main.url(forResource: "KIWIDotMatrix", withExtension: "ttf") {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        #endif
+        return true
+    }()
+
+    public static func ensureRegistered() {
+        _ = registered
+    }
+
+    public static func font(size: CGFloat, useDotMatrix: Bool = true) -> Font {
+        ensureRegistered()
+        if useDotMatrix {
+            return .custom("KIWIDotMatrix", size: size)
+        }
+        return .system(size: size * 0.82, weight: .bold, design: .monospaced)
+    }
+}
 
 // MARK: - KIWI 5x7 Luminous Phosphor Dot-Matrix Renderer
 
@@ -51,10 +77,24 @@ public enum DotMatrixGlyphs {
         ".": [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00100],
         "%": [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
         "-": [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        "_": [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111],
         "+": [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000],
+        "=": [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000],
         "/": [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
+        "!": [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
+        "?": [0b01110, 0b10001, 0b00001, 0b00110, 0b00100, 0b00000, 0b00100],
+        "#": [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b00000],
+        "*": [0b00100, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00100],
+        "@": [0b01110, 0b10001, 0b10111, 0b10101, 0b10110, 0b10000, 0b01110],
+        "&": [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101],
+        "<": [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010],
+        ">": [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000],
+        "(": [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+        ")": [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
+        "♥": [0b01010, 0b11111, 0b11111, 0b11111, 0b01110, 0b00100, 0b00000],
         "°": [0b00110, 0b01001, 0b01001, 0b00110, 0b00000, 0b00000, 0b00000],
         "$": [0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100],
+        "¥": [0b10001, 0b01010, 0b00100, 0b11111, 0b00100, 0b11111, 0b00100],
         " ": [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000]
     ]
 }
@@ -133,7 +173,7 @@ public struct DotMatrixText: View {
 
     private func columns(for char: Character) -> Int {
         switch char {
-        case ":", ".": return 3
+        case ":", ".", "!": return 3
         case "°": return 4
         case " ": return 3
         default: return 5
@@ -142,7 +182,7 @@ public struct DotMatrixText: View {
 
     private func colOffset(for char: Character) -> Int {
         switch char {
-        case ":", ".": return 1
+        case ":", ".", "!": return 1
         case "°": return 1
         default: return 0
         }
@@ -333,25 +373,29 @@ public struct KIWIFlipCard: View {
 public struct DotMatrixWeatherGlyph: View {
     public var condition: KIWIWeatherCondition
     public var accentColor: Color
+    public var primaryColor: Color
     public var dotSize: CGFloat
     public var dotSpacing: CGFloat
 
     public init(
         condition: KIWIWeatherCondition,
         accentColor: Color,
+        primaryColor: Color = .white,
         dotSize: CGFloat = KIWIDesignTokens.stdDotSize,
         dotSpacing: CGFloat = KIWIDesignTokens.stdDotGap
     ) {
         self.condition = condition
         self.accentColor = accentColor
+        self.primaryColor = primaryColor
         self.dotSize = dotSize
         self.dotSpacing = dotSpacing
     }
 
     /// Legacy convenience initializer mapping overall size to unified 7-row dotSize/dotSpacing
-    public init(condition: KIWIWeatherCondition, accentColor: Color, size: CGFloat) {
+    public init(condition: KIWIWeatherCondition, accentColor: Color, primaryColor: Color = .white, size: CGFloat) {
         self.condition = condition
         self.accentColor = accentColor
+        self.primaryColor = primaryColor
         if size <= 36 {
             self.dotSize = KIWIDesignTokens.compactDotSize
             self.dotSpacing = KIWIDesignTokens.compactDotGap
@@ -442,7 +486,7 @@ public struct DotMatrixWeatherGlyph: View {
                             in: &context,
                             rect: rect,
                             isLit: true,
-                            activeColor: .white,
+                            activeColor: primaryColor,
                             glowColor: accentColor,
                             glowIntensity: 0.72,
                             inactiveOpacity: 0.08

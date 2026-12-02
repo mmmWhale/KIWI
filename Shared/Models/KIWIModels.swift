@@ -16,7 +16,7 @@ public enum AIQuotaPlatform: String, Codable, CaseIterable, Identifiable, Sendab
     public var displayName: String {
         switch self {
         case .antigravity: return "Antigravity"
-        case .codex: return "OpenAI Codex"
+        case .codex: return "Codex"
         case .claudeCode: return "Claude Code"
         case .cursor: return "Cursor Pro"
         case .openRouter: return "OpenRouter"
@@ -63,7 +63,7 @@ public enum AIQuotaPlatform: String, Codable, CaseIterable, Identifiable, Sendab
         case .antigravity:
             return "推荐开启电脑端 kiwi_quota_bridge.py 实时读取本地 Antigravity 会话与配额，或填入自建配额 JSON 接口 / Gemini API Key。"
         case .codex:
-            return "支持填入 ~/.codex/auth.json 中的 OAuth access_token（直连 chatgpt.com/backend-api/wham/usage 获取真实 5H 与周限额），或填入 OpenAI Admin Key (sk-admin-...)。"
+            return "支持粘贴完整 ~/.codex/auth.json、rt_... 刷新令牌（1小时过期后自动续期！）或 OAuth access_token，也支持 OpenAI Admin Key (sk-admin-...) 查询 7 日账单。"
         case .claudeCode:
             return "支持填入 Claude Code OAuth Token (sk-ant-oat01-...，直连 api.anthropic.com/api/oauth/usage 获取真实 five_hour 与 seven_day 利用率) 或 Admin API Key。"
         case .cursor:
@@ -90,6 +90,15 @@ public enum QuotaConnectionMode: String, Codable, CaseIterable, Identifiable, Se
         case .lanBridge: return "安全远程中继 / Bridge (5G & 局域网)"
         case .customEndpoint: return "自定义 HTTPS JSON 接口"
         case .manualOrPush: return "URL 推送 / 手动校准"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .directAPI: return "API直连"
+        case .lanBridge: return "Gist/中继"
+        case .customEndpoint: return "自定义接口"
+        case .manualOrPush: return "手动校准"
         }
     }
 }
@@ -126,6 +135,33 @@ public enum QuotaMetricKind: String, Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public enum QuotaValueDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case percentage = "percentage"
+    case apiRemainingAmount = "apiRemain"
+    case apiUsedAmount = "apiUsed"
+
+    public var id: String { rawValue }
+
+    public var shortName: String {
+        switch self {
+        case .auto: return "自动识别"
+        case .percentage: return "百分比 %"
+        case .apiRemainingAmount: return "API剩余$"
+        case .apiUsedAmount: return "API已用$"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "自动（订阅窗口显示 % / API 账单余额显示金额）"
+        case .percentage: return "始终按百分比显示 (%)"
+        case .apiRemainingAmount: return "按 API 剩余金额显示 ($ / ¥)"
+        case .apiUsedAmount: return "按 API 已用金额显示 ($ / ¥)"
+        }
+    }
+}
+
 public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var platform: AIQuotaPlatform
@@ -145,6 +181,8 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
     // Explicit per-window availability & semantic metric type (prevents fabricating missing/billing windows!)
     public var hasFiveHourData: Bool
     public var hasWeeklyData: Bool
+    public var hasFiveHourReset: Bool
+    public var hasWeeklyReset: Bool
     public var metricKind: QuotaMetricKind
 
     // Real Connection Configuration & Status
@@ -157,6 +195,16 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
     public var apiKeyHint: String
     public var isEnabled: Bool
     public var lastSyncedAt: Date
+    /// Optional per-account override for non-Antigravity relays whose numeric `usedValue` represents remaining quota.
+    public var relayValueIsRemaining: Bool
+    /// Optional user-defined alias (e.g. "主账号", "工作号") to distinguish multiple same-platform accounts
+    public var accountAlias: String
+    /// Optional per-account Gist / Relay URL (`gist://...` or HTTPS) when `connectionMode == .lanBridge`; falls back to global `quotaBridgeURL` when empty
+    public var customRelayURL: String
+    /// Controls whether quota is displayed as percentage (`%`) or API monetary amount (`$xx.xx` / `¥xx.xx`)
+    public var valueDisplayMode: QuotaValueDisplayMode
+    /// Preferred currency symbol (`"$"` or `"¥"`) when displaying API monetary amounts
+    public var currencySymbol: String
 
     public init(
         id: UUID = UUID(),
@@ -171,6 +219,8 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         weeklyResetDate: Date = Date().addingTimeInterval(7 * 86400),
         hasFiveHourData: Bool? = nil,
         hasWeeklyData: Bool? = nil,
+        hasFiveHourReset: Bool = false,
+        hasWeeklyReset: Bool = false,
         metricKind: QuotaMetricKind = .rollingWindow,
         connectionMode: QuotaConnectionMode = .directAPI,
         syncState: QuotaSyncState = .unconfigured,
@@ -179,7 +229,12 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         endpointURL: String = "",
         apiKeyHint: String = "",
         isEnabled: Bool = true,
-        lastSyncedAt: Date = Date()
+        lastSyncedAt: Date? = nil,
+        relayValueIsRemaining: Bool = false,
+        accountAlias: String = "",
+        customRelayURL: String = "",
+        valueDisplayMode: QuotaValueDisplayMode = .auto,
+        currencySymbol: String = "$"
     ) {
         let defaultHasData = (syncState == .live || syncState == .manual || syncState == .stale)
         self.id = id
@@ -194,6 +249,8 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         self.weeklyResetDate = weeklyResetDate
         self.hasFiveHourData = hasFiveHourData ?? defaultHasData
         self.hasWeeklyData = hasWeeklyData ?? defaultHasData
+        self.hasFiveHourReset = hasFiveHourReset
+        self.hasWeeklyReset = hasWeeklyReset
         self.metricKind = metricKind
         self.connectionMode = connectionMode
         self.syncState = syncState
@@ -202,16 +259,22 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         self.endpointURL = endpointURL
         self.apiKeyHint = apiKeyHint
         self.isEnabled = isEnabled
-        self.lastSyncedAt = lastSyncedAt
+        self.lastSyncedAt = lastSyncedAt ?? (defaultHasData ? Date() : .distantPast)
+        self.relayValueIsRemaining = relayValueIsRemaining
+        self.accountAlias = accountAlias
+        self.customRelayURL = customRelayURL
+        self.valueDisplayMode = valueDisplayMode
+        self.currencySymbol = currencySymbol
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, platform, planLabel
         case usedValue, totalLimit, unit, resetDate
         case weeklyUsedValue, weeklyTotalLimit, weeklyResetDate
-        case hasFiveHourData, hasWeeklyData, metricKind
+        case hasFiveHourData, hasWeeklyData, hasFiveHourReset, hasWeeklyReset, metricKind
         case connectionMode, syncState, lastSyncMessage, secondaryLabel
-        case endpointURL, apiKeyHint, isEnabled, lastSyncedAt
+        case endpointURL, apiKeyHint, isEnabled, lastSyncedAt, relayValueIsRemaining
+        case accountAlias, customRelayURL, valueDisplayMode, currencySymbol
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,13 +294,30 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         let defaultHasData = (syncState == .live || syncState == .manual || syncState == .stale)
         hasFiveHourData = try c.decodeIfPresent(Bool.self, forKey: .hasFiveHourData) ?? defaultHasData
         hasWeeklyData = try c.decodeIfPresent(Bool.self, forKey: .hasWeeklyData) ?? defaultHasData
+        hasFiveHourReset = try c.decodeIfPresent(Bool.self, forKey: .hasFiveHourReset) ?? false
+        hasWeeklyReset = try c.decodeIfPresent(Bool.self, forKey: .hasWeeklyReset) ?? false
         metricKind = try c.decodeIfPresent(QuotaMetricKind.self, forKey: .metricKind) ?? .rollingWindow
         lastSyncMessage = try c.decodeIfPresent(String.self, forKey: .lastSyncMessage) ?? ""
         secondaryLabel = try c.decodeIfPresent(String.self, forKey: .secondaryLabel) ?? ""
         endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
         apiKeyHint = try c.decodeIfPresent(String.self, forKey: .apiKeyHint) ?? ""
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
-        lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? Date()
+        lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? (defaultHasData ? Date() : .distantPast)
+        relayValueIsRemaining = try c.decodeIfPresent(Bool.self, forKey: .relayValueIsRemaining) ?? false
+        accountAlias = try c.decodeIfPresent(String.self, forKey: .accountAlias) ?? ""
+        customRelayURL = try c.decodeIfPresent(String.self, forKey: .customRelayURL) ?? ""
+        valueDisplayMode = try c.decodeIfPresent(QuotaValueDisplayMode.self, forKey: .valueDisplayMode) ?? .auto
+        currencySymbol = try c.decodeIfPresent(String.self, forKey: .currencySymbol) ?? "$"
+    }
+
+    public var displayTitle: String {
+        let trimmed = accountAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? platform.displayName : "\(platform.displayName) · \(trimmed)"
+    }
+
+    public func effectiveRelayURL(globalBridgeURL: String) -> String {
+        let own = customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return own.isEmpty ? globalBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines) : own
     }
 
     /// True only when backed by real synced API/Bridge data (live or stale) or explicit user calibration
@@ -294,23 +374,209 @@ public struct AIQuotaAccount: Codable, Identifiable, Equatable, Hashable, Sendab
         hasValidWeekly ? "\(weeklyRemainingPercentInt)%" : "--%"
     }
 
-    /// Primary headline string: 5H rolling window for `.rollingWindow`; budget/balance remaining for `.billingSpend`/`.accountBalance`
-    public var primaryDisplayString: String {
-        switch metricKind {
-        case .rollingWindow:
-            return fiveHourDisplayString
-        case .billingSpend, .accountBalance:
-            return hasValidFiveHour ? fiveHourDisplayString : weeklyDisplayString
+    public var resolvedCurrencySymbol: String {
+        let u = unit.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if u == "¥" || u == "￥" || u == "CNY" || u == "RMB" {
+            return "¥"
+        }
+        if u == "$" || u == "USD" {
+            return "$"
+        }
+        let pref = currencySymbol.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (pref == "¥" || pref == "￥") ? "¥" : "$"
+    }
+
+    public var isMonetaryAPIMode: Bool {
+        switch valueDisplayMode {
+        case .percentage:
+            return false
+        case .apiRemainingAmount, .apiUsedAmount:
+            return true
+        case .auto:
+            let u = unit.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if u == "$" || u == "¥" || u == "￥" || u == "USD" || u == "CNY" || u == "RMB" {
+                return true
+            }
+            if metricKind == .billingSpend {
+                return true
+            }
+            if metricKind == .accountBalance && u != "REQ" && u != "%" {
+                return true
+            }
+            return false
         }
     }
 
-    public var primaryRemainingFraction: Double {
-        switch metricKind {
-        case .rollingWindow:
-            return remainingFraction
-        case .billingSpend, .accountBalance:
-            return hasValidFiveHour ? remainingFraction : weeklyRemainingFraction
+    public var showsUsedMonetaryPrimary: Bool {
+        switch valueDisplayMode {
+        case .apiUsedAmount:
+            return true
+        case .apiRemainingAmount, .percentage:
+            return false
+        case .auto:
+            return metricKind == .billingSpend
         }
+    }
+
+    public static func formatMonetaryValue(_ rawAmount: Double, symbol: String, compactCap: Bool = false) -> String {
+        let v = max(0.0, rawAmount)
+        if compactCap && abs(v.rounded() - v) < 0.005 {
+            return String(format: "%@%.0f", symbol, v.rounded())
+        }
+        if v < 100.0 {
+            return String(format: "%@%.2f", symbol, v)
+        }
+        if v < 1000.0 {
+            return String(format: "%@%.1f", symbol, v)
+        }
+        return String(format: "%@%.0f", symbol, v)
+    }
+
+    /// Primary headline string: supports BOTH percentage (`82%`) AND API monetary amount (`$12.48` / `¥48.50`)!
+    public var primaryDisplayString: String {
+        if isMonetaryAPIMode {
+            let sym = resolvedCurrencySymbol
+            guard hasAnyDisplayData else { return "\(sym)--" }
+            let (used, limit) = hasValidFiveHour
+                ? (usedValue, totalLimit)
+                : (weeklyUsedValue, weeklyTotalLimit)
+            if showsUsedMonetaryPrimary {
+                return Self.formatMonetaryValue(used, symbol: sym)
+            } else {
+                return Self.formatMonetaryValue(max(0.0, limit - used), symbol: sym)
+            }
+        }
+        if hasValidFiveHour {
+            return fiveHourDisplayString
+        }
+        if hasValidWeekly {
+            return weeklyDisplayString
+        }
+        return "--%"
+    }
+
+    /// Paired top-right header badge (`code` + `value`) matching `primaryDisplayString`.
+    public var trailingHeaderDisplay: (code: String, value: String) {
+        let stalePrefix = (syncState == .stale)
+        if isMonetaryAPIMode {
+            let sym = resolvedCurrencySymbol
+            guard hasAnyDisplayData else {
+                return (stalePrefix ? "OLD" : "API", "\(sym)--")
+            }
+            let (used, limit) = hasValidFiveHour
+                ? (usedValue, totalLimit)
+                : (weeklyUsedValue, weeklyTotalLimit)
+            if showsUsedMonetaryPrimary {
+                return (
+                    stalePrefix ? "OLD" : "CAP",
+                    Self.formatMonetaryValue(limit, symbol: sym, compactCap: true)
+                )
+            } else {
+                if used > 0.004 {
+                    return (
+                        stalePrefix ? "OLD" : "USED",
+                        Self.formatMonetaryValue(used, symbol: sym)
+                    )
+                }
+                return (
+                    stalePrefix ? "OLD" : "CAP",
+                    Self.formatMonetaryValue(limit, symbol: sym, compactCap: true)
+                )
+            }
+        }
+        return (
+            stalePrefix ? "OLD" : metricKind.secondaryHeaderCode,
+            weeklyDisplayString
+        )
+    }
+
+    public var primaryRemainingFraction: Double {
+        if hasValidFiveHour {
+            return remainingFraction
+        }
+        if hasValidWeekly {
+            return weeklyRemainingFraction
+        }
+        return 0.0
+    }
+
+    // MARK: - Quota Reset Time Formatting Helpers (Honest Upstream Timestamps · Zero Fake Loops!)
+
+    private static func formatShortRelative(_ seconds: TimeInterval) -> String {
+        if seconds <= 0 { return "0m" }
+        if seconds < 60 { return "<1m" }
+        let totalMin = Int(ceil(seconds / 60.0))
+        let days = totalMin / (24 * 60)
+        let hours = (totalMin % (24 * 60)) / 60
+        let mins = totalMin % 60
+        if days > 0 {
+            return hours > 0 ? "\(days)d\(hours)h" : "\(days)d"
+        }
+        if hours > 0 {
+            return mins > 0 ? "\(hours)h\(mins)m" : "\(hours)h"
+        }
+        return "\(mins)m"
+    }
+
+    /// Returns the real upstream reset timestamp only when explicitly provided and not long-expired
+    /// (never fabricates fake `+5h` / `+7d` rollover loops from default dates!).
+    private func resolvedRealReset(_ rawTarget: Date, hasRealReset: Bool, now: Date) -> Date? {
+        guard hasRealReset, (syncState == .live || syncState == .manual || syncState == .stale) else {
+            return nil
+        }
+        let delta = rawTarget.timeIntervalSince(now)
+        // Ignore obviously bogus timestamps (> 60 days in future or expired > 10 minutes ago)
+        guard delta > -600, delta < 60 * 86400 else { return nil }
+        return rawTarget
+    }
+
+    public func fiveHourResetText(now: Date = Date(), compact: Bool = false) -> String? {
+        guard hasValidFiveHour, metricKind == .rollingWindow,
+              let target = resolvedRealReset(resetDate, hasRealReset: hasFiveHourReset, now: now) else {
+            return nil
+        }
+        let remaining = target.timeIntervalSince(now)
+        if remaining <= 0 {
+            return compact ? "5H↻已重置" : "5H ↻ 即将重置"
+        }
+        let rel = Self.formatShortRelative(remaining)
+        if compact {
+            return "5H↻\(rel)"
+        }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = remaining >= 24 * 3600 ? "MM/dd HH:mm" : "HH:mm"
+        return "5H ↻ \(rel) (\(df.string(from: target)))"
+    }
+
+    public func weeklyResetText(now: Date = Date(), compact: Bool = false) -> String? {
+        guard hasValidWeekly, metricKind == .rollingWindow,
+              let target = resolvedRealReset(weeklyResetDate, hasRealReset: hasWeeklyReset, now: now) else {
+            return nil
+        }
+        let remaining = target.timeIntervalSince(now)
+        if remaining <= 0 {
+            return compact ? "WK↻已重置" : "WK ↻ 即将重置"
+        }
+        let rel = Self.formatShortRelative(remaining)
+        if compact {
+            return "WK↻\(rel)"
+        }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = remaining >= 24 * 3600 ? "MM/dd HH:mm" : "HH:mm"
+        return "WK ↻ \(rel) (\(df.string(from: target)))"
+    }
+
+    public func compactInlineResetBadge(now: Date = Date()) -> String? {
+        guard metricKind == .rollingWindow else { return nil }
+        if hasValidFiveHour, let t5 = resolvedRealReset(resetDate, hasRealReset: hasFiveHourReset, now: now) {
+            return "↻\(Self.formatShortRelative(t5.timeIntervalSince(now)))"
+        }
+        if hasValidWeekly, let tw = resolvedRealReset(weeklyResetDate, hasRealReset: hasWeeklyReset, now: now) {
+            return "↻\(Self.formatShortRelative(tw.timeIntervalSince(now)))"
+        }
+        return nil
     }
 }
 
@@ -541,7 +807,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - 5. Calendar Event Summary
+// MARK: - 5. Calendar & To-Do Event Summary
 
 public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
     public var id: String
@@ -549,13 +815,40 @@ public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
     public var timeText: String
     public var colorHex: String
     public var isAllDay: Bool
+    public var isReminder: Bool
+    public var isManualTodo: Bool
 
-    public init(id: String = UUID().uuidString, title: String, timeText: String, colorHex: String = "#5CE1F5", isAllDay: Bool = false) {
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        timeText: String,
+        colorHex: String = "#5CE1F5",
+        isAllDay: Bool = false,
+        isReminder: Bool = false,
+        isManualTodo: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.timeText = timeText
         self.colorHex = colorHex
         self.isAllDay = isAllDay
+        self.isReminder = isReminder
+        self.isManualTodo = isManualTodo
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, timeText, colorHex, isAllDay, isReminder, isManualTodo
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decode(String.self, forKey: .title)
+        timeText = try c.decodeIfPresent(String.self, forKey: .timeText) ?? "待办"
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#5CE1F5"
+        isAllDay = try c.decodeIfPresent(Bool.self, forKey: .isAllDay) ?? false
+        isReminder = try c.decodeIfPresent(Bool.self, forKey: .isReminder) ?? false
+        isManualTodo = try c.decodeIfPresent(Bool.self, forKey: .isManualTodo) ?? false
     }
 }
 
@@ -666,6 +959,21 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         }
         return URL(string: "kiwi://open")!
     }
+
+    /// WidgetKit-compatible launch relay URL (`kiwi://launch?target=<encoded>`) so tapping a folder icon
+    /// on the Home Screen wakes KIWI in ultra-minimal zero-flash relay mode and immediately opens the target app!
+    public var widgetRelayLaunchURL: URL {
+        let direct = launchURL
+        if direct.scheme?.lowercased() == "kiwi" {
+            return direct
+        }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        if let encoded = direct.absoluteString.addingPercentEncoding(withAllowedCharacters: unreserved),
+           let relay = URL(string: "kiwi://launch?target=\(encoded)") {
+            return relay
+        }
+        return direct
+    }
 }
 
 public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
@@ -678,7 +986,7 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
     public var coloredGlyphs: Bool
 
     public init(
-        useIndependentStyle: Bool = true,
+        useIndependentStyle: Bool = false,
         customStyle: KIWIVisualStyle = .liquidGlass,
         customAccent: KIWIAccentPreset = .cyberCyan,
         backgroundOpacity: Double = 0.03,
@@ -750,6 +1058,88 @@ public struct LauncherFolder: Codable, Identifiable, Equatable, Hashable, Sendab
         custom.accent = styleSettings.customAccent
         custom.glassOpacityLevel = styleSettings.backgroundOpacity
         return custom
+    }
+}
+
+// MARK: - 7. 9-Hour Work Countdown Timer & Custom Dot-Matrix Text Banner Models
+
+public struct WorkTimerState: Codable, Equatable, Hashable, Sendable {
+    public static let defaultNineHours: TimeInterval = 9 * 3600
+
+    public var isRunning: Bool
+    public var startDate: Date?
+    public var targetEndDate: Date?
+    public var durationSeconds: TimeInterval
+
+    public init(
+        isRunning: Bool = false,
+        startDate: Date? = nil,
+        targetEndDate: Date? = nil,
+        durationSeconds: TimeInterval = WorkTimerState.defaultNineHours
+    ) {
+        self.isRunning = isRunning
+        self.startDate = startDate
+        self.targetEndDate = targetEndDate
+        self.durationSeconds = max(60, durationSeconds)
+    }
+
+    public func isActivelyCounting(at now: Date = Date()) -> Bool {
+        guard isRunning, let end = targetEndDate else { return false }
+        return end > now
+    }
+
+    public func isFinished(at now: Date = Date()) -> Bool {
+        guard isRunning, let end = targetEndDate else { return false }
+        return end <= now
+    }
+
+    public func remainingSeconds(at now: Date = Date()) -> TimeInterval {
+        guard isRunning, let end = targetEndDate else { return durationSeconds }
+        return max(0, end.timeIntervalSince(now))
+    }
+
+    public func progressFraction(at now: Date = Date()) -> Double {
+        guard isRunning, let start = startDate, let end = targetEndDate else { return 0.0 }
+        let span = max(1.0, end.timeIntervalSince(start))
+        return min(max(now.timeIntervalSince(start) / span, 0.0), 1.0)
+    }
+
+    public func remainingFraction(at now: Date = Date()) -> Double {
+        guard isRunning else { return 1.0 }
+        return max(0.0, 1.0 - progressFraction(at: now))
+    }
+
+    public func formattedHM(at now: Date = Date()) -> String {
+        let secs = Int(ceil(remainingSeconds(at: now)))
+        let h = secs / 3600
+        let m = (secs % 3600) / 60
+        return String(format: "%02d:%02d", h, m)
+    }
+
+    public func formattedHMS(at now: Date = Date()) -> String {
+        let secs = max(0, Int(remainingSeconds(at: now)))
+        let h = secs / 3600
+        let m = (secs % 3600) / 60
+        let s = secs % 60
+        return String(format: "%02d:%02d:%02d", h, m, s)
+    }
+
+    public var endClockText: String? {
+        guard let end = targetEndDate else { return nil }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "HH:mm"
+        return df.string(from: end)
+    }
+}
+
+public struct DotTextBannerConfig: Codable, Equatable, Hashable, Sendable {
+    public var text: String
+    public var subtitle: String
+
+    public init(text: String = "KIWI", subtitle: String = "STAY FOCUSED") {
+        self.text = text
+        self.subtitle = subtitle
     }
 }
 

@@ -96,17 +96,18 @@ public struct KIWIProgressBar: View {
 
                     if linearIndex < litDots {
                         let isFrontierCol = (linearIndex >= litDots - rows)
-                        let dotColor = isFrontierCol ? focalAccent : Color.white.opacity(0.92)
+                        let baseDotCol = theme.resolvedDotColor
+                        let dotColor = isFrontierCol ? focalAccent : baseDotCol.opacity(0.94)
                         if theme.dotGlowIntensity > 0.05 {
                             let halo = rect.insetBy(dx: -dotDiameter * 0.38, dy: -dotDiameter * 0.38)
                             context.fill(
                                 Circle().path(in: halo),
-                                with: .color((isFrontierCol ? focalAccent : .white).opacity(0.22 * theme.dotGlowIntensity))
+                                with: .color((isFrontierCol ? focalAccent : theme.resolvedDotGlowColor).opacity(0.22 * theme.dotGlowIntensity))
                             )
                         }
                         context.fill(circle, with: .color(dotColor))
                     } else {
-                        context.fill(circle, with: .color(.white.opacity(0.13)))
+                        context.fill(circle, with: .color(.white.opacity(theme.style == .dotMatrixPure ? 0.18 : 0.13)))
                     }
                 }
             }
@@ -175,11 +176,12 @@ public struct KIWIProgressBar: View {
         let gap: CGFloat = 5.0
         let activeW = max(0, (size.width - gap) * progress)
         let remainW = max(0, size.width - activeW - (progress > 0.02 && progress < 0.98 ? gap : 0))
+        let fillCol = theme.resolvedDotColor
 
         return HStack(spacing: progress > 0.02 && progress < 0.98 ? gap : 0) {
             if activeW > 1 {
                 Capsule()
-                    .fill(theme.accent.primaryColor)
+                    .fill(fillCol)
                     .frame(width: activeW, height: barH)
             }
             if remainW > 1 {
@@ -189,7 +191,7 @@ public struct KIWIProgressBar: View {
                         .frame(width: remainW, height: barH)
 
                     Circle()
-                        .fill(theme.accent.primaryColor)
+                        .fill(fillCol)
                         .frame(width: 4.5, height: 4.5)
                         .padding(.trailing, 3)
                 }

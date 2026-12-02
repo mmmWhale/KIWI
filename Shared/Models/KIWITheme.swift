@@ -146,23 +146,66 @@ public enum KIWIAccentPreset: String, Codable, CaseIterable, Identifiable, Senda
 
     public var md3SurfaceContainer: Color {
         switch self {
-        case .googleIris: return Color(red: 0.13, green: 0.12, blue: 0.17)
-        case .cyberCyan: return Color(red: 0.09, green: 0.14, blue: 0.18)
-        case .kiwiNeon: return Color(red: 0.16, green: 0.11, blue: 0.12)
-        case .warmAmber: return Color(red: 0.15, green: 0.13, blue: 0.09)
-        case .coralPulse: return Color(red: 0.09, green: 0.15, blue: 0.13)
-        case .pureMonochrome: return Color(red: 0.13, green: 0.13, blue: 0.15)
+        case .googleIris: return Color(red: 0.16, green: 0.14, blue: 0.24)
+        case .cyberCyan: return Color(red: 0.08, green: 0.17, blue: 0.23)
+        case .kiwiNeon: return Color(red: 0.21, green: 0.12, blue: 0.13)
+        case .warmAmber: return Color(red: 0.20, green: 0.16, blue: 0.09)
+        case .coralPulse: return Color(red: 0.09, green: 0.19, blue: 0.16)
+        case .pureMonochrome: return Color(red: 0.15, green: 0.16, blue: 0.19)
         }
     }
 
     public var md3SecondaryContainer: Color {
         switch self {
-        case .googleIris: return Color(red: 0.29, green: 0.24, blue: 0.42)
-        case .cyberCyan: return Color(red: 0.16, green: 0.29, blue: 0.37)
-        case .kiwiNeon: return Color(red: 0.35, green: 0.19, blue: 0.18)
-        case .warmAmber: return Color(red: 0.34, green: 0.26, blue: 0.14)
-        case .coralPulse: return Color(red: 0.15, green: 0.30, blue: 0.24)
-        case .pureMonochrome: return Color(red: 0.24, green: 0.25, blue: 0.28)
+        case .googleIris: return Color(red: 0.34, green: 0.28, blue: 0.52)
+        case .cyberCyan: return Color(red: 0.14, green: 0.34, blue: 0.45)
+        case .kiwiNeon: return Color(red: 0.42, green: 0.21, blue: 0.21)
+        case .warmAmber: return Color(red: 0.41, green: 0.31, blue: 0.14)
+        case .coralPulse: return Color(red: 0.15, green: 0.36, blue: 0.29)
+        case .pureMonochrome: return Color(red: 0.28, green: 0.29, blue: 0.35)
+        }
+    }
+}
+
+// MARK: - Independent Dot-Matrix LED Color Presets (Global & Per-Widget Customizable)
+
+public enum KIWIDotColorPreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case pureWhite = "pureWhite"
+    case cyberCyan = "cyberCyan"
+    case kiwiNeon = "kiwiNeon"
+    case warmAmber = "warmAmber"
+    case coralPulse = "coralPulse"
+    case googleIris = "googleIris"
+    case rosePink = "rosePink"
+    case mintLime = "mintLime"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "跟随风格"
+        case .pureWhite: return "钻石纯白"
+        case .cyberCyan: return "冰晶青"
+        case .kiwiNeon: return "朱砂红"
+        case .warmAmber: return "琥珀金"
+        case .coralPulse: return "薄荷绿"
+        case .googleIris: return "薰衣草紫"
+        case .rosePink: return "樱花粉"
+        case .mintLime: return "奇异果绿"
+        }
+    }
+
+    public var color: Color {
+        switch self {
+        case .auto, .pureWhite: return Color(red: 0.99, green: 0.995, blue: 1.00)
+        case .cyberCyan: return Color(red: 0.36, green: 0.88, blue: 0.96)
+        case .kiwiNeon: return Color(red: 1.00, green: 0.32, blue: 0.27)
+        case .warmAmber: return Color(red: 1.00, green: 0.72, blue: 0.26)
+        case .coralPulse: return Color(red: 0.22, green: 0.88, blue: 0.64)
+        case .googleIris: return Color(red: 0.82, green: 0.74, blue: 1.00)
+        case .rosePink: return Color(red: 1.00, green: 0.48, blue: 0.72)
+        case .mintLime: return Color(red: 0.78, green: 1.00, blue: 0.32)
         }
     }
 }
@@ -238,6 +281,8 @@ public enum KIWIDesignTokens {
 public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var style: KIWIVisualStyle
     public var accent: KIWIAccentPreset
+    /// Dot-matrix LED foreground color (defaults to `.auto`: white on glass/frosted/pure, accent on MD3; customizable globally or per widget)
+    public var dotColor: KIWIDotColorPreset
     public var chartMode: KIWIMetricChartMode
     public var blockShape: KIWITimeBlockShape
     public var useDotMatrixDigits: Bool
@@ -252,10 +297,17 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var duoPosture: iPhoneDuoPosture
     /// When true, displays multiple enabled AI platforms stacked cleanly inside ONE single widget card
     public var combinePlatformsInOneCard: Bool
+    /// When true, displays 5H / Weekly quota reset time on AI quota widgets and cards
+    public var showQuotaResetTime: Bool
+    /// When true, displays upcoming reminders & to-do items in the middle section of the Calendar widget
+    public var showCalendarTodos: Bool
+    /// When true, displays live seconds (`HH:mm:ss`) on Clock and Pure Time widgets/cards
+    public var showClockSeconds: Bool
 
     public init(
         style: KIWIVisualStyle = .liquidGlass,
         accent: KIWIAccentPreset = .cyberCyan,
+        dotColor: KIWIDotColorPreset = .auto,
         chartMode: KIWIMetricChartMode = .progressBar,
         blockShape: KIWITimeBlockShape = .dotMatrix,
         useDotMatrixDigits: Bool = true,
@@ -265,10 +317,14 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         showInactiveMatrixDots: Bool = true,
         cornerRadiusScale: Double = 1.0,
         duoPosture: iPhoneDuoPosture = .auto,
-        combinePlatformsInOneCard: Bool = false
+        combinePlatformsInOneCard: Bool = false,
+        showQuotaResetTime: Bool = false,
+        showCalendarTodos: Bool = false,
+        showClockSeconds: Bool = false
     ) {
         self.style = style
         self.accent = accent
+        self.dotColor = dotColor
         self.chartMode = chartMode
         self.blockShape = blockShape
         self.useDotMatrixDigits = useDotMatrixDigits
@@ -279,18 +335,50 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         self.cornerRadiusScale = cornerRadiusScale
         self.duoPosture = duoPosture
         self.combinePlatformsInOneCard = combinePlatformsInOneCard
+        self.showQuotaResetTime = showQuotaResetTime
+        self.showCalendarTodos = showCalendarTodos
+        self.showClockSeconds = showClockSeconds
+    }
+
+    public var resolvedDotColor: Color {
+        switch dotColor {
+        case .auto:
+            return style == .materialYou ? accent.primaryColor : .white
+        default:
+            return dotColor.color
+        }
+    }
+
+    public var resolvedDotGlowColor: Color {
+        switch dotColor {
+        case .auto, .pureWhite:
+            return accent.primaryColor
+        default:
+            return dotColor.color
+        }
+    }
+
+    public var resolvedPunctuationColor: Color {
+        switch dotColor {
+        case .auto, .pureWhite:
+            return accent.primaryColor
+        default:
+            return dotColor.color
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case style, accent, chartMode, blockShape, useDotMatrixDigits
+        case style, accent, dotColor, chartMode, blockShape, useDotMatrixDigits
         case dotGlowIntensity, glassOpacityLevel, specularRimIntensity
-        case showInactiveMatrixDots, cornerRadiusScale, duoPosture, combinePlatformsInOneCard
+        case showInactiveMatrixDots, cornerRadiusScale, duoPosture
+        case combinePlatformsInOneCard, showQuotaResetTime, showCalendarTodos, showClockSeconds
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         style = try c.decodeIfPresent(KIWIVisualStyle.self, forKey: .style) ?? .liquidGlass
         accent = try c.decodeIfPresent(KIWIAccentPreset.self, forKey: .accent) ?? .cyberCyan
+        dotColor = try c.decodeIfPresent(KIWIDotColorPreset.self, forKey: .dotColor) ?? .auto
         chartMode = try c.decodeIfPresent(KIWIMetricChartMode.self, forKey: .chartMode) ?? .progressBar
         blockShape = try c.decodeIfPresent(KIWITimeBlockShape.self, forKey: .blockShape) ?? .dotMatrix
         useDotMatrixDigits = try c.decodeIfPresent(Bool.self, forKey: .useDotMatrixDigits) ?? true
@@ -301,5 +389,8 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         cornerRadiusScale = try c.decodeIfPresent(Double.self, forKey: .cornerRadiusScale) ?? 1.0
         duoPosture = try c.decodeIfPresent(iPhoneDuoPosture.self, forKey: .duoPosture) ?? .auto
         combinePlatformsInOneCard = try c.decodeIfPresent(Bool.self, forKey: .combinePlatformsInOneCard) ?? false
+        showQuotaResetTime = try c.decodeIfPresent(Bool.self, forKey: .showQuotaResetTime) ?? false
+        showCalendarTodos = try c.decodeIfPresent(Bool.self, forKey: .showCalendarTodos) ?? false
+        showClockSeconds = try c.decodeIfPresent(Bool.self, forKey: .showClockSeconds) ?? false
     }
 }

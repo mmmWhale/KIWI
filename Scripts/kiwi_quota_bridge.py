@@ -220,54 +220,212 @@ def fetch_real_claude_quota() -> dict[str, Any] | None:
     }
 
 
+CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+_CODEX_REFRESH_LOCK = threading.Lock()
+
+
+def _decode_jwt_claims(jwt_token: str) -> dict[str, Any]:
+    parts = jwt_token.split(".")
+    if len(parts) < 2:
+        return {}
+    b64 = parts[1].replace("-", "+").replace("_", "/")
+    pad = len(b64) % 4
+    if pad:
+        b64 += "=" * (4 - pad)
+    try:
+        raw = base64.b64decode(b64)
+        parsed = json.loads(raw.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _extract_codex_account_id(jwt_token: str, fallback: str = "") -> str:
+    if fallback:
+        return fallback
+    claims = _decode_jwt_claims(jwt_token)
+    auth_obj = claims.get("https://api.openai.com/auth")
+    if isinstance(auth_obj, dict):
+        cid = auth_obj.get("chatgpt_account_id")
+        if isinstance(cid, str) and cid:
+            return cid
+    for key in ("chatgpt_account_id", "account_id"):
+        cid = claims.get(key)
+        if isinstance(cid, str) and cid:
+            return cid
+    return ""
+
+
+def _is_jwt_expired(jwt_token: str, leeway_sec: int = 90) -> bool:
+    claims = _decode_jwt_claims(jwt_token)
+    exp = _opt_float(claims.get("exp"))
+    if exp is None:
+        return False
+    return (time.time() + leeway_sec) >= exp
+
+
+def _refresh_codex_auth_file(auth_path: Path, raw_doc: dict[str, Any], refresh_token: str) -> tuple[str, str]:
+    """Exchanges `refresh_token` at `auth.openai.com/oauth/token` and atomically updates `auth.json`."""
+    with _CODEX_REFRESH_LOCK:
+        # Re-read in case `codex` CLI rotated `auth.json` concurrently
+        if auth_path.exists():
+            try:
+                latest_doc = json.loads(auth_path.read_text(encoding="utf-8"))
+                latest_tokens = latest_doc.get("tokens") if isinstance(latest_doc.get("tokens"), dict) else {}
+                latest_access = latest_tokens.get("access_token") or latest_doc.get("access_token") or ""
+                latest_refresh = latest_tokens.get("refresh_token") or latest_doc.get("refresh_token") or refresh_token
+                latest_acct = latest_tokens.get("account_id") or latest_doc.get("account_id") or ""
+                if latest_access and not _is_jwt_expired(latest_access, leeway_sec=90):
+                    return latest_access, _extract_codex_account_id(latest_access, latest_acct)
+                raw_doc = latest_doc
+                refresh_token = latest_refresh
+            except Exception:
+                pass
+
+        if not refresh_token:
+            return "", ""
+
+        code, resp = _http_json(
+            "POST",
+            "https://auth.openai.com/oauth/token",
+            {
+                "Accept": "application/json",
+                "User-Agent": "codex_cli_rs/0.1.0",
+            },
+            payload={
+                "client_id": CODEX_OAUTH_CLIENT_ID,
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+            },
+        )
+        if not (200 <= code < 300) or not isinstance(resp, dict):
+            return "", ""
+
+        new_access = resp.get("access_token") or ""
+        if not isinstance(new_access, str) or not new_access:
+            return "", ""
+
+        new_refresh = resp.get("refresh_token") if isinstance(resp.get("refresh_token"), str) and resp.get("refresh_token") else refresh_token
+        new_id_token = resp.get("id_token") if isinstance(resp.get("id_token"), str) else None
+        acct_id = _extract_codex_account_id(new_access)
+
+        if auth_path.exists():
+            try:
+                updated_doc = dict(raw_doc)
+                tokens_block = dict(updated_doc.get("tokens")) if isinstance(updated_doc.get("tokens"), dict) else {}
+                tokens_block["access_token"] = new_access
+                tokens_block["refresh_token"] = new_refresh
+                if new_id_token:
+                    tokens_block["id_token"] = new_id_token
+                if acct_id and not tokens_block.get("account_id"):
+                    tokens_block["account_id"] = acct_id
+                updated_doc["tokens"] = tokens_block
+                updated_doc["last_refresh"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+                tmp_path = auth_path.with_suffix(".json.tmp")
+                tmp_path.write_text(json.dumps(updated_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.chmod(tmp_path, 0o600)
+                tmp_path.replace(auth_path)
+            except Exception:
+                pass
+
+        return new_access, acct_id
+
+
 def fetch_real_codex_quota() -> dict[str, Any] | None:
     auth_path = Path.home() / ".codex" / "auth.json"
-    token = os.environ.get("CODEX_ACCESS_TOKEN", "")
+    token = os.environ.get("CODEX_ACCESS_TOKEN", "").strip()
+    refresh_token = os.environ.get("CODEX_REFRESH_TOKEN", "").strip()
+    account_id = ""
+    raw_doc: dict[str, Any] = {}
+
     if not token and auth_path.exists():
         try:
-            raw = json.loads(auth_path.read_text(encoding="utf-8"))
-            token = (raw.get("tokens") or {}).get("access_token") or raw.get("access_token") or ""
+            raw_doc = json.loads(auth_path.read_text(encoding="utf-8"))
+            tokens_obj = raw_doc.get("tokens") if isinstance(raw_doc.get("tokens"), dict) else {}
+            token = (tokens_obj.get("access_token") or raw_doc.get("access_token") or "").strip()
+            refresh_token = refresh_token or (tokens_obj.get("refresh_token") or raw_doc.get("refresh_token") or "").strip()
+            account_id = (tokens_obj.get("account_id") or raw_doc.get("account_id") or "").strip()
         except Exception:
             token = ""
 
     if token:
-        code, data = _http_json(
-            "GET",
-            "https://chatgpt.com/backend-api/wham/usage",
-            {
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json",
-                "User-Agent": "KIWI-Quota-Bridge/2.2",
-            },
-        )
-        if 200 <= code < 300 and data and isinstance(data.get("rate_limit"), dict):
+        account_id = _extract_codex_account_id(token, account_id)
+
+    if (not token or _is_jwt_expired(token)) and refresh_token:
+        refreshed_access, refreshed_acct = _refresh_codex_auth_file(auth_path, raw_doc, refresh_token)
+        if refreshed_access:
+            token = refreshed_access
+            account_id = refreshed_acct or account_id
+
+    def _query_wham(bearer: str, acct: str) -> tuple[int, dict[str, Any] | None]:
+        hdrs = {
+            "Authorization": f"Bearer {bearer}",
+            "Accept": "application/json",
+            "User-Agent": "codex_cli_rs/0.1.0",
+        }
+        if acct:
+            hdrs["ChatGPT-Account-Id"] = acct
+        return _http_json("GET", "https://chatgpt.com/backend-api/wham/usage", hdrs)
+
+    if token:
+        code, data = _query_wham(token, account_id)
+        if code in (401, 403) and refresh_token:
+            refreshed_access, refreshed_acct = _refresh_codex_auth_file(auth_path, raw_doc, refresh_token)
+            if refreshed_access:
+                token = refreshed_access
+                account_id = refreshed_acct or account_id
+                code, data = _query_wham(token, account_id)
+
+        if 200 <= code < 300 and isinstance(data, dict):
             now = int(time.time())
-            rl = data["rate_limit"]
-            pw = rl.get("primary_window") if isinstance(rl.get("primary_window"), dict) else {}
-            sw = rl.get("secondary_window") if isinstance(rl.get("secondary_window"), dict) else {}
-            u5 = _opt_float(pw.get("used_percent"))
-            u7 = _opt_float(sw.get("used_percent"))
-            if u5 is not None or u7 is not None:
-                pw_reset = _opt_float(pw.get("reset_at"))
-                sw_reset = _opt_float(sw.get("reset_at"))
-                r5_epoch = int(pw_reset) if pw_reset is not None else None
-                r7_epoch = int(sw_reset) if sw_reset is not None else None
-                return {
-                    "platform": "codex",
-                    "planLabel": data.get("plan_type", "Codex Live"),
-                    "usedValue": round(u5, 1) if u5 is not None else None,
-                    "totalLimit": 100.0 if u5 is not None else None,
-                    "weeklyUsedValue": round(u7, 1) if u7 is not None else None,
-                    "weeklyTotalLimit": 100.0 if u7 is not None else None,
-                    "unit": "%",
-                    "sampledAt": now,
-                    "resetAt": r5_epoch,
-                    "weeklyResetAt": r7_epoch,
-                    "resetInSeconds": max(60, r5_epoch - now) if r5_epoch is not None else None,
-                    "weeklyResetInSeconds": max(300, r7_epoch - now) if r7_epoch is not None else None,
-                    "metricKind": "rollingWindow",
-                    "secondaryLabel": "wham/usage Live",
-                }
+            rl = data.get("rate_limit") if isinstance(data.get("rate_limit"), dict) else None
+            if rl is None and isinstance(data.get("additional_rate_limits"), list):
+                for item in data["additional_rate_limits"]:
+                    if isinstance(item, dict) and isinstance(item.get("rate_limit"), dict):
+                        rl = item["rate_limit"]
+                        break
+            if rl is not None:
+                pw = rl.get("primary_window") if isinstance(rl.get("primary_window"), dict) else {}
+                sw = rl.get("secondary_window") if isinstance(rl.get("secondary_window"), dict) else {}
+                u_pw = _opt_float(pw.get("used_percent"))
+                u_sw = _opt_float(sw.get("used_percent"))
+                pw_win_sec = _opt_float(pw.get("limit_window_seconds")) or 0
+
+                def _win_reset(w: dict[str, Any]) -> int | None:
+                    r_at = _opt_float(w.get("reset_at"))
+                    if r_at is not None and r_at > 0:
+                        return int(r_at)
+                    r_after = _opt_float(w.get("reset_after_seconds"))
+                    if r_after is not None and r_after > 0:
+                        return int(now + r_after)
+                    return None
+
+                if u_pw is not None and u_sw is None and pw_win_sec >= 86400:
+                    u5, u7 = None, u_pw
+                    r5_epoch, r7_epoch = None, _win_reset(pw)
+                else:
+                    u5, u7 = u_pw, u_sw
+                    r5_epoch, r7_epoch = _win_reset(pw), _win_reset(sw)
+
+                if u5 is not None or u7 is not None:
+                    plan_raw = data.get("plan_type")
+                    plan_label = f"Codex {plan_raw.capitalize()}" if isinstance(plan_raw, str) and plan_raw else "Codex Live"
+                    return {
+                        "platform": "codex",
+                        "planLabel": plan_label,
+                        "usedValue": round(u5, 1) if u5 is not None else None,
+                        "totalLimit": 100.0 if u5 is not None else None,
+                        "weeklyUsedValue": round(u7, 1) if u7 is not None else None,
+                        "weeklyTotalLimit": 100.0 if u7 is not None else None,
+                        "unit": "%",
+                        "sampledAt": now,
+                        "resetAt": r5_epoch,
+                        "weeklyResetAt": r7_epoch,
+                        "resetInSeconds": max(60, r5_epoch - now) if r5_epoch is not None else None,
+                        "weeklyResetInSeconds": max(300, r7_epoch - now) if r7_epoch is not None else None,
+                        "metricKind": "rollingWindow",
+                        "secondaryLabel": "wham/usage Live",
+                    }
 
     codex_sessions = Path.home() / ".codex" / "sessions"
     if not codex_sessions.exists():
@@ -395,15 +553,41 @@ def build_quota_payload(agy_5h_cap: int, agy_7d_cap: int, e2e_key: str = "") -> 
     return raw_payload
 
 
+def _clean_gist_id(raw_id: str) -> str:
+    s = raw_id.strip()
+    if s.lower().startswith("gist://"):
+        s = s[len("gist://"):]
+    s = s.split("#", 1)[0].split("?", 1)[0].strip("/")
+    parts = [p for p in s.split("/") if p and p != "gists"]
+    last = parts[-1] if parts else ""
+    if last.endswith(".git"):
+        last = last[:-4]
+    return last
+
+
+def _clean_bearer_token(raw_token: str) -> str:
+    s = raw_token.strip().strip('"').strip("'").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip()
+    elif s.lower().startswith("token "):
+        s = s[6:].strip()
+    return "".join(s.split())
+
+
 def push_to_private_gist(gist_id: str, gist_token: str, payload: dict[str, Any]) -> bool:
+    clean_id = _clean_gist_id(gist_id)
+    clean_tok = _clean_bearer_token(gist_token)
+    if not clean_id or not clean_tok:
+        print("[KIWI Gist Relay] Missing Gist ID or Gist Token", file=sys.stderr)
+        return False
     code, _ = _http_json(
         "PATCH",
-        f"https://api.github.com/gists/{gist_id}",
+        f"https://api.github.com/gists/{clean_id}",
         {
-            "Authorization": f"Bearer {gist_token}",
+            "Authorization": f"Bearer {clean_tok}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "KIWI-Quota-Bridge/2.2",
+            "User-Agent": "KIWI-Quota-Bridge/2.3",
         },
         payload={
             "files": {
@@ -413,6 +597,13 @@ def push_to_private_gist(gist_id: str, gist_token: str, payload: dict[str, Any])
             }
         },
     )
+    if code in (401, 403):
+        print(
+            f"[KIWI Gist Relay] HTTP {code}: 请检查 --gist-token 是否有效，且已勾选 GitHub Classic PAT 的 `gist` 权限（或 Fine-grained PAT 的 Account -> Gists 读写权限）",
+            file=sys.stderr,
+        )
+    elif code == 404:
+        print(f"[KIWI Gist Relay] HTTP 404: 未找到 Gist `{clean_id}`，或该 Token 无此 Gist 写入权限", file=sys.stderr)
     return 200 <= code < 300
 
 
