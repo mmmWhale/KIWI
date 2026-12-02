@@ -14,10 +14,11 @@
 - **未接入诚实态 (`--%`)**：彻底移除写死演示假数据，未配置凭证前统一诚实显示 `--%` / `WK --%`。
 - **多渠道真实 API 直连与本地 CLI 桥接**：
   - **Claude Code**：支持系统 Keychain 存储 OAuth Token，直连 `https://api.anthropic.com/api/oauth/usage` 获取真实 `five_hour` 与 `seven_day` 配额利用率。
-  - **OpenAI Codex**：支持直连 `https://chatgpt.com/backend-api/wham/usage`（读取真实 5H `primary_window` 与 7D `secondary_window`）及 OpenAI Organization Costs API。
+  - **OpenAI Codex**：支持直连 `https://chatgpt.com/backend-api/wham/usage`（按各窗口 `limit_window_seconds` 与 `reset_after_seconds` 精准映射 5H / 7D 窗口，兼容仅周额度账号并完整保留 `quotaWindows`）及 OpenAI Organization Costs API。
+  - **Google Antigravity**：自动识别 Windows / macOS / Linux，优先调用 `agy` CLI（`agy -p /usage --output-format json`，支持 `--auto-install-agy` 自动安装官方 CLI，首次安装后需运行一次 `agy` 完成 Google 登录），其次回退至运行中的桌面端本地 Language Server（单模型组选取并过滤禁用项），上游不可用时标记 `quotaStatus: "unknown"` 且不以历史日志伪造配额百分比。
   - **Cursor / OpenRouter / DeepSeek**：分别直连 `cursor.com/api/usage`、`openrouter.ai/api/v1/credits` 与 `api.deepseek.com/user/balance`。
   - **非局域网（5G 外出）安全远程同步方案**：
-    - **零端口私有 GitHub Gist 中继（推荐）**：电脑端运行 `python Scripts/kiwi_quota_bridge.py --gist-id <GIST_ID> --gist-token <GIST_PAT> --e2e-key <口令>`，每 3 分钟将 **AES-256-GCM + HKDF-SHA256** 加密后的配额密文推送至私有 Gist（无需公网 IP 或端口映射），手机端在 KIWI 中填入 `gist://<GIST_ID>` 与解密口令（通过原生 `CryptoKit` 端到端解密）。
+    - **零端口私有 GitHub Gist 中继（推荐）**：电脑端运行 `python Scripts/kiwi_quota_bridge.py --gist-id <GIST_ID> --gist-token <GIST_PAT> --e2e-key <口令> --auto-install-agy`，每 3 分钟将 **AES-256-GCM + HKDF-SHA256** 加密后的配额密文推送至私有 Gist（默认纯推送不监听本地端口、避免 8765 冲突；采集全部失败时自动跳过推送不覆盖云端旧快照；如需同时开局域网服务可附加 `--serve-http`），手机端在 KIWI 中填入 `gist://<GIST_ID>` 与解密口令（通过原生 `CryptoKit` 端到端解密）。
     - **HTTPS 安全中继（Cloudflare Worker / Tailscale / Cloudflare Tunnel）**：内置 [Scripts/cloudflare_worker_relay.js](Scripts/cloudflare_worker_relay.js) 轻量中继模板，支持 Bearer Token 常量时间鉴权与强制公网 HTTPS（自动拦截公网明文 HTTP）。
     - **URL 推送**：支持 `kiwi://update-quota?...` 快捷指令实时推送。
 - **单/多平台同屏组件 & 50% 中线 1:1 点阵**：内置 `KIWIMultiPlatformWidget`（多平台同屏单控件）与各平台独立控件，左侧 5H 点阵与右侧严格从 **50% 垂直中线**起排的 7 行圆点矩阵共用 `DotMatrixPixel.draw`，圆圈直径像素级一致。
@@ -31,5 +32,5 @@
 ## 快速运行与预览
 
 1. **Xcode 16+ / iOS 18–27 编译运行**：在 Mac 上打开 `KIWI.xcodeproj`，选择 iPhone Duo 或任意 iPhone 模拟器/真机即可运行。
-2. **电脑端 5H & 周额度实时桥接**：运行 `python Scripts/kiwi_quota_bridge.py --port 8765`（默认绑定 `0.0.0.0:8765` 并自动生成随机局域网配对 Bearer Token，且默认只读关闭 `POST` 写入；若仅配合本机隧道可加 `--host 127.0.0.1`），将终端输出的局域网地址与配对 Token 填入应用「额度配置」页即可同步。
+2. **电脑端 5H & 周额度实时桥接**：局域网模式运行 `python Scripts/kiwi_quota_bridge.py --port 8765`（默认绑定 `0.0.0.0:8765` 并自动生成随机局域网配对 Bearer Token，默认只读关闭 `POST` 写入；若仅配合本机隧道可加 `--host 127.0.0.1`）；若使用 Gist/Worker 云端推送则默认零开放端口运行（附加 `--auto-install-agy` 可自动安装 Antigravity CLI，附加 `--serve-http` 可同时开启本地 HTTP 服务）。
 3. **浏览器双屏交互预览**：直接双击打开 [`Preview/index.html`](Preview/index.html)，体验 iPhone Duo 7.6″ 展开内屏 / 5.4″ 外屏切换、二维圆点矩阵、点阵辉光及大文件夹独立设置。
