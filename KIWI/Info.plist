@@ -83,6 +83,9 @@
 		<string>clock-worldclock</string>
 		<string>clock-stopwatch</string>
 		<string>clock-timer</string>
+		<string>clock-sleep-alarm</string>
+		<string>mobiletimer</string>
+		<string>clock</string>
 		<string>photos-redirect</string>
 		<string>camera</string>
 		<string>maps</string>

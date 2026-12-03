@@ -15,6 +15,7 @@ public enum KeychainVault {
     private static let service = "com.kiwi.app.ai-credentials"
     private static let accessGroupProbeAccount = "kiwi.access_group.probe.v2"
     private static let customEndpointAccountPrefix = "custom."
+    private static let relayE2EAccountPrefix = "e2e."
     private static let legacyFallbackPrefix = "kiwi.vault.fallback."
 
     private static let resolvedGroupLock = NSLock()
@@ -179,6 +180,28 @@ public enum KeychainVault {
         loadSecret(forKey: customEndpointAccountPrefix + accountID.uuidString)
     }
 
+    // MARK: - Dedicated Per-Account Gist / Relay E2E Decryption Passphrase Slot
+
+    public static func saveRelayE2EKey(_ passphrase: String, for accountID: UUID) {
+        saveSecret(passphrase, forKey: relayE2EAccountPrefix + accountID.uuidString)
+    }
+
+    public static func loadRelayE2EKey(for accountID: UUID) -> String {
+        loadSecret(forKey: relayE2EAccountPrefix + accountID.uuidString)
+    }
+
+    /// Resolves the effective E2E passphrase for an account:
+    /// prefers the account's dedicated E2E passphrase when non-empty, otherwise falls back to the global E2E key.
+    public static func effectiveRelayE2EKey(for accountID: UUID?) -> String {
+        if let accountID {
+            let dedicated = loadRelayE2EKey(for: accountID).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dedicated.isEmpty {
+                return dedicated
+            }
+        }
+        return loadSecret(forKey: remoteRelayE2EKey).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: - Core Secret Storage (Shared Keychain Only)
 
     @discardableResult
@@ -235,29 +258,49 @@ public enum KeychainVault {
         return ""
     }
 
+    private static let legacyMigrationDoneKey = "kiwi.vault.legacyMigrationDone.v1"
+    private static let legacyMigrationLock = NSLock()
+    nonisolated(unsafe) private static var didRunLegacyMigrationInProcess = false
+
     /// Migrates all legacy credentials from both:
     ///   1. Legacy main-app private Keychain access groups (`<TeamID>.<bundleID>`), and
     ///   2. Legacy Base64 entries in App Group / standard UserDefaults (`kiwi.vault.fallback.*`)
     /// into the explicit shared Keychain group (`<TeamID>.<bundleID>.shared`), deleting old copies
     /// ONLY after verified target write + read-back succeeds and NEVER dropping `kSecAttrAccessGroup`.
+    /// Reads the App Group plist directly from disk to avoid `cfprefsd` XPC stalls on launch.
     public static func migrateAllLegacySecrets(knownAccountKeys: [String] = []) {
+        legacyMigrationLock.lock()
+        defer { legacyMigrationLock.unlock() }
+        guard !didRunLegacyMigrationInProcess else { return }
+        if UserDefaults.standard.bool(forKey: legacyMigrationDoneKey) {
+            didRunLegacyMigrationInProcess = true
+            return
+        }
+
         var candidateKeys = Set<String>(knownAccountKeys)
         candidateKeys.insert(remoteRelayTokenKey)
         candidateKeys.insert(remoteRelayE2EKey)
 
-        // Collect keys present in legacy UserDefaults suites
-        var suites: [UserDefaults] = [UserDefaults.standard]
-        if let groupDefaults = UserDefaults(suiteName: KIWIStore.appGroupID) {
-            suites.insert(groupDefaults, at: 0)
-        }
-        for defaults in suites {
-            for fullKey in defaults.dictionaryRepresentation().keys where fullKey.hasPrefix(legacyFallbackPrefix) {
+        // Inspect standard UserDefaults and the App Group plist file directly on disk (zero cfprefsd XPC!)
+        var legacyGroupFallbackValues: [String: String] = [:]
+        if let plist = KIWIStore.loadLegacyAppGroupPreferencesPlist() {
+            for (fullKey, rawValue) in plist where fullKey.hasPrefix(legacyFallbackPrefix) {
                 let account = String(fullKey.dropFirst(legacyFallbackPrefix.count))
-                if !account.isEmpty {
+                if !account.isEmpty, let str = rawValue as? String, !str.isEmpty {
                     candidateKeys.insert(account)
+                    legacyGroupFallbackValues[account] = str
                 }
             }
         }
+        for fullKey in UserDefaults.standard.dictionaryRepresentation().keys where fullKey.hasPrefix(legacyFallbackPrefix) {
+            let account = String(fullKey.dropFirst(legacyFallbackPrefix.count))
+            if !account.isEmpty {
+                candidateKeys.insert(account)
+            }
+        }
+
+        // Only open App Group UserDefaults suite if a legacy fallback entry actually exists to purge
+        let groupDefaultsToPurge: UserDefaults? = legacyGroupFallbackValues.isEmpty ? nil : KIWIStore.sharedDefaults
 
         // Collect accounts present in legacy private Keychain groups (main app only)
         for legacyGroup in legacyPrivateAccessGroups {
@@ -267,11 +310,21 @@ public enum KeychainVault {
         }
 
         for key in candidateKeys {
-            migrateLegacyValueIfNeeded(forKey: key)
+            migrateLegacyValueIfNeeded(
+                forKey: key,
+                groupDefaults: groupDefaultsToPurge,
+                legacyGroupBase64: legacyGroupFallbackValues[key]
+            )
         }
+        didRunLegacyMigrationInProcess = true
+        UserDefaults.standard.set(true, forKey: legacyMigrationDoneKey)
     }
 
-    private static func migrateLegacyValueIfNeeded(forKey key: String) {
+    private static func migrateLegacyValueIfNeeded(
+        forKey key: String,
+        groupDefaults: UserDefaults? = nil,
+        legacyGroupBase64: String? = nil
+    ) {
         // 1. Check STRICTLY whether the explicit shared Keychain group ALREADY holds the secret
         //    (allowUnscopedFallback: false so a legacy private entry can NEVER masquerade as shared!).
         if let existingShared = readKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: false),
@@ -282,7 +335,7 @@ public enum KeychainVault {
                     deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
                 }
             }
-            purgeLegacyFallbackValue(forKey: key)
+            purgeLegacyFallbackValue(forKey: key, groupDefaults: groupDefaults)
             return
         }
 
@@ -299,7 +352,7 @@ public enum KeychainVault {
                     )
                     if result.saved && result.storedInExplicitGroup {
                         deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
-                        purgeLegacyFallbackValue(forKey: key)
+                        purgeLegacyFallbackValue(forKey: key, groupDefaults: groupDefaults)
                     }
                     return
                 }
@@ -307,7 +360,11 @@ public enum KeychainVault {
         }
 
         // 3. Fall back to migrating from legacy UserDefaults Base64 copy ONLY if still present.
-        if let legacyDefaultsData = readLegacyDefaultsData(forKey: key), !legacyDefaultsData.isEmpty {
+        if let legacyDefaultsData = readLegacyDefaultsData(
+            forKey: key,
+            groupDefaults: groupDefaults,
+            legacyGroupBase64: legacyGroupBase64
+        ), !legacyDefaultsData.isEmpty {
             // Write to shared Keychain AND verify read-back BEFORE removing UserDefaults copy!
             let result = upsertAndVerify(
                 data: legacyDefaultsData,
@@ -316,14 +373,23 @@ public enum KeychainVault {
                 allowUnscopedFallback: true
             )
             if result.saved {
-                purgeLegacyFallbackValue(forKey: key)
+                purgeLegacyFallbackValue(forKey: key, groupDefaults: groupDefaults)
             }
         }
     }
 
-    private static func readLegacyDefaultsData(forKey key: String) -> Data? {
+    private static func readLegacyDefaultsData(
+        forKey key: String,
+        groupDefaults: UserDefaults? = nil,
+        legacyGroupBase64: String? = nil
+    ) -> Data? {
         let legacyKey = legacyFallbackPrefix + key
-        if let groupDefaults = UserDefaults(suiteName: KIWIStore.appGroupID),
+        if let b64 = legacyGroupBase64,
+           let data = Data(base64Encoded: b64),
+           !data.isEmpty {
+            return data
+        }
+        if let groupDefaults,
            let b64 = groupDefaults.string(forKey: legacyKey),
            let data = Data(base64Encoded: b64),
            !data.isEmpty {
@@ -337,9 +403,9 @@ public enum KeychainVault {
         return nil
     }
 
-    private static func purgeLegacyFallbackValue(forKey key: String) {
+    private static func purgeLegacyFallbackValue(forKey key: String, groupDefaults: UserDefaults? = nil) {
         let legacyKey = legacyFallbackPrefix + key
-        UserDefaults(suiteName: KIWIStore.appGroupID)?.removeObject(forKey: legacyKey)
+        groupDefaults?.removeObject(forKey: legacyKey)
         UserDefaults.standard.removeObject(forKey: legacyKey)
     }
 

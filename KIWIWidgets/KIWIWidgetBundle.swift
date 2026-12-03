@@ -7,13 +7,13 @@ import AppIntents
 struct KIWITimelineEntry: TimelineEntry {
     let date: Date
     let snapshot: KIWIDashboardSnapshot
-    let configuration: KIWIWidgetStyleIntent
+    let configuration: KIWIResolvedWidgetConfig
     let gistOverrideAccount: AIQuotaAccount?
 
     init(
         date: Date,
         snapshot: KIWIDashboardSnapshot,
-        configuration: KIWIWidgetStyleIntent,
+        configuration: KIWIResolvedWidgetConfig = KIWIResolvedWidgetConfig(),
         gistOverrideAccount: AIQuotaAccount? = nil
     ) {
         self.date = date
@@ -78,6 +78,7 @@ struct KIWITimelineEntry: TimelineEntry {
         var base = resolvedFolder.resolvedTheme(fallback: effectiveTheme)
         if configuration.dotColorOverride != .followApp {
             base.dotColor = effectiveTheme.dotColor
+            base.accent = effectiveTheme.accent
         }
         return base
     }
@@ -92,7 +93,7 @@ enum WidgetRefreshScope: Sendable {
     case calendar    // Calendar & To-Do widget — EventKit Events + Apple Reminders
 }
 
-struct KIWITimelineProvider: AppIntentTimelineProvider {
+struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTimelineProvider {
     let scope: WidgetRefreshScope
     let fixedPlatform: AIQuotaPlatform?
 
@@ -105,11 +106,11 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
         KIWITimelineEntry(
             date: Date(),
             snapshot: KIWIStore.defaultSnapshot(),
-            configuration: KIWIWidgetStyleIntent()
+            configuration: KIWIResolvedWidgetConfig()
         )
     }
 
-    func snapshot(for configuration: KIWIWidgetStyleIntent, in context: Context) async -> KIWITimelineEntry {
+    func snapshot(for configuration: Intent, in context: Context) async -> KIWITimelineEntry {
         let now = Date()
         var snap = KIWIStore.loadSnapshot()
         let telemetryAge = now.timeIntervalSince(snap.telemetry.sampledAt)
@@ -126,7 +127,7 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
            ) {
             snap.weather = cached
         }
-        return KIWITimelineEntry(date: now, snapshot: snap, configuration: configuration)
+        return KIWITimelineEntry(date: now, snapshot: snap, configuration: configuration.resolvedConfig)
     }
 
     private func isAccountLiveConfigured(_ acc: AIQuotaAccount, trimmedBridgeURL: String) -> Bool {
@@ -142,7 +143,8 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
         }
     }
 
-    func timeline(for configuration: KIWIWidgetStyleIntent, in context: Context) async -> Timeline<KIWITimelineEntry> {
+    func timeline(for configuration: Intent, in context: Context) async -> Timeline<KIWITimelineEntry> {
+        let resolvedConfig = configuration.resolvedConfig
         let now = Date()
         var snap = KIWIStore.loadSnapshot()
         var nextReloadSeconds: TimeInterval = 15 * 60
@@ -200,11 +202,24 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
         case .quota:
             let trimmedBridge = snap.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedSinglePlatform: AIQuotaPlatform? = fixedPlatform
-                ?? (configuration.quotaLayoutMode == .singlePlatform ? configuration.platformOption.toModelPlatform : nil)
-            let trimmedWidgetGistOverride = configuration.gistOverrideURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? (resolvedConfig.quotaLayoutMode == .singlePlatform ? resolvedConfig.platformOption.toModelPlatform : nil)
+            let trimmedWidgetGistOverride = resolvedConfig.gistOverrideURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if !trimmedWidgetGistOverride.isEmpty, let targetPlatform = resolvedSinglePlatform {
-                let baseAcc = snap.quotaAccounts.first(where: { $0.platform == targetPlatform })
+                let platformMatches = snap.quotaAccounts.filter { $0.platform == targetPlatform }
+                let overrideGistID = QuotaMonitorService.extractGistID(from: trimmedWidgetGistOverride)
+                let matchedByURL = platformMatches.first { cand in
+                    let ownURL = cand.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !ownURL.isEmpty else { return false }
+                    if let og = overrideGistID, let cg = QuotaMonitorService.extractGistID(from: ownURL) {
+                        return og.caseInsensitiveCompare(cg) == .orderedSame
+                    }
+                    return ownURL == trimmedWidgetGistOverride
+                }
+                let slotIdx = min(max(0, resolvedConfig.slotIndex - 1), max(0, platformMatches.count - 1))
+                let slotMatch = platformMatches.isEmpty ? nil : platformMatches[slotIdx]
+                let baseAcc = matchedByURL
+                    ?? slotMatch
                     ?? AIQuotaAccount(platform: targetPlatform, planLabel: "Gist Sync", connectionMode: .lanBridge)
                 perWidgetOverrideAccount = await QuotaMonitorService.fetchWidgetGistOverride(
                     baseAccount: baseAcc,
@@ -267,14 +282,14 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
         switch scope {
         case .clock:
             var clockEntries: [KIWITimelineEntry] = [
-                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: configuration)
+                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
             ]
             let cal = Calendar.current
             let currentMinuteFloor = cal.dateInterval(of: .minute, for: refreshedNow)?.start ?? refreshedNow
             for step in 1...60 {
                 let tickDate = currentMinuteFloor.addingTimeInterval(TimeInterval(step * 60))
                 if tickDate > refreshedNow {
-                    clockEntries.append(KIWITimelineEntry(date: tickDate, snapshot: snap, configuration: configuration))
+                    clockEntries.append(KIWITimelineEntry(date: tickDate, snapshot: snap, configuration: resolvedConfig))
                 }
             }
             let nextBatchDate = currentMinuteFloor.addingTimeInterval(60 * 60)
@@ -288,7 +303,7 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
                 KIWITimelineEntry(
                     date: refreshedNow,
                     snapshot: snap,
-                    configuration: configuration,
+                    configuration: resolvedConfig,
                     gistOverrideAccount: perWidgetOverrideAccount
                 )
             ]
@@ -299,7 +314,7 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
                         KIWITimelineEntry(
                             date: tickDate,
                             snapshot: snap,
-                            configuration: configuration,
+                            configuration: resolvedConfig,
                             gistOverrideAccount: perWidgetOverrideAccount
                         )
                     )
@@ -308,12 +323,12 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
             return Timeline(entries: quotaEntries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
 
         case .weather, .telemetry:
-            let entry = KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: configuration)
+            let entry = KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
             return Timeline(entries: [entry], policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
 
         case .localOnly, .calendar:
             var entries: [KIWITimelineEntry] = [
-                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: configuration)
+                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
             ]
             if snap.workTimer.isActivelyCounting(at: refreshedNow),
                let end = snap.workTimer.targetEndDate {
@@ -321,16 +336,16 @@ struct KIWITimelineProvider: AppIntentTimelineProvider {
                 for step in 1...15 {
                     let tick = refreshedNow.addingTimeInterval(TimeInterval(step * 60))
                     if tick < end {
-                        entries.append(KIWITimelineEntry(date: tick, snapshot: snap, configuration: configuration))
+                        entries.append(KIWITimelineEntry(date: tick, snapshot: snap, configuration: resolvedConfig))
                     }
                 }
                 if end <= refreshedNow.addingTimeInterval(16 * 60) {
-                    entries.append(KIWITimelineEntry(date: end.addingTimeInterval(0.5), snapshot: snap, configuration: configuration))
+                    entries.append(KIWITimelineEntry(date: end.addingTimeInterval(0.5), snapshot: snap, configuration: resolvedConfig))
                 }
             } else {
                 for offsetMin in stride(from: 15, through: 45, by: 15) {
                     let entryDate = refreshedNow.addingTimeInterval(TimeInterval(offsetMin * 60))
-                    entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: configuration))
+                    entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: resolvedConfig))
                 }
             }
             return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
@@ -423,7 +438,11 @@ struct KIWIAntigravityWidget: Widget {
     let kind: String = "KIWIAntigravityWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota, fixedPlatform: .antigravity)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWISinglePlatformQuotaIntent.self,
+            provider: KIWITimelineProvider<KIWISinglePlatformQuotaIntent>(scope: .quota, fixedPlatform: .antigravity)
+        ) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .antigravity)
                 .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -440,7 +459,11 @@ struct KIWICodexWidget: Widget {
     let kind: String = "KIWICodexWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota, fixedPlatform: .codex)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWISinglePlatformQuotaIntent.self,
+            provider: KIWITimelineProvider<KIWISinglePlatformQuotaIntent>(scope: .quota, fixedPlatform: .codex)
+        ) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .codex)
                 .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -457,7 +480,11 @@ struct KIWIClaudeWidget: Widget {
     let kind: String = "KIWIClaudeWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota, fixedPlatform: .claudeCode)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWISinglePlatformQuotaIntent.self,
+            provider: KIWITimelineProvider<KIWISinglePlatformQuotaIntent>(scope: .quota, fixedPlatform: .claudeCode)
+        ) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .claudeCode)
                 .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -489,7 +516,11 @@ struct KIWIMultiPlatformWidget: Widget {
     let kind: String = "KIWIMultiPlatformWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIMultiPlatformQuotaIntent.self,
+            provider: KIWITimelineProvider<KIWIMultiPlatformQuotaIntent>(scope: .quota)
+        ) { entry in
             KIWIMultiPlatformWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -540,7 +571,11 @@ struct KIWIQuotaWidget: Widget {
     let kind: String = "KIWIQuotaWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .quota)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIFlexQuotaWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIFlexQuotaWidgetIntent>(scope: .quota)
+        ) { entry in
             KIWIQuotaWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://open?tab=quota"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -560,8 +595,6 @@ struct KIWIClockWidgetEntryView: View {
     var body: some View {
         let metrics = CalendarService.computeTimeProgress(for: entry.date)
         let showSecs = entry.effectiveTheme.showClockSeconds
-        let dayStart = Calendar.current.startOfDay(for: entry.date)
-        let dayEnd = dayStart.addingTimeInterval(86400)
 
         switch family {
         case .accessoryInline:
@@ -586,12 +619,7 @@ struct KIWIClockWidgetEntryView: View {
                         .font(.caption2)
                 }
                 if showSecs {
-                    let cal = Calendar.current
-                    let h = cal.component(.hour, from: entry.date)
-                    let liveTxt: Text = (h < 10)
-                        ? (Text("0") + Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true))
-                        : Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true)
-                    liveTxt
+                    KIWILiveDotMatrixClockText.liveClockText(for: entry.date)
                         .font(KIWIDotFontRegistrar.font(size: 19, useDotMatrix: entry.effectiveTheme.useDotMatrixDigits))
                         .monospacedDigit()
                         .lineLimit(1)
@@ -617,7 +645,11 @@ struct KIWIClockWidget: Widget {
     let kind: String = "KIWIClockWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .clock)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIClockWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIClockWidgetIntent>(scope: .clock)
+        ) { entry in
             KIWIClockWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://launch?system=clock"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -636,8 +668,6 @@ struct KIWIPureTimeWidgetEntryView: View {
 
     var body: some View {
         let showSecs = entry.effectiveTheme.showClockSeconds
-        let dayStart = Calendar.current.startOfDay(for: entry.date)
-        let dayEnd = dayStart.addingTimeInterval(86400)
 
         switch family {
         case .accessoryInline:
@@ -652,12 +682,7 @@ struct KIWIPureTimeWidgetEntryView: View {
 
         case .accessoryRectangular:
             if showSecs {
-                let cal = Calendar.current
-                let h = cal.component(.hour, from: entry.date)
-                let liveTxt: Text = (h < 10)
-                    ? (Text("0") + Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true))
-                    : Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true)
-                liveTxt
+                KIWILiveDotMatrixClockText.liveClockText(for: entry.date)
                     .font(KIWIDotFontRegistrar.font(size: 24, useDotMatrix: entry.effectiveTheme.useDotMatrixDigits))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -681,7 +706,11 @@ struct KIWIPureTimeWidget: Widget {
     let kind: String = "KIWIPureTimeWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .clock)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIClockWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIClockWidgetIntent>(scope: .clock)
+        ) { entry in
             KIWIPureTimeWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://launch?system=clock"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -737,9 +766,13 @@ struct KIWIDotTextWidget: Widget {
     let kind: String = "KIWIDotTextWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .localOnly)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIDotTextWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIDotTextWidgetIntent>(scope: .localOnly)
+        ) { entry in
             KIWIDotTextWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .widgetURL(URL(string: "kiwi://open?tab=studio"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵文字组件")
@@ -817,7 +850,11 @@ struct KIWICountdownWidget: Widget {
     let kind: String = "KIWICountdownWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWICountdownWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWICountdownWidgetIntent>()
+        ) { entry in
             KIWICountdownWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://open?tab=tools"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -828,7 +865,7 @@ struct KIWICountdownWidget: Widget {
     }
 }
 
-// MARK: - 2D. 9-Hour Work Countdown Widget + Lock Screen Interactive Control (Item 11)
+// MARK: - 2D. Custom-Duration Work Countdown Widget + Lock Screen Interactive Control
 
 struct KIWIWorkTimerWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
@@ -841,18 +878,20 @@ struct KIWIWorkTimerWidgetEntryView: View {
         switch family {
         case .accessoryInline:
             if isCounting, let endText = timer.endClockText {
-                Text("工作中 · 下班 \(endText)")
+                Text("下班 \(endText)")
             } else {
-                Text("工作倒计时 · 点击开始 9H")
+                Text("开始 \(timer.durationLabelShort)")
             }
 
         case .accessoryCircular:
             if isCounting {
                 Gauge(value: timer.remainingFraction(at: entry.date)) {
-                    Image(systemName: "briefcase.fill")
+                    Text("下班")
+                        .font(.system(size: 8.5, weight: .semibold))
                 } currentValueLabel: {
-                    Text(timer.formattedHM(at: entry.date))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    Text(timer.endClockText ?? timer.formattedHM(at: entry.date))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .minimumScaleFactor(0.72)
                 }
                 .gaugeStyle(.accessoryCircular)
             } else {
@@ -862,8 +901,9 @@ struct KIWIWorkTimerWidgetEntryView: View {
                         VStack(spacing: 1) {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 11, weight: .bold))
-                            Text("9H")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            Text(timer.durationLabelShort)
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .minimumScaleFactor(0.7)
                         }
                     }
                 }
@@ -871,32 +911,24 @@ struct KIWIWorkTimerWidgetEntryView: View {
             }
 
         case .accessoryRectangular:
-            if isCounting, let start = timer.startDate, let end = timer.targetEndDate {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text("工作倒计时")
-                            .font(.caption2.bold())
-                        Spacer()
-                        if let endClock = timer.endClockText {
-                            Text("下班 \(endClock)")
-                                .font(.caption2.monospacedDigit())
-                        }
-                    }
-                    Text(timerInterval: start...end, countsDown: true, showsHours: true)
-                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+            if isCounting, let endClock = timer.endClockText {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("下班 \(endClock)")
+                        .font(.system(size: 21, weight: .bold, design: .monospaced))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                     ProgressView(value: timer.remainingFraction(at: entry.date))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Button(intent: StartWorkTimerIntent()) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("工作倒计时 · 9 小时")
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("点击开始 \(timer.durationLabelShort)")
                             .font(.caption.bold())
-                        HStack(spacing: 5) {
-                            Image(systemName: "play.circle.fill")
-                            Text("点击开始 9H 倒计时")
-                                .font(.caption2.weight(.semibold))
-                        }
+                            .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -918,13 +950,17 @@ struct KIWIWorkTimerWidget: Widget {
     let kind: String = "KIWIWorkTimerWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .localOnly)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .localOnly)
+        ) { entry in
             KIWIWorkTimerWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://open?tab=tools"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("工作倒计时 9H")
-        .description("点击一键开启 9 小时工作倒计时，桌面与锁屏实时同步读秒。")
+        .configurationDisplayName("工作倒计时")
+        .description("支持自定义工作时长，点击一键开启，桌面实时读秒，锁屏极简展示下班时间。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -938,7 +974,7 @@ struct WorkTimerControlValue: Sendable {
 @available(iOS 18.0, *)
 struct KIWIWorkTimerControlProvider: ControlValueProvider {
     var previewValue: WorkTimerControlValue {
-        WorkTimerControlValue(isRunning: false, subtitle: "点击开始 9H")
+        WorkTimerControlValue(isRunning: false, subtitle: "开始 9H")
     }
 
     func currentValue() async throws -> WorkTimerControlValue {
@@ -948,7 +984,7 @@ struct KIWIWorkTimerControlProvider: ControlValueProvider {
             let endClock = timer.endClockText ?? timer.formattedHM(at: now)
             return WorkTimerControlValue(isRunning: true, subtitle: "下班 \(endClock)")
         }
-        return WorkTimerControlValue(isRunning: false, subtitle: "点击开始 9H")
+        return WorkTimerControlValue(isRunning: false, subtitle: "开始 \(timer.durationLabelShort)")
     }
 }
 
@@ -959,19 +995,19 @@ struct KIWIWorkTimerControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: Self.kind, provider: KIWIWorkTimerControlProvider()) { value in
             ControlWidgetToggle(
-                "工作 9H",
+                "工作计时",
                 isOn: value.isRunning,
                 action: ToggleWorkTimerControlIntent()
             ) { isRunning in
                 Label(
-                    isRunning ? value.subtitle : "开始 9H",
+                    value.subtitle,
                     systemImage: isRunning ? "timer" : "play.circle.fill"
                 )
             }
             .tint(.cyan)
         }
-        .displayName("工作倒计时 9H")
-        .description("添加至锁屏底部快捷控件或控制中心，点击立即开启 9 小时工作倒计时。")
+        .displayName("工作倒计时")
+        .description("添加至锁屏底部快捷控件或控制中心，按自定义时长一键开启工作倒计时。")
     }
 }
 
@@ -1026,9 +1062,13 @@ struct KIWISystemWidget: Widget {
     let kind: String = "KIWISystemWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .telemetry)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .telemetry)
+        ) { entry in
             KIWISystemWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .widgetURL(URL(string: "kiwi://open?tab=studio"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("CPU / 内存性能组件")
@@ -1092,9 +1132,13 @@ struct KIWIBatteryWidget: Widget {
     let kind: String = "KIWIBatteryWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .telemetry)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .telemetry)
+        ) { entry in
             KIWIBatteryWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .widgetURL(URL(string: "kiwi://open?tab=studio"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Minimal Battery 极简电量")
@@ -1155,7 +1199,11 @@ struct KIWIWeatherWidget: Widget {
     let kind: String = "KIWIWeatherWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .weather)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .weather)
+        ) { entry in
             KIWIWeatherWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://launch?system=weather"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -1231,7 +1279,11 @@ struct KIWICalendarWidget: Widget {
     let kind: String = "KIWICalendarWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider(scope: .calendar)) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWICalendarWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWICalendarWidgetIntent>(scope: .calendar)
+        ) { entry in
             KIWICalendarWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://launch?system=calendar"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
@@ -1254,7 +1306,8 @@ struct KIWILargeFolderWidgetEntryView: View {
             theme: entry.resolvedFolderTheme,
             size: mapFamilyToSize(family),
             fitContainer: true,
-            ignoreFolderStyleOverride: true
+            ignoreFolderStyleOverride: true,
+            forceGlyphTint: entry.configuration.dotColorOverride != .followApp
         )
     }
 }
@@ -1263,7 +1316,11 @@ struct KIWILargeFolderWidget: Widget {
     let kind: String = "KIWILargeFolderWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: KIWIWidgetStyleIntent.self, provider: KIWITimelineProvider()) { entry in
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIFolderWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIFolderWidgetIntent>()
+        ) { entry in
             KIWILargeFolderWidgetEntryView(entry: entry)
                 .widgetURL(URL(string: "kiwi://open?tab=folders"))
                 .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)

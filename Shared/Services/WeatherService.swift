@@ -47,6 +47,11 @@ public struct WeatherCityPreset: Identifiable, Equatable, Hashable, Sendable {
 
 public enum WeatherService {
     private static let cityCacheKey = "kiwi.weather.citycache.v1"
+    private static let cityCacheFileName = "kiwi_weather_citycache_v1.json"
+
+    private static var sharedCityCacheURL: URL? {
+        KIWIStore.sharedContainerURL?.appendingPathComponent(cityCacheFileName, isDirectory: false)
+    }
 
     private static func cacheKey(cityName: String, latitude: Double, longitude: Double) -> String {
         let normalized = cityName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -54,7 +59,8 @@ public enum WeatherService {
     }
 
     private static func loadCityCacheMap() -> [String: WeatherSnapshot] {
-        if let data = KIWIStore.sharedDefaults.data(forKey: cityCacheKey),
+        if let fileURL = sharedCityCacheURL,
+           let data = try? Data(contentsOf: fileURL),
            let map = try? JSONDecoder().decode([String: WeatherSnapshot].self, from: data) {
             return map
         }
@@ -89,7 +95,9 @@ public enum WeatherService {
             map = Dictionary(uniqueKeysWithValues: sortedKeys.compactMap { k in map[k].map { (k, $0) } })
         }
         if let encoded = try? JSONEncoder().encode(map) {
-            KIWIStore.sharedDefaults.set(encoded, forKey: cityCacheKey)
+            if let fileURL = sharedCityCacheURL {
+                try? encoded.write(to: fileURL, options: .atomic)
+            }
             UserDefaults.standard.set(encoded, forKey: cityCacheKey)
         }
     }

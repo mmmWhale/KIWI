@@ -164,22 +164,22 @@ public struct RefreshTelemetryWidgetIntent: AppIntent {
     }
 }
 
-// MARK: - 9-Hour Work Countdown Widget & Lock Screen Control Intents
+// MARK: - Custom-Duration Work Countdown Widget & Lock Screen Control Intents
 
 public struct StartWorkTimerIntent: AppIntent {
-    public static let title: LocalizedStringResource = "开始 9 小时工作倒计时"
-    public static let description = IntentDescription("立即启动 9 小时工作倒计时并同步更新桌面与锁屏小组件")
+    public static let title: LocalizedStringResource = "开始工作倒计时"
+    public static let description = IntentDescription("按已设置的时长立即启动工作倒计时并同步更新桌面与锁屏小组件")
 
     public init() {}
 
     public func perform() async throws -> some IntentResult {
         let now = Date()
-        let duration: TimeInterval = WorkTimerState.defaultNineHours
+        let savedDuration = max(60, KIWIStore.loadSnapshot().workTimer.durationSeconds)
         let newState = WorkTimerState(
             isRunning: true,
             startDate: now,
-            targetEndDate: now.addingTimeInterval(duration),
-            durationSeconds: duration
+            targetEndDate: now.addingTimeInterval(savedDuration),
+            durationSeconds: savedDuration
         )
         let merged = KIWIStore.updateWorkTimer(newState)
 
@@ -201,16 +201,17 @@ public struct StartWorkTimerIntent: AppIntent {
 
 public struct ResetWorkTimerIntent: AppIntent {
     public static let title: LocalizedStringResource = "重置工作倒计时"
-    public static let description = IntentDescription("停止并重置 9 小时工作倒计时")
+    public static let description = IntentDescription("停止并重置工作倒计时（保留自定义时长）")
 
     public init() {}
 
     public func perform() async throws -> some IntentResult {
+        let savedDuration = max(60, KIWIStore.loadSnapshot().workTimer.durationSeconds)
         let resetState = WorkTimerState(
             isRunning: false,
             startDate: nil,
             targetEndDate: nil,
-            durationSeconds: WorkTimerState.defaultNineHours
+            durationSeconds: savedDuration
         )
         let merged = KIWIStore.updateWorkTimer(resetState)
 
@@ -232,8 +233,8 @@ public struct ResetWorkTimerIntent: AppIntent {
 
 @available(iOS 18.0, *)
 public struct ToggleWorkTimerControlIntent: SetValueIntent {
-    public static let title: LocalizedStringResource = "9 小时工作倒计时开关"
-    public static let description = IntentDescription("点击开始 9 小时工作倒计时，再次点击可结束并重置")
+    public static let title: LocalizedStringResource = "工作倒计时开关"
+    public static let description = IntentDescription("点击按已设置时长开始工作倒计时，再次点击可结束并重置")
 
     @Parameter(title: "正在计时")
     public var value: Bool
@@ -246,21 +247,21 @@ public struct ToggleWorkTimerControlIntent: SetValueIntent {
 
     public func perform() async throws -> some IntentResult {
         let now = Date()
+        let savedDuration = max(60, KIWIStore.loadSnapshot().workTimer.durationSeconds)
         let newState: WorkTimerState
         if value {
-            let duration = WorkTimerState.defaultNineHours
             newState = WorkTimerState(
                 isRunning: true,
                 startDate: now,
-                targetEndDate: now.addingTimeInterval(duration),
-                durationSeconds: duration
+                targetEndDate: now.addingTimeInterval(savedDuration),
+                durationSeconds: savedDuration
             )
         } else {
             newState = WorkTimerState(
                 isRunning: false,
                 startDate: nil,
                 targetEndDate: nil,
-                durationSeconds: WorkTimerState.defaultNineHours
+                durationSeconds: savedDuration
             )
         }
         let merged = KIWIStore.updateWorkTimer(newState)

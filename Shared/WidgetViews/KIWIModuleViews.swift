@@ -3,6 +3,139 @@ import AppIntents
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+// MARK: - Clear/Tinted Full-Color Helpers for WidgetKit
+
+private struct KIWIWidgetStatusIndicator: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    var isCapsule: Bool
+    var width: CGFloat
+    var height: CGFloat
+    var color: Color
+    var glowColor: Color?
+    var glowRadius: CGFloat
+
+    var body: some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let effectiveGlow: CGFloat = glowColor == nil ? 0 : glowRadius
+            let pad: CGFloat = max(2, effectiveGlow)
+            let rendered = KIWIWidgetBitmapRenderer.renderIndicator(
+                isCapsule: isCapsule,
+                width: width,
+                height: height,
+                color: color,
+                glowRadius: effectiveGlow
+            )
+            Image(uiImage: rendered.image)
+                .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: rendered.size.width, height: rendered.size.height)
+                .padding(-pad)
+        } else {
+            standardIndicator
+        }
+        #else
+        standardIndicator
+        #endif
+    }
+
+    @ViewBuilder
+    private var standardIndicator: some View {
+        if isCapsule {
+            Capsule()
+                .fill(color)
+                .frame(width: width, height: height)
+        } else {
+            Circle()
+                .fill(color)
+                .frame(width: width, height: height)
+                .shadow(color: glowColor ?? .clear, radius: glowRadius)
+        }
+    }
+}
+
+private struct KIWIWidgetCapsuleBar: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    var fraction: Double
+    var height: CGFloat
+    var activeColor: Color
+    var trackColor: Color
+    var showGapAndEndDot: Bool = false
+
+    var body: some View {
+        let clamped = min(max(fraction, 0.0), 1.0)
+        GeometryReader { geo in
+            let w = max(8, geo.size.width)
+            #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+            if widgetRenderingMode != .fullColor {
+                let img = KIWIWidgetBitmapRenderer.renderCapsuleProgress(
+                    width: w,
+                    height: height,
+                    fraction: clamped,
+                    activeColor: activeColor,
+                    trackColor: trackColor,
+                    showGapAndEndDot: showGapAndEndDot
+                )
+                Image(uiImage: img)
+                    .resizable()
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: w, height: height)
+            } else {
+                standardBar(width: w, clamped: clamped)
+            }
+            #else
+            standardBar(width: w, clamped: clamped)
+            #endif
+        }
+        .frame(height: height)
+    }
+
+    @ViewBuilder
+    private func standardBar(width: CGFloat, clamped: Double) -> some View {
+        if showGapAndEndDot {
+            let showGap = clamped > 0.04 && clamped < 0.96
+            let gap: CGFloat = showGap ? 4.5 : 0
+            let activeW = max(0, (width - gap) * clamped)
+            let remainW = max(0, width - activeW - gap)
+
+            HStack(spacing: gap) {
+                if activeW > 1 {
+                    Capsule()
+                        .fill(activeColor)
+                        .frame(width: activeW, height: height)
+                }
+                if remainW > 1 {
+                    ZStack(alignment: .trailing) {
+                        Capsule()
+                            .fill(trackColor)
+                            .frame(width: remainW, height: height)
+
+                        Circle()
+                            .fill(activeColor)
+                            .frame(width: max(4, height * 0.34), height: max(4, height * 0.34))
+                            .padding(.trailing, max(3, height * 0.25))
+                    }
+                }
+            }
+            .frame(width: width, height: height, alignment: .leading)
+        } else {
+            ZStack(alignment: .leading) {
+                Capsule().fill(trackColor)
+                Capsule()
+                    .fill(activeColor)
+                    .frame(width: max(4, width * clamped))
+            }
+        }
+    }
+}
 
 // MARK: - KIWI Pure Minimalist 1:1 Monochrome Dot-Matrix Widget Views (iPhone Duo · iOS 27 SDK)
 // Key Visual Rules:
@@ -25,6 +158,9 @@ public enum KIWICardSize: String, CaseIterable, Identifiable, Sendable {
 // MARK: - Auto-Filling Full-Span 7-Row Rectangular Dot Matrix (Pixel-Identical to Left 5H Digits!)
 
 public struct FullSpanWeeklyDotMatrix: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var remainingFraction: Double   // 0.0 ... 1.0
     public var dotSize: CGFloat
     public var dotSpacing: CGFloat
@@ -47,15 +183,55 @@ public struct FullSpanWeeklyDotMatrix: View {
         self.dotSpacing = dotSpacing
         self.activeColor = activeColor
         self.glowColor = glowColor ?? activeColor
-        self.glowIntensity = min(max(glowIntensity, 0.0), 1.0)
+        self.glowIntensity = min(max(glowIntensity, 0.0), 1.45)
         self.inactiveOpacity = inactiveOpacity
+    }
+
+    private func drawWeeklyCanvas(
+        in context: inout GraphicsContext,
+        cols: Int,
+        rows: Int,
+        litDots: Int,
+        originX: CGFloat,
+        bleedPad: CGFloat,
+        pitch: CGFloat
+    ) {
+        var dimPath = Path()
+        var litPath = Path()
+        for c in 0..<cols {
+            for r in 0..<rows {
+                let idx = c * rows + r
+                let rect = CGRect(
+                    x: originX + CGFloat(c) * pitch,
+                    y: bleedPad + CGFloat(r) * pitch,
+                    width: dotSize,
+                    height: dotSize
+                )
+                if idx < litDots {
+                    litPath.addEllipse(in: rect)
+                } else if inactiveOpacity > 0.005 {
+                    dimPath.addEllipse(in: rect)
+                }
+            }
+        }
+        if !dimPath.isEmpty {
+            context.fill(dimPath, with: .color(.white.opacity(inactiveOpacity)))
+        }
+        DotMatrixPixel.drawPhosphorPath(
+            in: &context,
+            litPath: litPath,
+            activeColor: activeColor,
+            glowColor: glowColor,
+            glowIntensity: glowIntensity,
+            dotSize: dotSize
+        )
     }
 
     public var body: some View {
         let rows = KIWIDesignTokens.matrixRows // 7 rows, 1:1 matched with 5x7 font!
         let exactHeight = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
         let pitch = dotSize + dotSpacing
-        let bleedPad: CGFloat = glowIntensity > 0.02 ? dotSize * 1.1 : 0
+        let bleedPad: CGFloat = glowIntensity > 0.02 ? max(6.0, dotSize * 1.9) : 0
 
         GeometryReader { geo in
             let availW = max(dotSize * 4, geo.size.width)
@@ -65,34 +241,52 @@ public struct FullSpanWeeklyDotMatrix: View {
             // Starts strictly at the leading edge (50% vertical centerline of the card!)
             let originX = bleedPad
 
-            Canvas { context, _ in
-                for c in 0..<cols {
-                    for r in 0..<rows {
-                        let idx = c * rows + r
-                        let rect = CGRect(
-                            x: originX + CGFloat(c) * pitch,
-                            y: bleedPad + CGFloat(r) * pitch,
-                            width: dotSize,
-                            height: dotSize
-                        )
-                        DotMatrixPixel.draw(
-                            in: &context,
-                            rect: rect,
-                            isLit: idx < litDots,
-                            activeColor: activeColor,
-                            glowColor: glowColor,
-                            glowIntensity: glowIntensity,
-                            inactiveOpacity: inactiveOpacity
-                        )
-                    }
+            #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+            if widgetRenderingMode != .fullColor {
+                let rendered = KIWIWidgetBitmapRenderer.renderWeeklyMatrix(
+                    remainingFraction: remainingFraction,
+                    availWidth: availW,
+                    dotSize: dotSize,
+                    dotSpacing: dotSpacing,
+                    activeColor: activeColor,
+                    glowColor: glowColor,
+                    glowIntensity: glowIntensity,
+                    inactiveOpacity: inactiveOpacity
+                )
+                Image(uiImage: rendered.image)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: rendered.size.width, height: rendered.size.height)
+                    .padding(-rendered.pad)
+            } else {
+                Canvas { context, _ in
+                    drawWeeklyCanvas(
+                        in: &context,
+                        cols: cols,
+                        rows: rows,
+                        litDots: litDots,
+                        originX: originX,
+                        bleedPad: bleedPad,
+                        pitch: pitch
+                    )
                 }
+                .frame(width: availW + bleedPad * 2, height: exactHeight + bleedPad * 2)
+                .padding(-bleedPad)
+            }
+            #else
+            Canvas { context, _ in
+                drawWeeklyCanvas(
+                    in: &context,
+                    cols: cols,
+                    rows: rows,
+                    litDots: litDots,
+                    originX: originX,
+                    bleedPad: bleedPad,
+                    pitch: pitch
+                )
             }
             .frame(width: availW + bleedPad * 2, height: exactHeight + bleedPad * 2)
             .padding(-bleedPad)
-            .shadow(
-                color: glowIntensity > 0.02 ? glowColor.opacity(0.32 * glowIntensity) : .clear,
-                radius: glowIntensity > 0.02 ? dotSize * 1.55 : 0
-            )
+            #endif
         }
         .frame(height: exactHeight)
     }
@@ -179,31 +373,13 @@ private struct CenterlineMatrixBand: View {
     }
 
     private func md3RightCapsule(width: CGFloat, barHeight: CGFloat) -> some View {
-        let clamped = min(max(rightFraction, 0.0), 1.0)
-        let showGap = clamped > 0.04 && clamped < 0.96
-        let gap: CGFloat = showGap ? 4.5 : 0
-        let activeW = max(0, (width - gap) * clamped)
-        let remainW = max(0, width - activeW - gap)
-
-        return HStack(spacing: gap) {
-            if activeW > 1 {
-                Capsule()
-                    .fill(activeColor)
-                    .frame(width: activeW, height: barHeight)
-            }
-            if remainW > 1 {
-                ZStack(alignment: .trailing) {
-                    Capsule()
-                        .fill(theme.accent.md3SecondaryContainer.opacity(0.92))
-                        .frame(width: remainW, height: barHeight)
-
-                    Circle()
-                        .fill(activeColor)
-                        .frame(width: max(4, barHeight * 0.34), height: max(4, barHeight * 0.34))
-                        .padding(.trailing, max(3, barHeight * 0.25))
-                }
-            }
-        }
+        KIWIWidgetCapsuleBar(
+            fraction: rightFraction,
+            height: barHeight,
+            activeColor: activeColor,
+            trackColor: theme.resolvedMD3Secondary.opacity(0.92),
+            showGapAndEndDot: true
+        )
         .frame(width: width, height: barHeight, alignment: .leading)
     }
 }
@@ -260,8 +436,8 @@ public struct SinglePlatformQuotaView: View {
         let dot: CGFloat = dotOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotSize : KIWIDesignTokens.stdDotSize)
         let gap: CGFloat = gapOverride ?? ((size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap)
         let exactHeight = CGFloat(KIWIDesignTokens.matrixRows) * dot + CGFloat(KIWIDesignTokens.matrixRows - 1) * gap
-        let activeDisplayColor: Color = account.hasAnyDisplayData ? dotColor : Color.white.opacity(0.42)
-        let activeGlowIntensity: Double = account.hasAnyDisplayData ? theme.dotGlowIntensity : 0.15
+        let activeDisplayColor: Color = account.hasAnyDisplayData ? dotColor : dotColor.opacity(0.55)
+        let activeGlowIntensity: Double = account.hasAnyDisplayData ? theme.resolvedGlowMultiplier : 0.22
         let effectiveMatrixFraction: Double = account.hasValidWeekly ? account.weeklyRemainingFraction : account.primaryRemainingFraction
         let compactReset = (size == .small)
         let leftReset = theme.showQuotaResetTime ? account.fiveHourResetText(now: now, compact: compactReset) : nil
@@ -269,60 +445,81 @@ public struct SinglePlatformQuotaView: View {
         let showBottomResetRow = theme.showQuotaResetTime && !isStackedRow && (leftReset != nil || rightReset != nil)
         let inlineHeaderReset = (theme.showQuotaResetTime && isStackedRow) ? account.compactInlineResetBadge(now: now) : nil
         let effectiveRowSpacing = showBottomResetRow ? min(rowSpacing, 7) : rowSpacing
-        let headerTitleFont: Font = theme.style == .dotMatrixPure
-            ? .system(size: 12.5, weight: .bold, design: .monospaced)
-            : KIWIDesignTokens.cardTitleFont
+        let isPure = (theme.style == .dotMatrixPure)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let secondaryTextCol = theme.resolvedWidgetSecondaryText
+        let mutedTextCol = theme.resolvedWidgetMutedText
+        let textGlow: Color? = theme.hasCustomChromaticDotColor
+            ? theme.resolvedDotGlowColor.opacity(0.30 * theme.dotGlowIntensity)
+            : nil
 
         VStack(alignment: .leading, spacing: effectiveRowSpacing) {
             // Top Row: Vertically-centered Dot + Platform Name (Left) | `[↻2h15m] WK/7D/BAL xx%` (Right)
             HStack(alignment: .center) {
                 HStack(alignment: .center, spacing: 7) {
-                    if theme.style == .materialYou {
-                        Capsule()
-                            .fill(account.syncState == .live || account.syncState == .manual ? theme.accent.primaryColor : Color.white.opacity(0.28))
-                            .frame(width: 10, height: 5)
-                    } else {
-                        Circle()
-                            .fill(account.syncState == .live || account.syncState == .manual ? theme.accent.primaryColor : Color.white.opacity(0.28))
-                            .frame(width: 6, height: 6)
-                            .shadow(color: account.syncState == .live ? theme.accent.primaryColor.opacity(0.65) : .clear, radius: theme.style == .dotMatrixPure ? 2 : 3.5)
-                    }
+                    KIWIWidgetStatusIndicator(
+                        isCapsule: theme.style == .materialYou,
+                        width: theme.style == .materialYou ? 10 : 6,
+                        height: theme.style == .materialYou ? 5 : 6,
+                        color: account.syncState == .live || account.syncState == .manual ? theme.resolvedAccentColor : theme.resolvedAccentColor.opacity(0.35),
+                        glowColor: account.syncState == .live ? theme.resolvedAccentColor.opacity(0.75) : nil,
+                        glowRadius: theme.style == .dotMatrixPure ? 2 : 3.5
+                    )
 
-                    Text(account.displayTitle)
-                        .font(headerTitleFont)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .truncationMode(.tail)
-                        .layoutPriority(1)
+                    KIWIWidgetTintedText(
+                        account.displayTitle,
+                        size: isPure ? 12.5 : 13,
+                        weight: isPure ? .bold : .semibold,
+                        design: isPure ? .monospaced : .rounded,
+                        color: primaryTextCol,
+                        glowColor: textGlow,
+                        glowRadius: textGlow == nil ? 0 : 2.8,
+                        minimumScaleFactor: 0.75,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                    .layoutPriority(1)
                 }
 
                 Spacer(minLength: 4)
 
                 HStack(alignment: .center, spacing: 3.5) {
                     if let inlineHeaderReset {
-                        Text(inlineHeaderReset)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(theme.accent.primaryColor.opacity(0.85))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                        KIWIWidgetTintedText(
+                            inlineHeaderReset,
+                            size: 10.5,
+                            weight: .medium,
+                            design: .monospaced,
+                            color: theme.resolvedAccentColor.opacity(0.88),
+                            minimumScaleFactor: 0.75,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
-                    Text(trailingHeaderPair.code)
-                        .font(KIWIDesignTokens.cardTrailingValueFont)
-                        .foregroundStyle(.white.opacity(theme.style == .materialYou ? 0.70 : 0.46))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(trailingMetricText)
-                        .font(KIWIDesignTokens.cardTrailingValueFont)
-                        .foregroundStyle(theme.style == .materialYou ? theme.accent.secondaryColor : Color.white.opacity(account.hasAnyDisplayData ? 0.92 : 0.48))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    KIWIWidgetTintedText(
+                        trailingHeaderPair.code,
+                        size: 12,
+                        weight: .semibold,
+                        design: .monospaced,
+                        color: theme.style == .materialYou ? theme.resolvedWidgetPrimaryText.opacity(0.74) : mutedTextCol,
+                        minimumScaleFactor: 0.75,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                    KIWIWidgetTintedText(
+                        trailingMetricText,
+                        size: 12,
+                        weight: .semibold,
+                        design: .monospaced,
+                        color: account.hasAnyDisplayData ? primaryTextCol : mutedTextCol,
+                        glowColor: account.hasAnyDisplayData ? textGlow : nil,
+                        glowRadius: textGlow == nil ? 0 : 2.4,
+                        minimumScaleFactor: 0.75,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
                 }
                 .padding(.horizontal, theme.style == .materialYou ? 7 : 0)
                 .padding(.vertical, theme.style == .materialYou ? 2.5 : 0)
                 .background {
                     if theme.style == .materialYou {
-                        Capsule().fill(theme.accent.md3SecondaryContainer.opacity(0.90))
+                        Capsule().fill(theme.resolvedMD3Secondary.opacity(0.90))
                     }
                 }
             }
@@ -400,19 +597,27 @@ public struct SinglePlatformQuotaView: View {
             if showBottomResetRow {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let leftReset {
-                        Text(leftReset)
-                            .font(.system(size: size == .small ? 9.5 : 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.54))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        KIWIWidgetTintedText(
+                            leftReset,
+                            size: size == .small ? 9.5 : 10.5,
+                            weight: .medium,
+                            design: .monospaced,
+                            color: secondaryTextCol,
+                            minimumScaleFactor: 0.8,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
                     Spacer(minLength: 4)
                     if let rightReset {
-                        Text(rightReset)
-                            .font(.system(size: size == .small ? 9.5 : 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.50))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        KIWIWidgetTintedText(
+                            rightReset,
+                            size: size == .small ? 9.5 : 10.5,
+                            weight: .medium,
+                            design: .monospaced,
+                            color: mutedTextCol,
+                            minimumScaleFactor: 0.8,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
                 }
             }
@@ -626,7 +831,7 @@ public struct CountdownMatrixContentView: View {
                     dotSpacing: gap,
                     activeColor: activeCol,
                     glowColor: glowCol,
-                    glowIntensity: theme.dotGlowIntensity,
+                    glowIntensity: theme.resolvedGlowMultiplier,
                     useDotMatrixDigits: theme.useDotMatrixDigits,
                     theme: theme
                 )
@@ -677,28 +882,34 @@ public struct SystemTelemetryContentView: View {
         let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
         let activeCol: Color = theme.resolvedDotColor
         let glowCol: Color = theme.resolvedDotGlowColor
-        let titleFont: Font = theme.style == .dotMatrixPure
-            ? .system(size: size == .small ? 11.5 : 12.5, weight: .bold, design: .monospaced)
-            : .system(size: size == .small ? 12 : 13, weight: .semibold, design: .rounded)
+        let isPure = (theme.style == .dotMatrixPure)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let textGlow: Color? = theme.hasCustomChromaticDotColor
+            ? theme.resolvedDotGlowColor.opacity(0.30 * theme.dotGlowIntensity)
+            : nil
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: size == .small ? 5 : 7) {
-                if theme.style == .materialYou {
-                    Capsule()
-                        .fill(theme.accent.primaryColor)
-                        .frame(width: size == .small ? 8 : 10, height: 5)
-                } else {
-                    Circle()
-                        .fill(theme.accent.primaryColor)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: theme.accent.primaryColor.opacity(0.70), radius: theme.style == .dotMatrixPure ? 2 : 4)
-                }
+                KIWIWidgetStatusIndicator(
+                    isCapsule: theme.style == .materialYou,
+                    width: theme.style == .materialYou ? (size == .small ? 8 : 10) : 6,
+                    height: theme.style == .materialYou ? 5 : 6,
+                    color: theme.resolvedAccentColor,
+                    glowColor: theme.resolvedAccentColor.opacity(0.75),
+                    glowRadius: theme.style == .dotMatrixPure ? 2 : 4
+                )
 
-                Text(size == .small ? "CPU" : "CPU · 内存")
-                    .font(titleFont)
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                KIWIWidgetTintedText(
+                    size == .small ? "CPU" : "CPU · 内存",
+                    size: isPure ? (size == .small ? 11.5 : 12.5) : (size == .small ? 12 : 13),
+                    weight: isPure ? .bold : .semibold,
+                    design: isPure ? .monospaced : .rounded,
+                    color: primaryTextCol,
+                    glowColor: textGlow,
+                    glowRadius: textGlow == nil ? 0 : 2.8,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+                .fixedSize(horizontal: true, vertical: false)
 
                 Spacer(minLength: 4)
 
@@ -714,7 +925,7 @@ public struct SystemTelemetryContentView: View {
                 dotSpacing: gap,
                 activeColor: activeCol,
                 glowColor: glowCol,
-                glowIntensity: theme.dotGlowIntensity,
+                glowIntensity: theme.resolvedGlowMultiplier,
                 useDotMatrixDigits: theme.useDotMatrixDigits,
                 theme: theme
             )
@@ -724,30 +935,36 @@ public struct SystemTelemetryContentView: View {
     @ViewBuilder
     private func telemetryRefreshPill(ramPct: Int) -> some View {
         let isSmall = (size == .small)
-        let labelFont: Font = isSmall
-            ? .system(size: 10, weight: .medium, design: .rounded)
-            : KIWIDesignTokens.cardTrailingLabelFont
-        let valueFont: Font = isSmall
-            ? .system(size: 10.5, weight: .semibold, design: .monospaced)
-            : KIWIDesignTokens.cardTrailingValueFont
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let secondaryTextCol = theme.resolvedWidgetSecondaryText
         let pillFill: Color = theme.style == .materialYou
-            ? theme.accent.md3SecondaryContainer.opacity(0.92)
+            ? theme.resolvedMD3Secondary.opacity(0.92)
             : Color.white.opacity(0.08)
 
         #if KIWI_WIDGET_EXTENSION
         Button(intent: RefreshTelemetryWidgetIntent()) {
             HStack(alignment: .center, spacing: isSmall ? 2.5 : 3.5) {
-                Text("RAM")
-                    .font(labelFont)
-                    .foregroundStyle(.white.opacity(theme.style == .materialYou ? 0.72 : 0.54))
-                    .fixedSize(horizontal: true, vertical: false)
-                Text("\(ramPct)%")
-                    .font(valueFont)
-                    .foregroundStyle(theme.style == .materialYou ? theme.accent.secondaryColor : .white.opacity(0.92))
-                    .fixedSize(horizontal: true, vertical: false)
+                KIWIWidgetTintedText(
+                    "RAM",
+                    size: isSmall ? 10 : 12,
+                    weight: .medium,
+                    design: .rounded,
+                    color: secondaryTextCol,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                KIWIWidgetTintedText(
+                    "\(ramPct)%",
+                    size: isSmall ? 10.5 : 12,
+                    weight: .semibold,
+                    design: .monospaced,
+                    color: primaryTextCol,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+                .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: isSmall ? 8.5 : 10, weight: .semibold))
-                    .foregroundStyle(theme.accent.primaryColor.opacity(0.92))
+                    .foregroundStyle(theme.resolvedAccentColor.opacity(0.92))
             }
             .padding(.horizontal, isSmall ? 5 : 7)
             .padding(.vertical, isSmall ? 2.5 : 3)
@@ -756,14 +973,24 @@ public struct SystemTelemetryContentView: View {
         .buttonStyle(.plain)
         #else
         HStack(alignment: .center, spacing: isSmall ? 3 : 4) {
-            Text("RAM")
-                .font(labelFont)
-                .foregroundStyle(.white.opacity(theme.style == .materialYou ? 0.72 : 0.54))
-                .fixedSize(horizontal: true, vertical: false)
-            Text("\(ramPct)%")
-                .font(valueFont)
-                .foregroundStyle(theme.style == .materialYou ? theme.accent.secondaryColor : .white.opacity(0.92))
-                .fixedSize(horizontal: true, vertical: false)
+            KIWIWidgetTintedText(
+                "RAM",
+                size: isSmall ? 10 : 12,
+                weight: .medium,
+                design: .rounded,
+                color: secondaryTextCol,
+                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            KIWIWidgetTintedText(
+                "\(ramPct)%",
+                size: isSmall ? 10.5 : 12,
+                weight: .semibold,
+                design: .monospaced,
+                color: primaryTextCol,
+                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+            )
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, theme.style == .materialYou ? (isSmall ? 5 : 7) : 0)
         .padding(.vertical, theme.style == .materialYou ? 2.5 : 0)
@@ -805,26 +1032,166 @@ public struct KIWILiveDotMatrixClockText: View {
         self.alignment = alignment
     }
 
-    public var body: some View {
+    /// Builds a live-ticking `HH:mm:ss` WidgetKit `Text` whose zero-padding is exact across all 24 hours.
+    /// SwiftUI's `Text(timerInterval:countsDown:false, showsHours:true)` omits the hour component when
+    /// elapsed time is `< 1h` (e.g., `00:48:00` renders `"48:00"` and `00:05:12` renders `"5:12"`).
+    /// Clamping each regime's upper bound to its boundary second (`00:09:59`, `00:59:59`, `09:59:59`, `23:59:59`)
+    /// also prevents brief digit-overflow flashes if WidgetKit switches timeline entries slightly late.
+    public static func liveClockText(for now: Date) -> Text {
         let cal = Calendar.current
-        let hour = cal.component(.hour, from: now)
-        let dayStart = cal.startOfDay(for: now)
-        let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86400)
-        let timerText: Text = (hour < 10)
-            ? (Text("0") + Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true))
-            : Text(timerInterval: dayStart...dayEnd, countsDown: false, showsHours: true)
+        let comps = cal.dateComponents([.hour, .minute, .second], from: now)
+        let hour = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+        let second = comps.second ?? 0
 
-        timerText
+        let floorSecond = cal.dateInterval(of: .second, for: now)?.start ?? now
+        let secsSinceMidnight = TimeInterval(hour * 3600 + minute * 60 + second)
+        let anchorMidnight = floorSecond.addingTimeInterval(-secsSinceMidnight)
+
+        let prefix: String
+        let segmentEndOffset: TimeInterval
+        if hour == 0 {
+            if minute < 10 {
+                prefix = "00:0"
+                segmentEndOffset = 10 * 60 - 1     // 00:09:59
+            } else {
+                prefix = "00:"
+                segmentEndOffset = 60 * 60 - 1     // 00:59:59
+            }
+        } else if hour < 10 {
+            prefix = "0"
+            segmentEndOffset = 10 * 3600 - 1       // 09:59:59
+        } else {
+            prefix = ""
+            segmentEndOffset = 24 * 3600 - 1       // 23:59:59
+        }
+
+        let segmentEnd = anchorMidnight.addingTimeInterval(segmentEndOffset)
+        let timer = Text(timerInterval: anchorMidnight...segmentEnd, countsDown: false, showsHours: true)
+        return prefix.isEmpty ? timer : (Text(prefix) + timer)
+    }
+
+    public var body: some View {
+        let strength = min(max(glowIntensity, 0.0), 1.45)
+        let wideR = max(3.2, fontSize * 0.20)
+        let tightR = max(1.4, fontSize * 0.07)
+        #if KIWI_WIDGET_EXTENSION
+        Self.liveClockText(for: now)
             .font(KIWIDotFontRegistrar.font(size: fontSize, useDotMatrix: useDotMatrixDigits))
             .monospacedDigit()
             .multilineTextAlignment(alignment == .center ? .center : .leading)
             .lineLimit(1)
             .minimumScaleFactor(0.40)
             .foregroundStyle(activeColor)
-            .shadow(
-                color: glowColor.opacity(0.46 * glowIntensity),
-                radius: max(2.2, fontSize * 0.16)
+            .widgetAccentable(true)
+            .shadow(color: glowColor.opacity(min(0.85, 0.62 * strength)), radius: tightR)
+            .shadow(color: glowColor.opacity(min(0.76, 0.48 * strength)), radius: wideR)
+            .frame(maxWidth: .infinity, alignment: alignment)
+        #else
+        Self.liveClockText(for: now)
+            .font(KIWIDotFontRegistrar.font(size: fontSize, useDotMatrix: useDotMatrixDigits))
+            .monospacedDigit()
+            .multilineTextAlignment(alignment == .center ? .center : .leading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.40)
+            .foregroundStyle(activeColor)
+            .shadow(color: glowColor.opacity(min(0.85, 0.62 * strength)), radius: tightR)
+            .shadow(color: glowColor.opacity(min(0.76, 0.48 * strength)), radius: wideR)
+            .frame(maxWidth: .infinity, alignment: alignment)
+        #endif
+    }
+}
+
+// MARK: - Sharp Vector Dot-Matrix Clock Text for Non-Seconds (`HH:mm`) & Live-Seconds Parity
+
+public struct KIWIDotMatrixClockHMText: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    public var timeText: String
+    public var fontSize: CGFloat
+    public var activeColor: Color
+    public var accentPunctuationColor: Color?
+    public var glowColor: Color
+    public var glowIntensity: Double
+    public var useDotMatrixDigits: Bool
+    public var alignment: Alignment
+
+    public init(
+        timeText: String,
+        fontSize: CGFloat,
+        activeColor: Color,
+        accentPunctuationColor: Color? = nil,
+        glowColor: Color,
+        glowIntensity: Double,
+        useDotMatrixDigits: Bool = true,
+        alignment: Alignment = .center
+    ) {
+        self.timeText = timeText
+        self.fontSize = fontSize
+        self.activeColor = activeColor
+        self.accentPunctuationColor = accentPunctuationColor
+        self.glowColor = glowColor
+        self.glowIntensity = glowIntensity
+        self.useDotMatrixDigits = useDotMatrixDigits
+        self.alignment = alignment
+    }
+
+    private var styledVectorText: Text {
+        let punctCol = accentPunctuationColor ?? activeColor
+        let parts = timeText.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2 {
+            return Text(String(parts[0]))
+                + Text(":").foregroundColor(punctCol)
+                + Text(String(parts[1]))
+        } else if parts.count == 3 {
+            return Text(String(parts[0]))
+                + Text(":").foregroundColor(punctCol)
+                + Text(String(parts[1]))
+                + Text(":").foregroundColor(punctCol)
+                + Text(String(parts[2]))
+        }
+        return Text(timeText)
+    }
+
+    public var body: some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let rendered = KIWIWidgetBitmapRenderer.renderDotFontClockText(
+                timeText,
+                fontSize: fontSize,
+                useDotMatrix: useDotMatrixDigits,
+                activeColor: activeColor,
+                accentPunctuationColor: accentPunctuationColor,
+                glowColor: glowColor,
+                glowIntensity: glowIntensity
             )
+            Image(uiImage: rendered.image)
+                .widgetAccentedRenderingMode(.fullColor)
+                .padding(-rendered.pad)
+                .frame(maxWidth: .infinity, alignment: alignment)
+                .accessibilityLabel(timeText)
+        } else {
+            vectorTextBody
+        }
+        #else
+        vectorTextBody
+        #endif
+    }
+
+    private var vectorTextBody: some View {
+        let strength = min(max(glowIntensity, 0.0), 1.45)
+        let wideR = max(3.2, fontSize * 0.19)
+        let tightR = max(1.4, fontSize * 0.065)
+        return styledVectorText
+            .font(KIWIDotFontRegistrar.font(size: fontSize, useDotMatrix: useDotMatrixDigits))
+            .monospacedDigit()
+            .multilineTextAlignment(alignment == .center ? .center : .leading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.45)
+            .foregroundStyle(activeColor)
+            .shadow(color: glowColor.opacity(min(0.86, 0.62 * strength)), radius: tightR)
+            .shadow(color: glowColor.opacity(min(0.76, 0.46 * strength)), radius: wideR)
             .frame(maxWidth: .infinity, alignment: alignment)
     }
 }
@@ -873,66 +1240,83 @@ public struct ClockMatrixContentView: View {
                             fontSize: fitFont,
                             activeColor: activeCol,
                             glowColor: glowCol,
-                            glowIntensity: theme.dotGlowIntensity,
+                            glowIntensity: theme.resolvedGlowMultiplier,
                             useDotMatrixDigits: theme.useDotMatrixDigits,
                             alignment: .center
                         )
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                     } else {
-                        let dot = max(2.4, min((geo.size.width * 0.92) / 34.48, 3.15))
-                        DotMatrixText(
-                            hmStr,
-                            dotSize: dot,
-                            dotSpacing: dot * 0.36,
+                        // 3.564 * fontSize = exact width of 5-char "HH:mm" in KIWIDotMatrix.ttf
+                        let fitFont = max(18, min((geo.size.width * 0.92) / 3.564, (geo.size.height * 0.92) / 0.862, 34))
+                        KIWIDotMatrixClockHMText(
+                            timeText: hmStr,
+                            fontSize: fitFont,
                             activeColor: activeCol,
                             accentPunctuationColor: punctCol,
                             glowColor: glowCol,
-                            glowIntensity: theme.dotGlowIntensity,
-                            inactiveOpacity: theme.style == .dotMatrixPure ? 0.11 : 0.06,
-                            enabled: theme.useDotMatrixDigits
+                            glowIntensity: theme.resolvedGlowMultiplier,
+                            useDotMatrixDigits: theme.useDotMatrixDigits,
+                            alignment: .center
                         )
-                        .fixedSize()
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                     }
                     #else
-                    let divisor: CGFloat = showSecs ? 55.2 : 34.48
-                    let capDot: CGFloat = showSecs ? 2.15 : 3.15
-                    let dot = max(1.65, min((geo.size.width * 0.95) / divisor, capDot))
-                    DotMatrixText(
-                        showSecs ? hmsStr : hmStr,
-                        dotSize: dot,
-                        dotSpacing: dot * 0.36,
-                        activeColor: activeCol,
-                        accentPunctuationColor: punctCol,
-                        glowColor: glowCol,
-                        glowIntensity: theme.dotGlowIntensity,
-                        inactiveOpacity: theme.style == .dotMatrixPure ? 0.11 : 0.06,
-                        enabled: theme.useDotMatrixDigits
-                    )
-                    .fixedSize()
-                    .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                    if showSecs {
+                        let fitFont = max(14, min((geo.size.width * 0.96) / 5.60, 22))
+                        KIWIDotMatrixClockHMText(
+                            timeText: hmsStr,
+                            fontSize: fitFont,
+                            activeColor: activeCol,
+                            accentPunctuationColor: punctCol,
+                            glowColor: glowCol,
+                            glowIntensity: theme.resolvedGlowMultiplier,
+                            useDotMatrixDigits: theme.useDotMatrixDigits,
+                            alignment: .center
+                        )
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                    } else {
+                        let fitFont = max(18, min((geo.size.width * 0.92) / 3.564, (geo.size.height * 0.92) / 0.862, 34))
+                        KIWIDotMatrixClockHMText(
+                            timeText: hmStr,
+                            fontSize: fitFont,
+                            activeColor: activeCol,
+                            accentPunctuationColor: punctCol,
+                            glowColor: glowCol,
+                            glowIntensity: theme.resolvedGlowMultiplier,
+                            useDotMatrixDigits: theme.useDotMatrixDigits,
+                            alignment: .center
+                        )
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                    }
                     #endif
                 }
-                .frame(height: 28)
+                .frame(height: 30)
 
                 Spacer(minLength: 0)
 
                 HStack(alignment: .center, spacing: 6) {
-                    Text("DAY")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(theme.style == .materialYou ? theme.accent.md3SecondaryContainer : Color.white.opacity(0.12))
-                            Capsule()
-                                .fill(activeCol.opacity(0.92))
-                                .frame(width: max(4, geo.size.width * metrics.dayFraction))
-                        }
-                    }
-                    .frame(height: theme.style == .materialYou ? 5.0 : 3.5)
-                    Text("\(dayPct)%")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.78))
+                    KIWIWidgetTintedText(
+                        "DAY",
+                        size: 9.5,
+                        weight: .semibold,
+                        design: .monospaced,
+                        color: theme.resolvedWidgetMutedText,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                    KIWIWidgetCapsuleBar(
+                        fraction: metrics.dayFraction,
+                        height: theme.style == .materialYou ? 5.0 : 3.5,
+                        activeColor: activeCol.opacity(0.92),
+                        trackColor: theme.style == .materialYou ? theme.resolvedMD3Secondary : Color.white.opacity(0.12)
+                    )
+                    KIWIWidgetTintedText(
+                        "\(dayPct)%",
+                        size: 9.5,
+                        weight: .semibold,
+                        design: .monospaced,
+                        color: theme.resolvedWidgetPrimaryText.opacity(0.86),
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
                 }
             }
 
@@ -961,46 +1345,53 @@ public struct ClockMatrixContentView: View {
                                 fontSize: fitFont,
                                 activeColor: activeCol,
                                 glowColor: glowCol,
-                                glowIntensity: theme.dotGlowIntensity,
+                                glowIntensity: theme.resolvedGlowMultiplier,
                                 useDotMatrixDigits: theme.useDotMatrixDigits,
                                 alignment: .leading
                             )
                             .frame(width: halfW, height: KIWIDesignTokens.stdMatrixHeight, alignment: .leading)
                         } else {
-                            DotMatrixText(
-                                hmStr,
-                                dotSize: KIWIDesignTokens.stdDotSize,
-                                dotSpacing: KIWIDesignTokens.stdDotGap,
+                            let fitFont = max(22, min((halfW * 0.94) / 3.564, (KIWIDesignTokens.stdMatrixHeight * 1.02) / 0.862, 42))
+                            KIWIDotMatrixClockHMText(
+                                timeText: hmStr,
+                                fontSize: fitFont,
                                 activeColor: activeCol,
                                 accentPunctuationColor: punctCol,
                                 glowColor: glowCol,
-                                glowIntensity: theme.dotGlowIntensity,
-                                inactiveOpacity: theme.style == .dotMatrixPure ? 0.11 : 0.07,
-                                enabled: theme.useDotMatrixDigits
+                                glowIntensity: theme.resolvedGlowMultiplier,
+                                useDotMatrixDigits: theme.useDotMatrixDigits,
+                                alignment: .leading
                             )
-                            .fixedSize()
-                            .frame(width: halfW, alignment: .leading)
+                            .frame(width: halfW, height: KIWIDesignTokens.stdMatrixHeight, alignment: .leading)
                         }
                         #else
-                        let timeDot: CGFloat = showSecs
-                            ? max(1.85, min(3.15, (halfW * 0.95) / 55.2))
-                            : KIWIDesignTokens.stdDotSize
-                        let timeGap: CGFloat = showSecs
-                            ? timeDot * 0.36
-                            : KIWIDesignTokens.stdDotGap
-                        DotMatrixText(
-                            showSecs ? hmsStr : hmStr,
-                            dotSize: timeDot,
-                            dotSpacing: timeGap,
-                            activeColor: activeCol,
-                            accentPunctuationColor: punctCol,
-                            glowColor: glowCol,
-                            glowIntensity: theme.dotGlowIntensity,
-                            inactiveOpacity: theme.style == .dotMatrixPure ? 0.11 : 0.07,
-                            enabled: theme.useDotMatrixDigits
-                        )
-                        .fixedSize()
-                        .frame(width: halfW, alignment: .leading)
+                        if showSecs {
+                            let fitFont = max(16, min((halfW * 0.96) / 5.60, 32))
+                            KIWIDotMatrixClockHMText(
+                                timeText: hmsStr,
+                                fontSize: fitFont,
+                                activeColor: activeCol,
+                                accentPunctuationColor: punctCol,
+                                glowColor: glowCol,
+                                glowIntensity: theme.resolvedGlowMultiplier,
+                                useDotMatrixDigits: theme.useDotMatrixDigits,
+                                alignment: .leading
+                            )
+                            .frame(width: halfW, height: KIWIDesignTokens.stdMatrixHeight, alignment: .leading)
+                        } else {
+                            let fitFont = max(22, min((halfW * 0.94) / 3.564, (KIWIDesignTokens.stdMatrixHeight * 1.02) / 0.862, 42))
+                            KIWIDotMatrixClockHMText(
+                                timeText: hmStr,
+                                fontSize: fitFont,
+                                activeColor: activeCol,
+                                accentPunctuationColor: punctCol,
+                                glowColor: glowCol,
+                                glowIntensity: theme.resolvedGlowMultiplier,
+                                useDotMatrixDigits: theme.useDotMatrixDigits,
+                                alignment: .leading
+                            )
+                            .frame(width: halfW, height: KIWIDesignTokens.stdMatrixHeight, alignment: .leading)
+                        }
                         #endif
 
                         if theme.style == .materialYou {
@@ -1018,7 +1409,7 @@ public struct ClockMatrixContentView: View {
                                 dotSpacing: KIWIDesignTokens.stdDotGap,
                                 activeColor: activeCol,
                                 glowColor: glowCol,
-                                glowIntensity: theme.dotGlowIntensity,
+                                glowIntensity: theme.resolvedGlowMultiplier,
                                 inactiveOpacity: theme.style == .dotMatrixPure ? 0.20 : 0.14
                             )
                             .frame(width: rightW, alignment: .leading)
@@ -1031,7 +1422,7 @@ public struct ClockMatrixContentView: View {
     }
 }
 
-// MARK: - 3C. Pure Minimalist Time-Only Widget (Unified 5×7 Luminous Phosphor Dot-Matrix Style + True Live Seconds!)
+// MARK: - 3C. Pure Minimalist Time-Only Widget (Razor-Sharp KIWIDotMatrix.ttf Vector + True Live Seconds!)
 
 public struct PureTimeMatrixContentView: View {
     public var theme: KIWIThemeConfiguration
@@ -1051,7 +1442,6 @@ public struct PureTimeMatrixContentView: View {
         let activeCol = theme.resolvedDotColor
         let punctCol = theme.resolvedPunctuationColor
         let glowCol = theme.resolvedDotGlowColor
-        let inactiveOp: Double = theme.style == .dotMatrixPure ? 0.12 : 0.075
 
         GeometryReader { geo in
             let isCompact = (geo.size.width < 180)
@@ -1066,57 +1456,62 @@ public struct PureTimeMatrixContentView: View {
                     fontSize: fitFont,
                     activeColor: activeCol,
                     glowColor: glowCol,
-                    glowIntensity: theme.dotGlowIntensity,
+                    glowIntensity: theme.resolvedGlowMultiplier,
                     useDotMatrixDigits: theme.useDotMatrixDigits,
                     alignment: .center
                 )
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             } else {
-                let dotByW = (geo.size.width * (isCompact ? 0.90 : 0.84)) / 34.48
-                let dotByH = (geo.size.height * 0.63) / 9.16
-                let dot = max(2.5, min(dotByW, dotByH, isCompact ? 3.5 : 5.6))
-                let gap = dot * 0.36
+                let fontByW = (geo.size.width * (isCompact ? 0.92 : 0.86)) / 3.564
+                let fontByH = (geo.size.height * 0.64) / 0.862
+                let fitFont = max(20, min(fontByW, fontByH, isCompact ? 38 : 66))
 
-                DotMatrixText(
-                    hmStr,
-                    dotSize: dot,
-                    dotSpacing: gap,
+                KIWIDotMatrixClockHMText(
+                    timeText: hmStr,
+                    fontSize: fitFont,
                     activeColor: activeCol,
                     accentPunctuationColor: punctCol,
                     glowColor: glowCol,
-                    glowIntensity: theme.dotGlowIntensity,
-                    inactiveOpacity: inactiveOp,
-                    enabled: theme.useDotMatrixDigits,
-                    glow: true
+                    glowIntensity: theme.resolvedGlowMultiplier,
+                    useDotMatrixDigits: theme.useDotMatrixDigits,
+                    alignment: .center
                 )
-                .fixedSize()
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             }
             #else
-            let targetStr = showSecs ? hmsStr : hmStr
-            let widthDivisor: CGFloat = showSecs ? 55.2 : 34.48
-            let maxDot: CGFloat = isCompact ? (showSecs ? 2.4 : 3.5) : (showSecs ? 4.2 : 5.6)
-            let widthRatio: CGFloat = isCompact ? 0.93 : 0.88
-            let heightRatio: CGFloat = isCompact ? 0.62 : 0.64
-            let dotByW = (geo.size.width * widthRatio) / widthDivisor
-            let dotByH = (geo.size.height * heightRatio) / 9.16
-            let dot = max(1.85, min(dotByW, dotByH, maxDot))
-            let gap = dot * 0.36
+            if showSecs {
+                let fontByW = (geo.size.width * (isCompact ? 0.94 : 0.88)) / 5.60
+                let fontByH = (geo.size.height * 0.62) / 0.862
+                let fitFont = max(14, min(fontByW, fontByH, isCompact ? 24 : 46))
 
-            DotMatrixText(
-                targetStr,
-                dotSize: dot,
-                dotSpacing: gap,
-                activeColor: activeCol,
-                accentPunctuationColor: punctCol,
-                glowColor: glowCol,
-                glowIntensity: theme.dotGlowIntensity,
-                inactiveOpacity: inactiveOp,
-                enabled: theme.useDotMatrixDigits,
-                glow: true
-            )
-            .fixedSize()
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                KIWIDotMatrixClockHMText(
+                    timeText: hmsStr,
+                    fontSize: fitFont,
+                    activeColor: activeCol,
+                    accentPunctuationColor: punctCol,
+                    glowColor: glowCol,
+                    glowIntensity: theme.resolvedGlowMultiplier,
+                    useDotMatrixDigits: theme.useDotMatrixDigits,
+                    alignment: .center
+                )
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+            } else {
+                let fontByW = (geo.size.width * (isCompact ? 0.92 : 0.86)) / 3.564
+                let fontByH = (geo.size.height * 0.64) / 0.862
+                let fitFont = max(20, min(fontByW, fontByH, isCompact ? 38 : 66))
+
+                KIWIDotMatrixClockHMText(
+                    timeText: hmStr,
+                    fontSize: fitFont,
+                    activeColor: activeCol,
+                    accentPunctuationColor: punctCol,
+                    glowColor: glowCol,
+                    glowIntensity: theme.resolvedGlowMultiplier,
+                    useDotMatrixDigits: theme.useDotMatrixDigits,
+                    alignment: .center
+                )
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+            }
             #endif
         }
     }
@@ -1204,7 +1599,7 @@ public struct DotTextMatrixContentView: View {
                             activeColor: activeCol,
                             accentPunctuationColor: punctCol,
                             glowColor: glowCol,
-                            glowIntensity: theme.dotGlowIntensity,
+                            glowIntensity: theme.resolvedGlowMultiplier,
                             inactiveOpacity: inactiveOp,
                             enabled: theme.useDotMatrixDigits,
                             glow: true
@@ -1221,6 +1616,9 @@ public struct DotTextMatrixContentView: View {
 // MARK: - 3E. Minimal Battery Widget (Luminous Glowing Slab + 0/50/100 Scale + Remaining Hours)
 
 public struct MinimalBatteryContentView: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var telemetry: TelemetrySnapshot
     public var theme: KIWIThemeConfiguration
     public var size: KIWICardSize
@@ -1233,7 +1631,9 @@ public struct MinimalBatteryContentView: View {
 
     private var slabColor: Color {
         switch theme.dotColor {
-        case .auto, .pureWhite:
+        case .auto:
+            return theme.style == .materialYou ? theme.accent.primaryColor : .white
+        case .pureWhite:
             return .white
         default:
             return theme.resolvedDotColor
@@ -1242,7 +1642,9 @@ public struct MinimalBatteryContentView: View {
 
     private var haloColor: Color {
         switch theme.dotColor {
-        case .auto, .pureWhite:
+        case .auto:
+            return theme.style == .materialYou ? theme.accent.primaryColor : .white
+        case .pureWhite:
             return .white
         default:
             return theme.resolvedDotGlowColor
@@ -1276,37 +1678,63 @@ public struct MinimalBatteryContentView: View {
         let isSmall = (size == .small)
         let barHeight: CGFloat = isSmall ? 35 : 40
         let barRadius: CGFloat = isSmall ? 10.5 : 12.0
-        let glowStrength = max(0.45, theme.dotGlowIntensity)
+        let glowStrength = max(0.55, theme.resolvedGlowMultiplier)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText
+        let statusCol = telemetry.isCharging ? primaryTextCol.opacity(0.88) : theme.resolvedWidgetSecondaryText
+        let scaleCol = theme.resolvedWidgetMutedText
+        let boltCol = telemetry.isCharging ? slabColor.opacity(0.95) : theme.resolvedWidgetMutedText
+        let textGlow: Color? = theme.hasCustomChromaticDotColor
+            ? haloColor.opacity(0.30 * theme.dotGlowIntensity)
+            : nil
 
         VStack(alignment: .leading, spacing: 0) {
             // Top-Left Status & Remaining Hours Block
             VStack(alignment: .leading, spacing: isSmall ? 3.5 : 4.5) {
                 HStack(alignment: .center, spacing: 4.5) {
+                    #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+                    if widgetRenderingMode != .fullColor,
+                       let symImg = KIWIWidgetBitmapRenderer.renderSymbol(
+                           systemName: telemetry.isCharging ? "bolt.fill" : "bolt.slash",
+                           pointSize: isSmall ? 11 : 12,
+                           weight: .medium,
+                           color: boltCol
+                       ) {
+                        Image(uiImage: symImg)
+                            .widgetAccentedRenderingMode(.fullColor)
+                    } else {
+                        Image(systemName: telemetry.isCharging ? "bolt.fill" : "bolt.slash")
+                            .font(.system(size: isSmall ? 11 : 12, weight: .medium))
+                            .foregroundStyle(boltCol)
+                    }
+                    #else
                     Image(systemName: telemetry.isCharging ? "bolt.fill" : "bolt.slash")
                         .font(.system(size: isSmall ? 11 : 12, weight: .medium))
-                        .foregroundStyle(
-                            telemetry.isCharging
-                                ? slabColor.opacity(0.92)
-                                : Color.white.opacity(0.44)
-                        )
+                        .foregroundStyle(boltCol)
+                    #endif
 
-                    Text(statusHeadline(pct: pct))
-                        .font(.system(size: isSmall ? 12 : 13, weight: .medium))
-                        .foregroundStyle(
-                            telemetry.isCharging
-                                ? Color.white.opacity(0.82)
-                                : Color.white.opacity(0.46)
-                        )
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    KIWIWidgetTintedText(
+                        statusHeadline(pct: pct),
+                        size: isSmall ? 12 : 13,
+                        weight: .medium,
+                        design: .default,
+                        color: statusCol,
+                        minimumScaleFactor: 0.75,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
                 }
 
-                Text(subtitleReadout(clamped: clamped, pct: pct))
-                    .font(.system(size: isSmall ? 13 : 14.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.95))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                KIWIWidgetTintedText(
+                    subtitleReadout(clamped: clamped, pct: pct),
+                    size: isSmall ? 13 : 14.5,
+                    weight: .medium,
+                    design: .default,
+                    color: primaryTextCol.opacity(0.95),
+                    glowColor: textGlow,
+                    glowRadius: textGlow == nil ? 0 : 2.8,
+                    monospacedDigits: true,
+                    minimumScaleFactor: 0.72,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
             }
 
             Spacer(minLength: isSmall ? 8 : 10)
@@ -1314,22 +1742,17 @@ public struct MinimalBatteryContentView: View {
             // Bottom Scale (0 / 50 / 100) + Luminous Glowing Slab Bar
             VStack(alignment: .leading, spacing: isSmall ? 5.5 : 6.5) {
                 HStack(spacing: 0) {
-                    Text("0")
-                        .lineLimit(1)
+                    KIWIWidgetTintedText("0", size: isSmall ? 10 : 10.5, weight: .medium, design: .monospaced, color: scaleCol, preserveColorInClearMode: theme.hasCustomChromaticDotColor)
                         .fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 4)
-                    Text("100")
-                        .lineLimit(1)
+                    KIWIWidgetTintedText("100", size: isSmall ? 10 : 10.5, weight: .medium, design: .monospaced, color: scaleCol, preserveColorInClearMode: theme.hasCustomChromaticDotColor)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .overlay {
-                    Text("50")
-                        .lineLimit(1)
+                    KIWIWidgetTintedText("50", size: isSmall ? 10 : 10.5, weight: .medium, design: .monospaced, color: scaleCol, preserveColorInClearMode: theme.hasCustomChromaticDotColor)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .font(.system(size: isSmall ? 10 : 10.5, weight: .medium, design: .monospaced))
                 .scaleEffect(x: 0.90, y: 1.04, anchor: .center)
-                .foregroundStyle(Color.white.opacity(0.34))
 
                 GeometryReader { geo in
                     let trackW = max(24, geo.size.width)
@@ -1337,40 +1760,113 @@ public struct MinimalBatteryContentView: View {
                         ? 0
                         : min(trackW, max(barRadius * 1.45, trackW * clamped))
 
-                    ZStack(alignment: .leading) {
-                        // Unfilled 0..100 dark translucent track
-                        RoundedRectangle(cornerRadius: barRadius, style: .continuous)
-                            .fill(Color.white.opacity(0.11))
-                            .frame(width: trackW, height: barHeight)
+                    if theme.style == .dotMatrixPure {
+                        FullSpanWeeklyDotMatrix(
+                            remainingFraction: clamped,
+                            dotSize: isSmall ? 3.2 : 3.8,
+                            dotSpacing: isSmall ? 1.4 : 1.6,
+                            activeColor: slabColor,
+                            glowColor: haloColor,
+                            glowIntensity: glowStrength,
+                            inactiveOpacity: 0.18
+                        )
+                        .frame(width: trackW, height: barHeight, alignment: .center)
+                    } else {
+                        let effectiveBarRadius: CGFloat = theme.style == .materialYou ? (barHeight * 0.5) : barRadius
+                        let trackFill: Color = theme.style == .materialYou
+                            ? theme.resolvedMD3Secondary.opacity(0.92)
+                            : Color.white.opacity(0.11)
 
-                        if activeW > 0 {
-                            // Soft wide outer phosphor/milk bloom radiating around the active bar
-                            RoundedRectangle(cornerRadius: barRadius + 2, style: .continuous)
-                                .fill(haloColor.opacity(0.46 * glowStrength))
-                                .frame(width: activeW, height: barHeight)
-                                .blur(radius: isSmall ? 11 : 13)
-
-                            // Tight inner halo for smooth optical falloff
-                            RoundedRectangle(cornerRadius: barRadius + 1, style: .continuous)
-                                .fill(haloColor.opacity(0.32 * glowStrength))
-                                .frame(width: activeW, height: barHeight)
-                                .blur(radius: 4.5)
-
-                            // Crisp luminous solid foreground slab
-                            RoundedRectangle(cornerRadius: barRadius, style: .continuous)
-                                .fill(slabColor)
-                                .frame(width: activeW, height: barHeight)
-                        }
-
-                        // Center 50% vertical hairline marker inside the bar
-                        Capsule()
-                            .fill(
-                                clamped >= 0.51
-                                    ? Color.black.opacity(0.12)
-                                    : Color.white.opacity(0.15)
+                        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+                        if widgetRenderingMode != .fullColor {
+                            let rendered = KIWIWidgetBitmapRenderer.renderBatterySlab(
+                                trackW: trackW,
+                                barHeight: barHeight,
+                                barRadius: effectiveBarRadius,
+                                clamped: clamped,
+                                slabColor: slabColor,
+                                haloColor: haloColor,
+                                trackColor: trackFill,
+                                glowStrength: glowStrength
                             )
-                            .frame(width: 1.5, height: barHeight * 0.64)
-                            .position(x: trackW * 0.5, y: barHeight * 0.5)
+                            Image(uiImage: rendered.image)
+                                .resizable()
+                                .interpolation(.high)
+                                .widgetAccentedRenderingMode(.fullColor)
+                                .frame(width: trackW + rendered.pad * 2, height: barHeight + rendered.pad * 2)
+                                .padding(-rendered.pad)
+                        } else {
+                            ZStack(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: effectiveBarRadius, style: .continuous)
+                                    .fill(trackFill)
+                                    .frame(width: trackW, height: barHeight)
+
+                                if activeW > 0 {
+                                    RoundedRectangle(cornerRadius: effectiveBarRadius, style: .continuous)
+                                        .fill(slabColor)
+                                        .frame(width: activeW, height: barHeight)
+                                        .shadow(
+                                            color: haloColor.opacity(0.42 * glowStrength),
+                                            radius: isSmall ? 8 : 10,
+                                            x: 0,
+                                            y: 0
+                                        )
+                                        .shadow(
+                                            color: haloColor.opacity(0.24 * glowStrength),
+                                            radius: 3,
+                                            x: 0,
+                                            y: 0
+                                        )
+                                }
+
+                                Capsule()
+                                    .fill(
+                                        clamped >= 0.51
+                                            ? Color.black.opacity(0.14)
+                                            : Color.white.opacity(0.18)
+                                    )
+                                    .frame(width: 1.5, height: barHeight * 0.64)
+                                    .position(x: trackW * 0.5, y: barHeight * 0.5)
+                            }
+                        }
+                        #else
+                        ZStack(alignment: .leading) {
+                            // Unfilled 0..100 dark translucent or MD3 tonal track
+                            RoundedRectangle(cornerRadius: effectiveBarRadius, style: .continuous)
+                                .fill(trackFill)
+                                .frame(width: trackW, height: barHeight)
+
+                            if activeW > 0 {
+                                // Crisp luminous solid foreground slab with GPU-fast analytical optical bloom
+                                // (replaces two expensive Gaussian `.blur()` offscreen passes for 120fps scrolling!)
+                                RoundedRectangle(cornerRadius: effectiveBarRadius, style: .continuous)
+                                    .fill(slabColor)
+                                    .frame(width: activeW, height: barHeight)
+                                    .shadow(
+                                        color: haloColor.opacity(0.42 * glowStrength),
+                                        radius: isSmall ? 8 : 10,
+                                        x: 0,
+                                        y: 0
+                                    )
+                                    .shadow(
+                                        color: haloColor.opacity(0.24 * glowStrength),
+                                        radius: 3,
+                                        x: 0,
+                                        y: 0
+                                    )
+                            }
+
+                            // Center 50% vertical hairline marker inside the bar
+                            Capsule()
+                                .fill(
+                                    clamped >= 0.51
+                                        ? Color.black.opacity(0.14)
+                                        : Color.white.opacity(0.18)
+                                )
+                                .frame(width: 1.5, height: barHeight * 0.64)
+                                .position(x: trackW * 0.5, y: barHeight * 0.5)
+                        }
+                        #endif
                     }
                 }
                 .frame(height: barHeight)
@@ -1404,6 +1900,15 @@ public struct WorkTimerContentView: View {
         let activeCol = theme.resolvedDotColor
         let punctCol = theme.resolvedPunctuationColor
         let glowCol = theme.resolvedDotGlowColor
+        let accentCol = theme.resolvedAccentColor
+        let glowStrength = theme.resolvedGlowMultiplier
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let secondaryTextCol = theme.resolvedWidgetSecondaryText
+        let mutedTextCol = theme.resolvedWidgetMutedText
+        let textGlow: Color? = theme.hasCustomChromaticDotColor
+            ? glowCol.opacity(0.30 * theme.dotGlowIntensity)
+            : nil
+        let isPure = (theme.style == .dotMatrixPure)
         let isCounting = workTimer.isActivelyCounting(at: now)
         let isDone = workTimer.isFinished(at: now)
         let remFraction = workTimer.remainingFraction(at: now)
@@ -1412,15 +1917,25 @@ public struct WorkTimerContentView: View {
         case .small:
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .center, spacing: 5) {
-                    Circle()
-                        .fill(isCounting ? theme.accent.primaryColor : Color.white.opacity(0.35))
-                        .frame(width: 6, height: 6)
-                        .shadow(color: isCounting ? theme.accent.primaryColor.opacity(0.7) : .clear, radius: 3.5)
+                    KIWIWidgetStatusIndicator(
+                        isCapsule: theme.style == .materialYou,
+                        width: theme.style == .materialYou ? 9 : 6,
+                        height: theme.style == .materialYou ? 5 : 6,
+                        color: isCounting ? accentCol : accentCol.opacity(0.38),
+                        glowColor: isCounting ? accentCol.opacity(0.75) : nil,
+                        glowRadius: 3.5
+                    )
 
-                    Text(isCounting ? "工作中" : (isDone ? "已满 9H" : "工作 9H"))
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
+                    KIWIWidgetTintedText(
+                        isCounting ? "工作中" : (isDone ? "已满 \(workTimer.durationLabelShort)" : "工作 \(workTimer.durationLabelShort)"),
+                        size: isPure ? 11.5 : 12,
+                        weight: isPure ? .bold : .semibold,
+                        design: isPure ? .monospaced : .rounded,
+                        color: primaryTextCol,
+                        glowColor: textGlow,
+                        glowRadius: textGlow == nil ? 0 : 2.6,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
 
                     Spacer(minLength: 2)
 
@@ -1428,15 +1943,20 @@ public struct WorkTimerContentView: View {
                         Button(intent: ResetWorkTimerIntent()) {
                             Image(systemName: "arrow.counterclockwise")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.68))
+                                .foregroundStyle(secondaryTextCol)
                                 .padding(4.5)
                                 .background(Circle().fill(Color.white.opacity(0.10)))
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Text("9:00")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.48))
+                        KIWIWidgetTintedText(
+                            workTimer.initialFormattedHM,
+                            size: 10.5,
+                            weight: .semibold,
+                            design: .monospaced,
+                            color: mutedTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
                 }
 
@@ -1448,7 +1968,9 @@ public struct WorkTimerContentView: View {
                         .font(.system(size: 21, weight: .bold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(activeCol)
-                        .shadow(color: glowCol.opacity(0.45 * theme.dotGlowIntensity), radius: 6)
+                        .widgetAccentable(true)
+                        .shadow(color: glowCol.opacity(min(0.85, 0.62 * glowStrength)), radius: 2.2)
+                        .shadow(color: glowCol.opacity(min(0.76, 0.48 * glowStrength)), radius: 6.5)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     #else
@@ -1459,7 +1981,7 @@ public struct WorkTimerContentView: View {
                         activeColor: activeCol,
                         accentPunctuationColor: punctCol,
                         glowColor: glowCol,
-                        glowIntensity: theme.dotGlowIntensity,
+                        glowIntensity: glowStrength,
                         inactiveOpacity: 0.08,
                         enabled: theme.useDotMatrixDigits
                     )
@@ -1469,31 +1991,33 @@ public struct WorkTimerContentView: View {
                     Spacer(minLength: 0)
 
                     HStack(spacing: 6) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.12))
-                                Capsule()
-                                    .fill(theme.accent.primaryColor)
-                                    .frame(width: max(4, geo.size.width * remFraction))
-                            }
-                        }
-                        .frame(height: 4)
+                        KIWIWidgetCapsuleBar(
+                            fraction: remFraction,
+                            height: theme.style == .materialYou ? 5.5 : 4,
+                            activeColor: accentCol,
+                            trackColor: theme.style == .materialYou ? theme.resolvedMD3Secondary : Color.white.opacity(0.12)
+                        )
 
                         if let endStr = workTimer.endClockText {
-                            Text(endStr)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.62))
+                            KIWIWidgetTintedText(
+                                endStr,
+                                size: 9.5,
+                                weight: .semibold,
+                                design: .monospaced,
+                                color: secondaryTextCol,
+                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                            )
                         }
                     }
                 } else {
                     DotMatrixText(
-                        isDone ? "00:00" : "09:00",
+                        isDone ? "00:00" : workTimer.initialFormattedHM,
                         dotSize: 2.85,
                         dotSpacing: 1.0,
                         activeColor: activeCol.opacity(isDone ? 0.95 : 0.78),
                         accentPunctuationColor: punctCol,
                         glowColor: glowCol,
-                        glowIntensity: theme.dotGlowIntensity * 0.75,
+                        glowIntensity: glowStrength * 0.80,
                         inactiveOpacity: 0.07,
                         enabled: theme.useDotMatrixDigits
                     )
@@ -1505,14 +2029,14 @@ public struct WorkTimerContentView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 9.5, weight: .bold))
-                            Text(isDone ? "再来 9H" : "点击开始 9H")
+                            Text(isDone ? "再来 \(workTimer.durationLabelShort)" : "点击开始 \(workTimer.durationLabelShort)")
                                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(.black.opacity(0.9))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5.5)
-                        .background(Capsule().fill(theme.accent.primaryColor))
+                        .background(Capsule().fill(accentCol))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1521,47 +2045,70 @@ public struct WorkTimerContentView: View {
         default:
             VStack(alignment: .leading, spacing: 13) {
                 HStack(alignment: .center, spacing: 7) {
-                    Circle()
-                        .fill(isCounting ? theme.accent.primaryColor : Color.white.opacity(0.35))
-                        .frame(width: 6, height: 6)
-                        .shadow(color: isCounting ? theme.accent.primaryColor.opacity(0.7) : .clear, radius: 4)
+                    KIWIWidgetStatusIndicator(
+                        isCapsule: theme.style == .materialYou,
+                        width: theme.style == .materialYou ? 10 : 6,
+                        height: theme.style == .materialYou ? 5 : 6,
+                        color: isCounting ? accentCol : accentCol.opacity(0.38),
+                        glowColor: isCounting ? accentCol.opacity(0.75) : nil,
+                        glowRadius: 4
+                    )
 
-                    Text(isCounting ? "工作倒计时" : (isDone ? "已满 9H" : "工作倒计时 · 9H"))
-                        .font(KIWIDesignTokens.cardTitleFont)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .layoutPriority(1)
+                    KIWIWidgetTintedText(
+                        isCounting ? "工作倒计时" : (isDone ? "已满 \(workTimer.durationLabelShort)" : "工作倒计时 · \(workTimer.durationLabelShort)"),
+                        size: isPure ? 12.5 : 13,
+                        weight: isPure ? .bold : .semibold,
+                        design: isPure ? .monospaced : .rounded,
+                        color: primaryTextCol,
+                        glowColor: textGlow,
+                        glowRadius: textGlow == nil ? 0 : 2.8,
+                        minimumScaleFactor: 0.76,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                    .layoutPriority(1)
 
                     Spacer(minLength: 4)
 
                     if isCounting {
                         if let endStr = workTimer.endClockText {
-                            Text("下班 \(endStr)")
-                                .font(KIWIDesignTokens.cardTrailingValueFont)
-                                .foregroundStyle(theme.accent.primaryColor)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                            KIWIWidgetTintedText(
+                                "下班 \(endStr)",
+                                size: 12,
+                                weight: .semibold,
+                                design: .monospaced,
+                                color: accentCol,
+                                minimumScaleFactor: 0.75,
+                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                            )
                         }
                         Button(intent: ResetWorkTimerIntent()) {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.counterclockwise")
                                     .font(.system(size: 9.5, weight: .bold))
-                                Text("重置")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                    .lineLimit(1)
+                                KIWIWidgetTintedText(
+                                    "重置",
+                                    size: 10.5,
+                                    weight: .semibold,
+                                    design: .rounded,
+                                    color: primaryTextCol.opacity(0.82),
+                                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                                )
                             }
-                            .foregroundStyle(.white.opacity(0.78))
+                            .foregroundStyle(primaryTextCol.opacity(0.82))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Color.white.opacity(0.10)))
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Text("09:00:00")
-                            .font(KIWIDesignTokens.cardTrailingValueFont)
-                            .foregroundStyle(.white.opacity(0.48))
-                            .lineLimit(1)
+                        KIWIWidgetTintedText(
+                            workTimer.initialFormattedHMS,
+                            size: 12,
+                            weight: .semibold,
+                            design: .monospaced,
+                            color: mutedTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
                 }
 
@@ -1579,7 +2126,9 @@ public struct WorkTimerContentView: View {
                                 .font(.system(size: 24, weight: .bold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(activeCol)
-                                .shadow(color: glowCol.opacity(0.48 * theme.dotGlowIntensity), radius: 7)
+                                .widgetAccentable(true)
+                                .shadow(color: glowCol.opacity(min(0.86, 0.62 * glowStrength)), radius: 2.5)
+                                .shadow(color: glowCol.opacity(min(0.76, 0.48 * glowStrength)), radius: 7.5)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
                                 .frame(width: halfW - 6, alignment: .leading)
@@ -1592,7 +2141,7 @@ public struct WorkTimerContentView: View {
                                 activeColor: activeCol,
                                 accentPunctuationColor: punctCol,
                                 glowColor: glowCol,
-                                glowIntensity: theme.dotGlowIntensity,
+                                glowIntensity: glowStrength,
                                 inactiveOpacity: 0.08,
                                 enabled: theme.useDotMatrixDigits
                             )
@@ -1600,29 +2149,39 @@ public struct WorkTimerContentView: View {
                             .frame(width: halfW, alignment: .leading)
                             #endif
 
-                            FullSpanWeeklyDotMatrix(
-                                remainingFraction: remFraction,
-                                dotSize: KIWIDesignTokens.stdDotSize,
-                                dotSpacing: KIWIDesignTokens.stdDotGap,
-                                activeColor: activeCol,
-                                glowColor: glowCol,
-                                glowIntensity: theme.dotGlowIntensity,
-                                inactiveOpacity: theme.style == .dotMatrixPure ? 0.20 : 0.14
-                            )
-                            .frame(width: rightW, alignment: .leading)
+                            if theme.style == .materialYou {
+                                KIWIProgressBar(
+                                    progress: remFraction,
+                                    theme: theme,
+                                    tint: activeCol,
+                                    height: 12
+                                )
+                                .frame(width: rightW, alignment: .leading)
+                            } else {
+                                FullSpanWeeklyDotMatrix(
+                                    remainingFraction: remFraction,
+                                    dotSize: KIWIDesignTokens.stdDotSize,
+                                    dotSpacing: KIWIDesignTokens.stdDotGap,
+                                    activeColor: activeCol,
+                                    glowColor: glowCol,
+                                    glowIntensity: glowStrength,
+                                    inactiveOpacity: theme.style == .dotMatrixPure ? 0.20 : 0.14
+                                )
+                                .frame(width: rightW, alignment: .leading)
+                            }
                         }
                     }
                     .frame(height: KIWIDesignTokens.stdMatrixHeight)
                 } else {
                     HStack(alignment: .center, spacing: 14) {
                         DotMatrixText(
-                            isDone ? "00:00" : "09:00",
+                            isDone ? "00:00" : workTimer.initialFormattedHM,
                             dotSize: KIWIDesignTokens.stdDotSize,
                             dotSpacing: KIWIDesignTokens.stdDotGap,
                             activeColor: activeCol.opacity(0.84),
                             accentPunctuationColor: punctCol,
                             glowColor: glowCol,
-                            glowIntensity: theme.dotGlowIntensity * 0.8,
+                            glowIntensity: glowStrength * 0.85,
                             inactiveOpacity: 0.08,
                             enabled: theme.useDotMatrixDigits
                         )
@@ -1634,7 +2193,7 @@ public struct WorkTimerContentView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "play.fill")
                                     .font(.system(size: 11, weight: .bold))
-                                Text(isDone ? "重新开始 9 小时" : "点击开始 9 小时")
+                                Text(isDone ? "重新开始 \(workTimer.durationLabelCN)" : "点击开始 \(workTimer.durationLabelCN)")
                                     .font(.system(size: 13, weight: .bold, design: .rounded))
                                     .lineLimit(1)
                             }
@@ -1643,8 +2202,8 @@ public struct WorkTimerContentView: View {
                             .padding(.vertical, 9)
                             .background(
                                 Capsule()
-                                    .fill(theme.accent.primaryColor)
-                                    .shadow(color: theme.accent.primaryColor.opacity(0.45), radius: 8)
+                                    .fill(accentCol)
+                                    .shadow(color: accentCol.opacity(0.45), radius: 8)
                             )
                         }
                         .buttonStyle(.plain)
@@ -1674,28 +2233,34 @@ public struct WeatherMatrixContentView: View {
         let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
         let activeCol = theme.resolvedDotColor
         let glowCol = theme.resolvedDotGlowColor
-        let titleFont: Font = theme.style == .dotMatrixPure
-            ? .system(size: 12.5, weight: .bold, design: .monospaced)
-            : KIWIDesignTokens.cardTitleFont
+        let isPure = (theme.style == .dotMatrixPure)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let textGlow: Color? = theme.hasCustomChromaticDotColor
+            ? glowCol.opacity(0.30 * theme.dotGlowIntensity)
+            : nil
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 7) {
-                if theme.style == .materialYou {
-                    Capsule()
-                        .fill(theme.accent.primaryColor)
-                        .frame(width: 10, height: 5)
-                } else {
-                    Circle()
-                        .fill(theme.accent.primaryColor)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: theme.accent.primaryColor.opacity(0.70), radius: theme.style == .dotMatrixPure ? 2 : 4)
-                }
+                KIWIWidgetStatusIndicator(
+                    isCapsule: theme.style == .materialYou,
+                    width: theme.style == .materialYou ? 10 : 6,
+                    height: theme.style == .materialYou ? 5 : 6,
+                    color: theme.resolvedAccentColor,
+                    glowColor: theme.resolvedAccentColor.opacity(0.75),
+                    glowRadius: theme.style == .dotMatrixPure ? 2 : 4
+                )
 
-                Text(weather.cityName)
-                    .font(titleFont)
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                KIWIWidgetTintedText(
+                    weather.cityName,
+                    size: isPure ? 12.5 : 13,
+                    weight: isPure ? .bold : .semibold,
+                    design: isPure ? .monospaced : .rounded,
+                    color: primaryTextCol,
+                    glowColor: textGlow,
+                    glowRadius: textGlow == nil ? 0 : 2.8,
+                    minimumScaleFactor: 0.78,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
 
                 Spacer(minLength: 4)
 
@@ -1711,7 +2276,7 @@ public struct WeatherMatrixContentView: View {
                     dotSpacing: gap,
                     activeColor: weather.hasValidReading ? activeCol : activeCol.opacity(0.42),
                     glowColor: glowCol,
-                    glowIntensity: weather.hasValidReading ? theme.dotGlowIntensity : 0.15,
+                    glowIntensity: weather.hasValidReading ? theme.resolvedGlowMultiplier : 0.15,
                     inactiveOpacity: theme.style == .dotMatrixPure ? 0.11 : 0.075,
                     enabled: theme.useDotMatrixDigits
                 )
@@ -1721,7 +2286,8 @@ public struct WeatherMatrixContentView: View {
                     accentColor: glowCol,
                     primaryColor: activeCol,
                     dotSize: dot,
-                    dotSpacing: gap
+                    dotSpacing: gap,
+                    glowIntensity: theme.resolvedGlowMultiplier
                 )
             }
         }
@@ -1731,19 +2297,27 @@ public struct WeatherMatrixContentView: View {
     private var weatherRefreshPill: some View {
         let label = weather.hasValidReading ? weather.condition.labelCN : "离线"
         let pillFill: Color = theme.style == .materialYou
-            ? theme.accent.md3SecondaryContainer.opacity(0.90)
+            ? theme.resolvedMD3Secondary.opacity(0.90)
             : Color.white.opacity(0.08)
+        let labelCol = theme.style == .materialYou
+            ? theme.resolvedWidgetPrimaryText
+            : theme.resolvedWidgetSecondaryText
 
         #if KIWI_WIDGET_EXTENSION
         Button(intent: RefreshWeatherWidgetIntent()) {
             HStack(alignment: .center, spacing: 3.5) {
-                Text(label)
-                    .font(KIWIDesignTokens.cardTrailingLabelFont)
-                    .foregroundStyle(theme.style == .materialYou ? theme.accent.secondaryColor : .white.opacity(0.76))
-                    .fixedSize(horizontal: true, vertical: false)
+                KIWIWidgetTintedText(
+                    label,
+                    size: 12,
+                    weight: .medium,
+                    design: .rounded,
+                    color: labelCol,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+                .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(theme.accent.primaryColor.opacity(0.88))
+                    .foregroundStyle(theme.resolvedAccentColor.opacity(0.88))
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -1751,17 +2325,22 @@ public struct WeatherMatrixContentView: View {
         }
         .buttonStyle(.plain)
         #else
-        Text(label)
-            .font(KIWIDesignTokens.cardTrailingLabelFont)
-            .foregroundStyle(theme.style == .materialYou ? theme.accent.secondaryColor : .white.opacity(0.58))
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, theme.style == .materialYou ? 7 : 0)
-            .padding(.vertical, theme.style == .materialYou ? 2.5 : 0)
-            .background {
-                if theme.style == .materialYou {
-                    Capsule().fill(pillFill)
-                }
+        KIWIWidgetTintedText(
+            label,
+            size: 12,
+            weight: .medium,
+            design: .rounded,
+            color: labelCol,
+            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+        )
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, theme.style == .materialYou ? 7 : 0)
+        .padding(.vertical, theme.style == .materialYou ? 2.5 : 0)
+        .background {
+            if theme.style == .materialYou {
+                Capsule().fill(pillFill)
             }
+        }
         #endif
     }
 }
@@ -1842,7 +2421,7 @@ public struct CalendarMatrixContentView: View {
                 dotSpacing: gap,
                 activeColor: activeCol,
                 glowColor: glowCol,
-                glowIntensity: theme.dotGlowIntensity,
+                glowIntensity: theme.resolvedGlowMultiplier,
                 useDotMatrixDigits: theme.useDotMatrixDigits,
                 theme: theme
             )
@@ -1857,11 +2436,15 @@ public struct CalendarMatrixContentView: View {
                 HStack(alignment: .center, spacing: 5) {
                     Image(systemName: "checklist")
                         .font(.system(size: compact ? 8.5 : 10, weight: .semibold))
-                        .foregroundStyle(theme.accent.primaryColor.opacity(0.75))
-                    Text("今日暂无待办提醒")
-                        .font(.system(size: compact ? 9.5 : 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .lineLimit(1)
+                        .foregroundStyle(theme.resolvedAccentColor.opacity(0.80))
+                    KIWIWidgetTintedText(
+                        "今日暂无待办提醒",
+                        size: compact ? 9.5 : 11,
+                        weight: .medium,
+                        design: .default,
+                        color: theme.resolvedWidgetMutedText,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
                 }
             } else {
                 ForEach(items) { ev in
@@ -1874,48 +2457,83 @@ public struct CalendarMatrixContentView: View {
     }
 
     private func todoRowView(_ ev: CalendarEventSummary, compact: Bool) -> some View {
-        let dotColor = Color(kiwiHex: ev.colorHex)
+        let dotColor = theme.hasCustomChromaticDotColor ? theme.resolvedAccentColor : Color(kiwiHex: ev.colorHex)
         return HStack(alignment: .center, spacing: 5) {
             Image(systemName: (ev.isReminder || ev.isManualTodo) ? "circle" : "circle.fill")
                 .font(.system(size: compact ? 6.5 : 7.5, weight: .bold))
                 .foregroundStyle(dotColor)
 
-            Text(ev.timeText)
-                .font(.system(size: compact ? 9 : 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(dotColor.opacity(0.92))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+            KIWIWidgetTintedText(
+                ev.timeText,
+                size: compact ? 9 : 10.5,
+                weight: .semibold,
+                design: .monospaced,
+                color: dotColor.opacity(0.92),
+                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+            )
+            .fixedSize(horizontal: true, vertical: false)
 
-            Text(ev.title)
-                .font(.system(size: compact ? 10 : 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            KIWIWidgetTintedText(
+                ev.title,
+                size: compact ? 10 : 11.5,
+                weight: .medium,
+                design: .default,
+                color: theme.resolvedWidgetPrimaryText.opacity(0.90),
+                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+            )
         }
     }
 }
 
+#if canImport(UIKit)
+public enum KIWIFolderIconImageCache {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 96
+        return c
+    }()
+
+    public static func image(for appID: UUID, data: Data) -> UIImage? {
+        let prefixByte = data.first ?? 0
+        let suffixByte = data.last ?? 0
+        let key = "\(appID.uuidString)-\(data.count)-\(prefixByte)-\(suffixByte)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        guard let decoded = UIImage(data: data) else { return nil }
+        cache.setObject(decoded, forKey: key)
+        return decoded
+    }
+}
+#endif
+
 // MARK: - 6. Independently Customizable Large Folder Widget (Adaptive Container-Safe Grid!)
 
 public struct LargeFolderContentView: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var folder: LauncherFolder
     public var globalTheme: KIWIThemeConfiguration
     public var size: KIWICardSize
     public var fitContainer: Bool
     public var ignoreFolderStyleOverride: Bool
+    public var forceGlyphTint: Bool
 
     public init(
         folder: LauncherFolder,
         theme: KIWIThemeConfiguration,
         size: KIWICardSize,
         fitContainer: Bool = false,
-        ignoreFolderStyleOverride: Bool = false
+        ignoreFolderStyleOverride: Bool = false,
+        forceGlyphTint: Bool = false
     ) {
         self.folder = folder
         self.globalTheme = theme
         self.size = size
         self.fitContainer = fitContainer
         self.ignoreFolderStyleOverride = ignoreFolderStyleOverride
+        self.forceGlyphTint = forceGlyphTint
     }
 
     private var effectiveTheme: KIWIThemeConfiguration {
@@ -1981,12 +2599,15 @@ public struct LargeFolderContentView: View {
                                 VStack(spacing: showLabels ? 3 : 0) {
                                     appGlassSquircle(app: app, fTheme: fTheme, boxSize: boxSize)
                                     if showLabels {
-                                        Text(app.name)
-                                            .font(.system(size: boxSize < 36 ? 9.5 : 10.5, weight: .medium, design: .rounded))
-                                            .foregroundStyle(.white.opacity(0.82))
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.72)
-                                            .truncationMode(.tail)
+                                        KIWIWidgetTintedText(
+                                            app.name,
+                                            size: boxSize < 36 ? 9.5 : 10.5,
+                                            weight: .medium,
+                                            design: .rounded,
+                                            color: fTheme.resolvedWidgetPrimaryText.opacity(0.86),
+                                            minimumScaleFactor: 0.72,
+                                            preserveColorInClearMode: fTheme.hasCustomChromaticDotColor
+                                        )
                                     }
                                 }
                             }
@@ -2017,12 +2638,15 @@ public struct LargeFolderContentView: View {
                             VStack(spacing: 5) {
                                 appGlassSquircle(app: app, fTheme: fTheme, boxSize: defaultBox)
                                 if folder.showAppLabels && size != .small {
-                                    Text(app.name)
-                                        .font(KIWIDesignTokens.appLabelFont)
-                                        .foregroundStyle(.white.opacity(0.80))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.75)
-                                        .truncationMode(.tail)
+                                    KIWIWidgetTintedText(
+                                        app.name,
+                                        size: 11,
+                                        weight: .medium,
+                                        design: .rounded,
+                                        color: fTheme.resolvedWidgetPrimaryText.opacity(0.84),
+                                        minimumScaleFactor: 0.75,
+                                        preserveColorInClearMode: fTheme.hasCustomChromaticDotColor
+                                    )
                                 }
                             }
                         }
@@ -2038,25 +2662,25 @@ public struct LargeFolderContentView: View {
             ? CGFloat(folder.styleSettings.iconCornerRatio)
             : (fTheme.style == .materialYou ? 0.46 : (fTheme.style == .dotMatrixPure ? 0.22 : 0.28))
         let radius: CGFloat = boxSize * ratio
-        let glyphColor: Color = folder.styleSettings.coloredGlyphs
+        let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
             ? Color(kiwiHex: app.tintHex)
             : fTheme.resolvedDotColor
 
         let tileFill: Color = {
             switch fTheme.style {
             case .liquidGlass: return Color.white.opacity(0.065)
-            case .frostedBlur: return Color.white.opacity(0.17)
-            case .materialYou: return fTheme.accent.md3SecondaryContainer
-            case .dotMatrixPure: return Color(red: 0.095, green: 0.10, blue: 0.115)
+            case .frostedBlur: return Color.white.opacity(0.18)
+            case .materialYou: return fTheme.resolvedMD3Secondary
+            case .dotMatrixPure: return Color(red: 0.085, green: 0.090, blue: 0.105)
             }
         }()
 
         let tileStroke: Color = {
             switch fTheme.style {
             case .liquidGlass: return Color.white.opacity(0.45)
-            case .frostedBlur: return Color.white.opacity(0.42)
-            case .materialYou: return fTheme.accent.primaryColor.opacity(0.35)
-            case .dotMatrixPure: return Color.white.opacity(0.20)
+            case .frostedBlur: return Color.white.opacity(0.46)
+            case .materialYou: return fTheme.resolvedAccentColor.opacity(0.44)
+            case .dotMatrixPure: return Color.white.opacity(0.24)
             }
         }()
 
@@ -2088,7 +2712,19 @@ public struct LargeFolderContentView: View {
         glyphColor: Color
     ) -> some View {
         #if canImport(UIKit)
-        if let data = app.customIconData, let uiImg = UIImage(data: data) {
+        if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
+            #if KIWI_WIDGET_EXTENSION
+            Image(uiImage: uiImg)
+                .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
+                .scaledToFill()
+                .frame(width: boxSize, height: boxSize)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                )
+            #else
             Image(uiImage: uiImg)
                 .resizable()
                 .scaledToFill()
@@ -2098,11 +2734,30 @@ public struct LargeFolderContentView: View {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
                 )
+            #endif
         } else {
+            #if KIWI_WIDGET_EXTENSION
+            if widgetRenderingMode != .fullColor,
+               let symImg = KIWIWidgetBitmapRenderer.renderSymbol(
+                   systemName: app.symbolName,
+                   pointSize: boxSize * 0.38,
+                   weight: .medium,
+                   color: glyphColor
+               ) {
+                Image(uiImage: symImg)
+                    .widgetAccentedRenderingMode(.fullColor)
+            } else {
+                Image(systemName: app.symbolName)
+                    .font(.system(size: boxSize * 0.38, weight: .medium))
+                    .foregroundStyle(glyphColor)
+                    .shadow(color: glyphColor.opacity(0.28), radius: 4)
+            }
+            #else
             Image(systemName: app.symbolName)
                 .font(.system(size: boxSize * 0.38, weight: .medium))
                 .foregroundStyle(glyphColor)
                 .shadow(color: glyphColor.opacity(0.28), radius: 4)
+            #endif
         }
         #else
         Image(systemName: app.symbolName)

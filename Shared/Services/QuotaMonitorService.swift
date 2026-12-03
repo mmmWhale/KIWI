@@ -345,6 +345,76 @@ public enum QuotaMonitorService {
         return Date().timeIntervalSince1970 + leewaySeconds >= exp
     }
 
+    private struct RelayFetchKey: Hashable, Sendable {
+        let url: String
+        let e2eKey: String
+    }
+
+    /// Selects relay items strictly matching `targetPlatform`.
+    /// Single-item fallback is ONLY allowed when `allowUnrecognizedSingleFallback == true`,
+    /// `dto.accounts.count == 1`, AND that single entry's `platform` is NOT a recognized platform
+    /// (e.g. third-party custom JSON without a known platform tag).
+    /// Entries explicitly belonging to another recognized platform (such as `codex`) are NEVER assigned to `targetPlatform`.
+    private static func matchingRelayItems(
+        in dto: KIWIBridgeResponseDTO,
+        for targetPlatform: AIQuotaPlatform,
+        allowUnrecognizedSingleFallback: Bool
+    ) -> [KIWIBridgeResponseDTO.ItemDTO] {
+        let exact = dto.accounts.filter { resolvePlatform($0.platform) == targetPlatform }
+        if !exact.isEmpty {
+            return exact
+        }
+        if allowUnrecognizedSingleFallback,
+           dto.accounts.count == 1,
+           let single = dto.accounts.first,
+           resolvePlatform(single.platform) == nil {
+            return [single]
+        }
+        return []
+    }
+
+    /// Formats an honest diagnostic message when `dto` contains no valid quota for `targetPlatform`,
+    /// explicitly listing any other recognized platforms detected in the Gist / Relay payload.
+    private static func missingPlatformMessage(
+        in dto: KIWIBridgeResponseDTO,
+        target: AIQuotaPlatform,
+        isGist: Bool
+    ) -> String {
+        var seen = Set<AIQuotaPlatform>()
+        var otherNames: [String] = []
+        for item in dto.accounts {
+            if let detected = resolvePlatform(item.platform),
+               detected != target,
+               seen.insert(detected).inserted {
+                otherNames.append(detected.displayName)
+            }
+        }
+        if !otherNames.isEmpty {
+            let joined = otherNames.joined(separator: "、")
+            return isGist
+                ? "该 Gist 中暂无 \(target.displayName) 有效额度（仅检测到 \(joined)）"
+                : "该中继中暂无 \(target.displayName) 有效额度（仅检测到 \(joined)）"
+        }
+        return isGist
+            ? "该 Gist 中暂无 \(target.displayName) 有效额度"
+            : "中继连通正常，但返回中未包含 \(target.displayName)"
+    }
+
+    private static func markMissingPlatformError(
+        on acc: inout AIQuotaAccount,
+        in dto: KIWIBridgeResponseDTO,
+        now: Date,
+        isGist: Bool
+    ) {
+        acc.hasFiveHourData = false
+        acc.hasWeeklyData = false
+        acc.hasFiveHourReset = false
+        acc.hasWeeklyReset = false
+        acc.syncState = .error
+        acc.lastSyncedAt = now
+        acc.lastSyncMessage = missingPlatformMessage(in: dto, target: acc.platform, isGist: isGist)
+    }
+
     /// Refreshes all enabled accounts (plus optional `forceIncludePlatform` for standalone widgets)
     /// via Secure Remote Relay / LAN Bridge and per-platform real APIs.
     public static func refreshAccounts(
@@ -353,56 +423,67 @@ public enum QuotaMonitorService {
         forceIncludePlatform: AIQuotaPlatform? = nil,
         prefetchedRelay: Result<KIWIBridgeResponseDTO, RelayError>? = nil
     ) async -> [AIQuotaAccount] {
-        let knownKeys = existing.flatMap { [$0.id.uuidString, "custom." + $0.id.uuidString] }
+        let knownKeys = existing.flatMap {
+            [$0.id.uuidString, "custom." + $0.id.uuidString, "e2e." + $0.id.uuidString]
+        }
         KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
 
         var updated = rollExpiredWindows(accounts: existing)
         let now = Date()
 
         let trimmedBridge = bridgeURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let globalE2EKey = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         var handledByRelayIndices: Set<Int> = []
 
-        // Collect all distinct non-empty Gist / Relay URLs across global `quotaBridgeURL` and per-account `customRelayURL`
-        // so multiple same-platform accounts can each point to a different Gist without redundant fetches!
-        var distinctRelayURLs: [String] = []
+        // Collect all distinct (URL, effective E2E passphrase) pairs across global `quotaBridgeURL`
+        // and per-account `customRelayURL` so each independent Gist can use its own E2E key (falling back to global)!
+        var distinctFetchKeys: [RelayFetchKey] = []
+        let globalFetchKey = RelayFetchKey(url: trimmedBridge, e2eKey: globalE2EKey)
         if !trimmedBridge.isEmpty {
-            distinctRelayURLs.append(trimmedBridge)
+            distinctFetchKeys.append(globalFetchKey)
         }
         for acc in updated where acc.connectionMode == .lanBridge {
-            let eff = acc.effectiveRelayURL(globalBridgeURL: trimmedBridge)
-            if !eff.isEmpty && !distinctRelayURLs.contains(eff) {
-                distinctRelayURLs.append(eff)
+            let effURL = acc.effectiveRelayURL(globalBridgeURL: trimmedBridge)
+            guard !effURL.isEmpty else { continue }
+            let effE2E = KeychainVault.effectiveRelayE2EKey(for: acc.id)
+            let key = RelayFetchKey(url: effURL, e2eKey: effE2E)
+            if !distinctFetchKeys.contains(key) {
+                distinctFetchKeys.append(key)
             }
         }
 
-        var relayResultsByURL: [String: Result<KIWIBridgeResponseDTO, RelayError>] = [:]
-        if !distinctRelayURLs.isEmpty {
-            let fetchedPairs: [(String, Result<KIWIBridgeResponseDTO, RelayError>)] = await withTaskGroup(
-                of: (String, Result<KIWIBridgeResponseDTO, RelayError>).self
+        var relayResultsByKey: [RelayFetchKey: Result<KIWIBridgeResponseDTO, RelayError>] = [:]
+        if !distinctFetchKeys.isEmpty {
+            let fetchedPairs: [(RelayFetchKey, Result<KIWIBridgeResponseDTO, RelayError>)] = await withTaskGroup(
+                of: (RelayFetchKey, Result<KIWIBridgeResponseDTO, RelayError>).self
             ) { group in
-                for relayURL in distinctRelayURLs {
-                    if relayURL == trimmedBridge, let prefetchedRelay {
-                        relayResultsByURL[relayURL] = prefetchedRelay
+                for fetchKey in distinctFetchKeys {
+                    if fetchKey == globalFetchKey, let prefetchedRelay {
+                        relayResultsByKey[fetchKey] = prefetchedRelay
                     } else {
                         group.addTask {
-                            let res = await fetchSecureBridgeOrRelay(urlString: relayURL)
-                            return (relayURL, res)
+                            let res = await fetchSecureBridgeOrRelay(
+                                urlString: fetchKey.url,
+                                e2ePassphraseOverride: fetchKey.e2eKey
+                            )
+                            return (fetchKey, res)
                         }
                     }
                 }
-                var collected: [(String, Result<KIWIBridgeResponseDTO, RelayError>)] = []
+                var collected: [(RelayFetchKey, Result<KIWIBridgeResponseDTO, RelayError>)] = []
                 for await pair in group {
                     collected.append(pair)
                 }
                 return collected
             }
-            for (u, res) in fetchedPairs {
-                relayResultsByURL[u] = res
+            for (k, res) in fetchedPairs {
+                relayResultsByKey[k] = res
             }
         }
 
         // First, apply global relay auto-discovery for platforms not yet present in `updated`
-        if !trimmedBridge.isEmpty, case .success(let globalDTO) = relayResultsByURL[trimmedBridge] {
+        if !trimmedBridge.isEmpty, case .success(let globalDTO) = relayResultsByKey[globalFetchKey] {
             let isRemote = isNonLANAddress(trimmedBridge)
             let isGist = isGistAddress(trimmedBridge)
             for item in globalDTO.accounts {
@@ -427,7 +508,7 @@ public enum QuotaMonitorService {
             }
         }
 
-        // Next, apply each relay's response to every account bound to that relay URL (supporting multiple same-platform Gists!)
+        // Next, apply each relay's response strictly to matching-platform accounts (forbidding cross-platform mismatch!)
         var sameRelayOrdinalCounter: [String: Int] = [:]
         for idx in updated.indices where !handledByRelayIndices.contains(idx) {
             let acc = updated[idx]
@@ -439,18 +520,23 @@ public enum QuotaMonitorService {
             let effectiveURL = (mode == .lanBridge)
                 ? acc.effectiveRelayURL(globalBridgeURL: trimmedBridge)
                 : trimmedBridge
-            guard !effectiveURL.isEmpty, let relayResult = relayResultsByURL[effectiveURL] else { continue }
+            let effectiveE2E = (mode == .lanBridge)
+                ? KeychainVault.effectiveRelayE2EKey(for: acc.id)
+                : globalE2EKey
+            let fetchKey = RelayFetchKey(url: effectiveURL, e2eKey: effectiveE2E)
+            guard !effectiveURL.isEmpty, let relayResult = relayResultsByKey[fetchKey] else { continue }
 
             let isRemote = isNonLANAddress(effectiveURL)
             let isGist = isGistAddress(effectiveURL)
+            let hasDedicatedURL = !acc.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
             switch relayResult {
             case .success(let bridgeDTO):
-                let matchingItems = bridgeDTO.accounts.filter { resolvePlatform($0.platform) == acc.platform }
-                let fallbackSingle = (matchingItems.isEmpty && !acc.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && bridgeDTO.accounts.count == 1)
-                    ? bridgeDTO.accounts
-                    : []
-                let candidates = matchingItems.isEmpty ? fallbackSingle : matchingItems
+                let candidates = matchingRelayItems(
+                    in: bridgeDTO,
+                    for: acc.platform,
+                    allowUnrecognizedSingleFallback: hasDedicatedURL
+                )
 
                 if !candidates.isEmpty {
                     let ordKey = "\(effectiveURL)|\(acc.platform.rawValue)"
@@ -460,9 +546,7 @@ public enum QuotaMonitorService {
                     applyBridgeItem(chosen, rootSampledAt: bridgeDTO.sampledAt, to: &updated[idx], now: now, isRemote: isRemote, isGist: isGist)
                     handledByRelayIndices.insert(idx)
                 } else if mode == .lanBridge {
-                    updated[idx].syncState = .error
-                    updated[idx].lastSyncedAt = now
-                    updated[idx].lastSyncMessage = "中继连通正常，但返回中未包含 \(acc.platform.displayName)"
+                    markMissingPlatformError(on: &updated[idx], in: bridgeDTO, now: now, isGist: isGist)
                     handledByRelayIndices.insert(idx)
                 }
 
@@ -545,24 +629,30 @@ public enum QuotaMonitorService {
                 return (copy, elapsedMs(from: start))
             }
 
-            let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
+            let effectiveE2E = KeychainVault.effectiveRelayE2EKey(for: account.id)
+            let hasDedicatedURL = !account.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isGist = isGistAddress(trimmedBridge)
+            let relayResult = await fetchSecureBridgeOrRelay(
+                urlString: trimmedBridge,
+                e2ePassphraseOverride: effectiveE2E
+            )
             switch relayResult {
             case .success(let dto):
-                let matched = dto.accounts.first(where: { resolvePlatform($0.platform) == account.platform })
-                    ?? (!account.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && dto.accounts.count == 1 ? dto.accounts.first : nil)
-                if let matched {
+                if let matched = matchingRelayItems(
+                    in: dto,
+                    for: account.platform,
+                    allowUnrecognizedSingleFallback: hasDedicatedURL
+                ).first {
                     applyBridgeItem(
                         matched,
                         rootSampledAt: dto.sampledAt,
                         to: &copy,
                         now: Date(),
                         isRemote: isNonLANAddress(trimmedBridge),
-                        isGist: isGistAddress(trimmedBridge)
+                        isGist: isGist
                     )
                 } else {
-                    copy.syncState = .error
-                    copy.lastSyncedAt = Date()
-                    copy.lastSyncMessage = "中继连通正常，但返回中未包含 \(account.platform.displayName)"
+                    markMissingPlatformError(on: &copy, in: dto, now: Date(), isGist: isGist)
                 }
             case .failure(let err):
                 copy.syncState = .error
@@ -579,12 +669,18 @@ public enum QuotaMonitorService {
             }
             // If user pasted a GitHub Gist URL directly into Custom Endpoint, route through the live Gist reader!
             if isGistAddress(customEndpoint) {
-                let relayResult = await fetchSecureBridgeOrRelay(urlString: customEndpoint)
+                let effectiveE2E = KeychainVault.effectiveRelayE2EKey(for: account.id)
+                let relayResult = await fetchSecureBridgeOrRelay(
+                    urlString: customEndpoint,
+                    e2ePassphraseOverride: effectiveE2E
+                )
                 switch relayResult {
                 case .success(let dto):
-                    let matched = dto.accounts.first(where: { resolvePlatform($0.platform) == account.platform })
-                        ?? (dto.accounts.count == 1 ? dto.accounts.first : nil)
-                    if let matched {
+                    if let matched = matchingRelayItems(
+                        in: dto,
+                        for: account.platform,
+                        allowUnrecognizedSingleFallback: true
+                    ).first {
                         applyBridgeItem(
                             matched,
                             rootSampledAt: dto.sampledAt,
@@ -594,9 +690,7 @@ public enum QuotaMonitorService {
                             isGist: true
                         )
                     } else {
-                        copy.syncState = .error
-                        copy.lastSyncedAt = Date()
-                        copy.lastSyncMessage = "Gist 连通正常，但文件中未包含 \(account.platform.displayName)"
+                        markMissingPlatformError(on: &copy, in: dto, now: Date(), isGist: true)
                     }
                 case .failure(let err):
                     copy.syncState = .error
@@ -899,7 +993,10 @@ public enum QuotaMonitorService {
 
         case .antigravity:
             if !trimmedBridge.isEmpty {
-                let relayResult = await fetchSecureBridgeOrRelay(urlString: trimmedBridge)
+                let relayResult = await fetchSecureBridgeOrRelay(
+                    urlString: trimmedBridge,
+                    e2ePassphraseOverride: KeychainVault.effectiveRelayE2EKey(for: account.id)
+                )
                 if case .success(let dto) = relayResult,
                    let matched = dto.accounts.first(where: { resolvePlatform($0.platform) == .antigravity }) {
                     applyBridgeItem(
@@ -1059,18 +1156,54 @@ public enum QuotaMonitorService {
     }
 
     private static let gistMetaCachePrefix = "kiwi.gist.meta.v1."
+    private static let gistMetaMapKey = "kiwi.gist.meta.map.v1"
+    private static let gistMetaFileName = "kiwi_gist_meta_v1.json"
+    private static let gistMetaLock = NSLock()
+
+    private static var sharedGistMetaURL: URL? {
+        KIWIStore.sharedContainerURL?.appendingPathComponent(gistMetaFileName, isDirectory: false)
+    }
+
+    private static func loadAllGistMetaMapLocked() -> [String: [String: String]] {
+        if let fileURL = sharedGistMetaURL,
+           let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
+            return decoded
+        }
+        if let stdMap = UserDefaults.standard.dictionary(forKey: gistMetaMapKey) as? [String: [String: String]] {
+            return stdMap
+        }
+        return [:]
+    }
 
     private static func saveGistMeta(gistID: String, owner: String?, filename: String?) {
         var dict: [String: String] = [:]
         if let owner, !owner.isEmpty { dict["owner"] = owner }
         if let filename, !filename.isEmpty { dict["filename"] = filename }
         guard !dict.isEmpty else { return }
-        KIWIStore.sharedDefaults.set(dict, forKey: gistMetaCachePrefix + gistID)
+
+        gistMetaLock.lock()
+        defer { gistMetaLock.unlock() }
+        var map = loadAllGistMetaMapLocked()
+        map[gistID] = dict
+        if map.count > 32, let firstUnused = map.keys.first(where: { $0 != gistID }) {
+            map.removeValue(forKey: firstUnused)
+        }
+        if let fileURL = sharedGistMetaURL,
+           let encoded = try? JSONEncoder().encode(map) {
+            try? encoded.write(to: fileURL, options: .atomic)
+        }
+        UserDefaults.standard.set(map, forKey: gistMetaMapKey)
     }
 
     private static func loadGistMeta(gistID: String) -> (owner: String?, filename: String?) {
-        let dict = KIWIStore.sharedDefaults.dictionary(forKey: gistMetaCachePrefix + gistID) as? [String: String]
-        return (dict?["owner"], dict?["filename"])
+        gistMetaLock.lock()
+        let map = loadAllGistMetaMapLocked()
+        gistMetaLock.unlock()
+        if let dict = map[gistID] ?? (UserDefaults.standard.dictionary(forKey: gistMetaCachePrefix + gistID) as? [String: String]) {
+            return (dict["owner"], dict["filename"])
+        }
+        return (nil, nil)
     }
 
     private static func appendCacheBuster(to urlString: String) -> URL? {
@@ -1115,12 +1248,18 @@ public enum QuotaMonitorService {
         return true
     }
 
-    public static func fetchSecureBridgeOrRelay(urlString: String) async -> Result<KIWIBridgeResponseDTO, RelayError> {
+    public static func fetchSecureBridgeOrRelay(
+        urlString: String,
+        e2ePassphraseOverride: String? = nil
+    ) async -> Result<KIWIBridgeResponseDTO, RelayError> {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawRelayToken = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayTokenKey)
         let relayToken = sanitizeRelayToken(rawRelayToken)
-        let e2ePassphrase = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedOverrideE2E = e2ePassphraseOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let e2ePassphrase = !trimmedOverrideE2E.isEmpty
+            ? trimmedOverrideE2E
+            : KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Path 1: Zero-Port Private/Secret GitHub Gist Cloud Relay (ALL Gist URL formats, ALWAYS live HEAD, zero HTTP cache!)
         if let gistRef = extractGistReference(from: trimmed) {
@@ -1609,7 +1748,7 @@ public enum QuotaMonitorService {
                 let items = arr.compactMap { parseItem($0, nil) }
                 return items.isEmpty ? nil : KIWIBridgeResponseDTO(sampledAt: rootTs, accounts: items)
             }
-            if let single = parseItem(dict, "antigravity") {
+            if let single = parseItem(dict, "unknown") {
                 return KIWIBridgeResponseDTO(sampledAt: rootTs ?? single.sampledAt, accounts: [single])
             }
         } else if let arr = root as? [[String: Any]] {

@@ -3,180 +3,674 @@ import SwiftUI
 import WidgetKit
 #endif
 
-// MARK: - Widget Data Studio (Clock Seconds + Dot-Matrix Text + Minimal Battery + 9H Work Timer + Countdowns + Weather + Calendar)
+// MARK: - Dedicated Apple Clock-Inspired Countdown Card Manager (Adaptive Multi-Column on Unfolded iPhone Duo)
 
 struct CountdownAndToolsView: View {
     @EnvironmentObject private var store: KIWIStore
-    @State private var newEventTitle: String = ""
-    @State private var newEventDate: Date = Date().addingTimeInterval(86400 * 30)
-    @State private var newTodoTitle: String = ""
-    @State private var newTodoTimeLabel: String = "今日"
+    @Environment(\.kiwiIsWideCanvas) private var isWideCanvas
+    @Environment(\.kiwiContentWidth) private var contentWidth
 
-    // Weather City Search & Switching
-    @State private var citySearchQuery: String = ""
-    @State private var citySearchResults: [WeatherCityPreset] = []
-    @State private var isSearchingCity: Bool = false
-    @State private var isRefreshingWeather: Bool = false
-    @State private var weatherStatusMessage: String = ""
+    @State private var showCreateSheet: Bool = false
+    @State private var editingEvent: CountdownEvent? = nil
+    @State private var showWorkDurationSheet: Bool = false
+    @State private var showWorkWidgetPreview: Bool = false
 
-    private let dotTextPresets = ["KIWI", "FOCUS", "SHIP IT", "HELLO!", "COFFEE", "STAY COOL"]
+    private static let targetDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy.MM.dd HH:mm"
+        return df
+    }()
+
+    private static let startTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "HH:mm"
+        return df
+    }()
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("组件信息配置")
-                    .font(KIWIDesignTokens.pageTitleFont)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 18) {
+                headerBar
 
-                // 0. Live Pure Time & Clock Cards + Seconds Toggle
-                clockAndSecondsSection
+                // 1. Apple Clock-Style Custom-Duration Work Timer Section
+                if isWideCanvas {
+                    let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                    HStack(alignment: .top, spacing: 14) {
+                        workTimerClockHeroCard(showInlinePreviewToggle: false)
+                            .frame(width: colWidth, alignment: .top)
+                        workTimerSidePreviewCard
+                            .frame(width: colWidth, alignment: .top)
+                    }
+                } else {
+                    workTimerClockHeroCard(showInlinePreviewToggle: true)
+                }
 
-                // 1. 9-Hour Work Countdown Studio Card (Item 11)
-                workTimerStudioCard
+                // 2. Apple Clock-Style Countdown Event Cards (Auto 2+ Columns When Unfolded!)
+                countdownCardsSection
 
-                // 2. Custom Dot-Matrix Text Banner Studio Card (Item 4)
-                dotTextStudioCard
-
-                // 3. Minimal Battery & Hardware Telemetry Pair (Item 5 & 8)
-                batteryAndTelemetrySection
-
-                // 4. Weather City Selector + Arbitrary Region Search
-                weatherStudioCard
-
-                // 5. Countdowns Manager (Full Delete Support Even for Last Item! — Item 11)
-                countdownManagerCard
-
-                // 6. Calendar & System Reminders / Manual To-Do Sync
-                calendarTodoCard
-
-                Spacer(minLength: 24)
+                Spacer(minLength: 28)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .background(
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { KIWIKeyboard.dismiss() }
-            )
+            .padding(.top, 6)
         }
-        .kiwiDismissKeyboardOnTap()
         .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("收起键盘") {
-                    KIWIKeyboard.dismiss()
+            ToolbarItem(placement: .topBarLeading) {
+                KIWIDotMatrixTitle("倒计时", theme: store.theme)
+            }
+            .kiwiNoGlassPill()
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showCreateSheet = true
+                } label: {
+                    Image(systemName: "plus")
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(store.theme.accent.primaryColor)
+                .accessibilityLabel("新建倒计时")
+            }
+        }
+        .sheet(isPresented: $showCreateSheet) {
+            CountdownEditorSheet(existing: nil) { created in
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                    store.countdowns.insert(created, at: 0)
+                }
+                store.saveAndReloadWidgets()
+            }
+            .environmentObject(store)
+        }
+        .sheet(item: $editingEvent) { target in
+            CountdownEditorSheet(existing: target) { updated in
+                if let idx = store.countdowns.firstIndex(where: { $0.id == updated.id }) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        store.countdowns[idx] = updated
+                    }
+                    store.saveAndReloadWidgets()
+                }
+            }
+            .environmentObject(store)
+        }
+        .sheet(isPresented: $showWorkDurationSheet) {
+            WorkTimerDurationSheet(currentDuration: store.workTimer.durationSeconds) { newDuration in
+                applyCustomWorkDuration(newDuration)
             }
         }
     }
 
-    // MARK: - 0. Clock & Optional Seconds Display
+    // MARK: - Top Header Bar
 
-    private var clockAndSecondsSection: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                Toggle(isOn: Binding(
-                    get: { store.theme.showClockSeconds },
-                    set: { newVal in
-                        store.theme.showClockSeconds = newVal
-                        store.saveAndReloadWidgets()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("时间组件显示秒数 (HH:mm:ss)")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(.white)
-                        Text("支持极简纯时间与点阵时钟组件，也可长按桌面单个时钟组件独立开关")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.52))
-                    }
-                }
-                .tint(store.theme.accent.primaryColor)
-
-                TimelineView(.periodic(from: .now, by: store.theme.showClockSeconds ? 1.0 : 15.0)) { context in
-                    VStack(spacing: 12) {
-                        PureTimeMatrixContentView(theme: store.theme, size: .medium, now: context.date)
-                            .frame(height: 84)
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
-
-                        ClockMatrixContentView(theme: store.theme, size: .medium, now: context.date)
-                            .frame(height: 82)
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
-                    }
-                }
-            }
+    private var headerBar: some View {
+        let durationTag = store.workTimer.durationLabelShort
+        return HStack(spacing: 6) {
+            Text(store.workTimer.isActivelyCounting() ? "\(durationTag) 计时进行中" : "工作计时 \(durationTag) 待命")
+                .foregroundStyle(store.workTimer.isActivelyCounting() ? store.theme.resolvedAccentColor : .white.opacity(0.56))
+            Text("·")
+                .foregroundStyle(.white.opacity(0.32))
+            Text("\(store.countdowns.count) 张日程卡片")
+                .foregroundStyle(.white.opacity(0.56))
         }
+        .font(.system(size: 12, weight: .medium, design: .rounded))
     }
 
-    // MARK: - 1. 9-Hour Work Countdown Card (Supports Desktop Widget + Lock Screen Widget + Control Center Toggle)
+    // MARK: - 1. Apple Clock-Style Custom-Duration Work Timer Hero Card
 
-    private var workTimerStudioCard: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("工作倒计时组件 · 9 小时", systemImage: "briefcase.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
-                    if store.workTimer.isActivelyCounting() {
+    private func workTimerClockHeroCard(showInlinePreviewToggle: Bool) -> some View {
+        let accent = store.theme.resolvedAccentColor
+        let tickInterval: TimeInterval = store.workTimer.isActivelyCounting() ? 1.0 : 30.0
+
+        return TimelineView(.periodic(from: .now, by: tickInterval)) { context in
+            let now = context.date
+            let isCounting = store.workTimer.isActivelyCounting(at: now)
+            let isDone = store.workTimer.isFinished(at: now)
+            let remFraction = store.workTimer.remainingFraction(at: now)
+            let elapsedPct = Int(((1.0 - remFraction) * 100).rounded())
+            let durationShort = store.workTimer.durationLabelShort
+            let durationCN = store.workTimer.durationLabelCN
+            let readout = isCounting
+                ? store.workTimer.formattedHMS(at: now)
+                : (isDone ? "00:00:00" : store.workTimer.initialFormattedHMS)
+
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
+                VStack(alignment: .leading, spacing: 15) {
+                    // Card Header + Editable Duration Button
+                    HStack(alignment: .center, spacing: 8) {
+                        Circle()
+                            .fill(isCounting ? accent : (isDone ? Color.green : Color.white.opacity(0.32)))
+                            .frame(width: 7, height: 7)
+                            .shadow(color: isCounting ? accent.opacity(0.75) : .clear, radius: 4)
+
+                        Text("工作计时器 · \(durationCN)")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            showWorkDurationSheet = true
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("改时长")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.white.opacity(0.86))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(Color.white.opacity(0.11)))
+                        }
+                        .buttonStyle(.plain)
+
+                        if isCounting, let endClock = store.workTimer.endClockText {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "bell.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("下班 \(endClock)")
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            }
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(accent.opacity(0.14)))
+                        }
+                    }
+
+                    // Main Apple Clock-Style Timer Readout + Circular Dial
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(readout)
+                                .font(.system(size: 38, weight: .light, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(isCounting ? .white : .white.opacity(0.84))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.72)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    showWorkDurationSheet = true
+                                }
+
+                            if isCounting, let started = store.workTimer.startDate {
+                                Text("始于 \(Self.startTimeFormatter.string(from: started)) · 已过 \(elapsedPct)%")
+                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.56))
+                            } else if isDone {
+                                Text("本次 \(durationCN) 工作计时已完成")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.62))
+                            } else {
+                                Text("点击时间或右上角可自定义时长 · 同步桌面与锁屏")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.50))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                        }
+
+                        Spacer(minLength: 6)
+
+                        // Circular Remaining Progress Dial
+                        ZStack {
+                            Circle()
+                                .stroke(Color.white.opacity(0.11), lineWidth: 5.5)
+                            Circle()
+                                .trim(from: 0, to: CGFloat(isCounting ? remFraction : (isDone ? 0.0 : 1.0)))
+                                .stroke(
+                                    isCounting ? accent : (isDone ? Color.green : Color.white.opacity(0.32)),
+                                    style: StrokeStyle(lineWidth: 5.5, lineCap: .round)
+                                )
+                                .rotationEffect(.degrees(-90))
+
+                            VStack(spacing: 1) {
+                                Image(systemName: isDone ? "checkmark" : "briefcase.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(isCounting ? accent : .white.opacity(0.76))
+                                Text(isCounting ? "\(Int((remFraction * 100).rounded()))%" : (isDone ? "DONE" : durationShort))
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.86))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
+                        .frame(width: 68, height: 68)
+                    }
+
+                    // Apple Clock-Style Twin Action Pills
+                    HStack(spacing: 10) {
                         Button {
                             resetWorkTimerInApp()
                         } label: {
-                            Text("重置")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(Color.white.opacity(0.12)))
-                                .foregroundStyle(.white)
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("重置")
+                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10.5)
+                            .background(Capsule().fill(Color.white.opacity(isCounting || isDone ? 0.13 : 0.06)))
+                            .foregroundStyle(.white.opacity(isCounting || isDone ? 0.90 : 0.35))
                         }
                         .buttonStyle(.plain)
-                    } else {
+                        .disabled(!isCounting && !isDone)
+
                         Button {
-                            startNineHourWorkTimerInApp()
+                            startWorkTimerInApp()
                         } label: {
-                            Label("开始 9H", systemImage: "play.fill")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5.5)
-                                .background(Capsule().fill(store.theme.accent.primaryColor))
-                                .foregroundStyle(.black)
+                            HStack(spacing: 5) {
+                                Image(systemName: isCounting ? "arrow.clockwise" : "play.fill")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                Text(isCounting ? "重新开始 \(durationShort)" : (isDone ? "再来 \(durationCN)" : "开始 \(durationCN)"))
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10.5)
+                            .background(
+                                Capsule().fill(isCounting ? accent.opacity(0.24) : accent)
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(isCounting ? accent.opacity(0.75) : Color.clear, lineWidth: 1.0)
+                            )
+                            .foregroundStyle(isCounting ? accent : .black.opacity(0.92))
                         }
                         .buttonStyle(.plain)
                     }
-                }
 
-                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    if showInlinePreviewToggle {
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                showWorkWidgetPreview.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(showWorkWidgetPreview ? "收起桌面小组件样式预览" : "展开桌面小组件样式预览")
+                                    .font(.system(size: 11, weight: .medium))
+                                Image(systemName: showWorkWidgetPreview ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(.white.opacity(0.46))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .buttonStyle(.plain)
+
+                        if showWorkWidgetPreview {
+                            WorkTimerContentView(
+                                workTimer: store.workTimer,
+                                theme: store.theme,
+                                size: .medium,
+                                now: now
+                            )
+                            .frame(height: 82)
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.05)))
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Companion card shown beside the Work Timer Hero Card when unfolded on iPhone Duo (prevents single-card stretching!)
+    private var workTimerSidePreviewCard: some View {
+        let tickInterval: TimeInterval = store.workTimer.isActivelyCounting() ? 1.0 : 30.0
+        let quickPresets: [(String, TimeInterval)] = [
+            ("25m", 25 * 60),
+            ("1H", 3600),
+            ("4H", 4 * 3600),
+            ("8H", 8 * 3600),
+            ("8.5H", 8.5 * 3600),
+            ("9H", 9 * 3600),
+            ("10H", 10 * 3600)
+        ]
+
+        return TimelineView(.periodic(from: .now, by: tickInterval)) { context in
+            let now = context.date
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
+                VStack(alignment: .leading, spacing: 13) {
+                    HStack {
+                        Label("桌面小组件预览 & 快捷时长", systemImage: "rectangle.grid.2x2")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.92))
+                        Spacer()
+                        Button("自定义") {
+                            showWorkDurationSheet = true
+                        }
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(store.theme.resolvedAccentColor)
+                    }
+
                     WorkTimerContentView(
                         workTimer: store.workTimer,
                         theme: store.theme,
                         size: .medium,
-                        now: context.date
+                        now: now
                     )
-                    .frame(height: 84)
+                    .frame(height: 82)
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
-                }
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.05)))
 
-                Text("支持桌面交互小组件、锁屏小组件及 iOS 锁屏底部/控制中心快捷控件（添加「工作倒计时 9H」控件后点击即开始倒数 9 小时）。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.52))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(quickPresets, id: \.0) { label, secs in
+                                let active = abs(store.workTimer.durationSeconds - secs) < 30
+                                Button {
+                                    applyCustomWorkDuration(secs)
+                                } label: {
+                                    Text(label)
+                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6.5)
+                                        .background(Capsule().fill(active ? store.theme.resolvedAccentColor : Color.white.opacity(0.09)))
+                                        .foregroundStyle(active ? .black : .white)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    Text("锁屏添加「工作倒计时」小组件后仅展示下班时间，不占空间。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
             }
         }
     }
 
-    private func startNineHourWorkTimerInApp() {
+    // MARK: - 2. Apple Clock-Style Stacked / Multi-Column Countdown Event Cards
+
+    private var countdownCardsSection: some View {
+        let gridColumns: [GridItem] = isWideCanvas
+            ? [GridItem(.adaptive(minimum: 295, maximum: 480), spacing: 14, alignment: .top)]
+            : [GridItem(.flexible(), spacing: 12)]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("日程倒计时卡片")
+                    .font(KIWIDesignTokens.sectionTitleFont)
+                    .foregroundStyle(.white.opacity(0.92))
+                Spacer()
+                Text("槽位 #1–#6 对应桌面小组件序号")
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.46))
+            }
+            .padding(.horizontal, 2)
+
+            if store.countdowns.isEmpty {
+                emptyCountdownStateCard
+            } else {
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    LazyVGrid(columns: gridColumns, spacing: isWideCanvas ? 14 : 12) {
+                        ForEach(Array(store.countdowns.enumerated()), id: \.element.id) { index, item in
+                            clockStyleCountdownCard(item: item, slotIndex: index + 1, now: context.date)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var emptyCountdownStateCard: some View {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 24) {
+            VStack(spacing: 12) {
+                Image(systemName: "hourglass.badge.plus")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(store.theme.resolvedAccentColor.opacity(0.88))
+
+                Text("暂无日程倒计时")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+
+                Text("像系统时钟一样集中管理重要日程卡片，支持置顶槽位 #1–#6 并在桌面点阵小组件实时显示。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.54))
+                    .multilineTextAlignment(.center)
+
+                Button {
+                    showCreateSheet = true
+                } label: {
+                    Label("新建第一张倒计时卡片", systemImage: "plus")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(.black.opacity(0.92))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(store.theme.resolvedAccentColor))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func clockStyleCountdownCard(item: CountdownEvent, slotIndex: Int, now: Date) -> some View {
+        let cardAccent = Color(kiwiHex: item.accentHex)
+        let delta = item.targetDate.timeIntervalSince(now)
+        let isExpired = delta <= 0
+        let totalSecs = max(0, Int(delta))
+        let days = totalSecs / 86400
+        let hours = (totalSecs % 86400) / 3600
+        let minutes = (totalSecs % 3600) / 60
+        let seconds = totalSecs % 60
+        let elapsedDays = isExpired ? max(0, Int((-delta) / 86400)) : 0
+        let progress = item.progressFraction(at: now)
+        let progressPct = Int((progress * 100).rounded())
+
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Top Row: Slot Badge + Icon + Title | Target Date
+                HStack(alignment: .center, spacing: 8) {
+                    Text(slotIndex == 1 ? "#1 主组件" : "#\(slotIndex)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(slotIndex == 1 ? .black.opacity(0.9) : .white.opacity(0.75))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(slotIndex == 1 ? store.theme.resolvedAccentColor : Color.white.opacity(0.11))
+                        )
+
+                    Image(systemName: item.iconName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(cardAccent)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(cardAccent.opacity(0.15)))
+
+                    Text(item.title)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    Text(Self.targetDateFormatter.string(from: item.targetDate))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                }
+
+                // Middle Row: Apple Clock Large Countdown Digits + Circular Progress Dial
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if isExpired {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("已到达")
+                                    .font(.system(size: 28, weight: .light, design: .rounded))
+                                    .foregroundStyle(cardAccent)
+                                if elapsedDays > 0 {
+                                    Text("已过 \(elapsedDays) 天")
+                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                            }
+                        } else {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text("\(days)")
+                                    .font(.system(size: 36, weight: .light, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                Text("天")
+                                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.62))
+
+                                Text(String(format: "%02d:%02d:%02d", hours, minutes, seconds))
+                                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(cardAccent.opacity(0.95))
+                                    .padding(.leading, 6)
+                            }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                        }
+
+                        // Slim progress bar
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule()
+                                    .fill(cardAccent)
+                                    .frame(width: max(4, geo.size.width * CGFloat(progress)))
+                            }
+                        }
+                        .frame(height: 4)
+                        .padding(.top, 2)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    // Circular Ring Badge
+                    ZStack {
+                        Circle()
+                            .stroke(Color.white.opacity(0.10), lineWidth: 4.5)
+                        Circle()
+                            .trim(from: 0, to: CGFloat(max(0.03, 1.0 - progress)))
+                            .stroke(cardAccent, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text("\(isExpired ? 0 : max(0, 100 - progressPct))%")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+                    .frame(width: 52, height: 52)
+                }
+
+                // Bottom Action Strip: Pin / Edit / Delete
+                HStack(spacing: 8) {
+                    Text(isExpired ? "日程已完成" : "已推进 \(progressPct)%")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+
+                    Spacer()
+
+                    if slotIndex > 1 {
+                        Button {
+                            pinCountdownToFirst(item)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.up.to.line")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("置顶 #1")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(store.theme.resolvedAccentColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(store.theme.resolvedAccentColor.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        editingEvent = item
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("编辑")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(role: .destructive) {
+                        deleteCountdown(item)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("删除")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(Color(red: 1.0, green: 0.44, blue: 0.44))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.red.opacity(0.15)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onTapGesture {
+            editingEvent = item
+        }
+    }
+
+    // MARK: - Actions
+
+    private func pinCountdownToFirst(_ item: CountdownEvent) {
+        guard let idx = store.countdowns.firstIndex(where: { $0.id == item.id }), idx > 0 else { return }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+            let moved = store.countdowns.remove(at: idx)
+            store.countdowns.insert(moved, at: 0)
+        }
+        store.saveAndReloadWidgets()
+    }
+
+    private func deleteCountdown(_ item: CountdownEvent) {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+            store.countdowns.removeAll { $0.id == item.id }
+        }
+        store.saveAndReloadWidgets()
+    }
+
+    private func applyCustomWorkDuration(_ seconds: TimeInterval) {
+        let clamped = max(60, seconds)
+        if store.workTimer.isRunning, let start = store.workTimer.startDate {
+            store.workTimer = WorkTimerState(
+                isRunning: true,
+                startDate: start,
+                targetEndDate: start.addingTimeInterval(clamped),
+                durationSeconds: clamped
+            )
+        } else {
+            store.workTimer = WorkTimerState(
+                isRunning: false,
+                startDate: nil,
+                targetEndDate: nil,
+                durationSeconds: clamped
+            )
+        }
+        store.saveAndReloadWidgets()
+        #if canImport(WidgetKit)
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
+        #endif
+    }
+
+    private func startWorkTimerInApp() {
         let now = Date()
+        let duration = max(60, store.workTimer.durationSeconds)
         store.workTimer = WorkTimerState(
             isRunning: true,
             startDate: now,
-            targetEndDate: now.addingTimeInterval(WorkTimerState.defaultNineHours),
-            durationSeconds: WorkTimerState.defaultNineHours
+            targetEndDate: now.addingTimeInterval(duration),
+            durationSeconds: duration
         )
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)
@@ -187,11 +681,12 @@ struct CountdownAndToolsView: View {
     }
 
     private func resetWorkTimerInApp() {
+        let duration = max(60, store.workTimer.durationSeconds)
         store.workTimer = WorkTimerState(
             isRunning: false,
             startDate: nil,
             targetEndDate: nil,
-            durationSeconds: WorkTimerState.defaultNineHours
+            durationSeconds: duration
         )
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)
@@ -200,566 +695,319 @@ struct CountdownAndToolsView: View {
         }
         #endif
     }
+}
 
-    // MARK: - 2. Custom Dot-Matrix Text Banner Studio
+// MARK: - Apple Clock-Style Custom Work Duration Editor Sheet
 
-    private var dotTextStudioCard: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("点阵文字小组件", systemImage: "circle.grid.3x3.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("5×7 辉光点阵")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(store.theme.accent.primaryColor)
-                }
+private struct WorkTimerDurationSheet: View {
+    @Environment(\.dismiss) private var dismiss
 
-                DotTextMatrixContentView(
-                    text: store.dotBanner.text,
-                    subtitle: store.dotBanner.subtitle,
-                    theme: store.theme,
-                    size: .medium
-                )
-                .frame(height: 92)
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
+    let onSave: (TimeInterval) -> Void
+    @State private var selectedHours: Int
+    @State private var selectedMinutes: Int
 
-                TextField(
-                    "输入点阵英文/数字/符号 (如: KIWI / FOCUS / SHIP IT)",
-                    text: Binding(
-                        get: { store.dotBanner.text },
-                        set: { newVal in
-                            store.dotBanner.text = newVal
-                            store.saveAndReloadWidgets()
-                        }
-                    )
-                )
-                .font(.system(size: 12.5, design: .monospaced))
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-                .onSubmit { KIWIKeyboard.dismiss() }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+    private static let clockFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "HH:mm"
+        return df
+    }()
 
-                TextField(
-                    "顶部小标题（留空则纯居中放大显示点阵文字）",
-                    text: Binding(
-                        get: { store.dotBanner.subtitle },
-                        set: { newVal in
-                            store.dotBanner.subtitle = newVal
-                            store.saveAndReloadWidgets()
-                        }
-                    )
-                )
-                .font(.system(size: 12))
-                .submitLabel(.done)
-                .onSubmit { KIWIKeyboard.dismiss() }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+    private let presets: [(label: String, hours: Int, minutes: Int)] = [
+        ("25 分钟", 0, 25),
+        ("1 小时", 1, 0),
+        ("4 小时", 4, 0),
+        ("8 小时", 8, 0),
+        ("8.5 小时", 8, 30),
+        ("9 小时", 9, 0),
+        ("9.5 小时", 9, 30),
+        ("10 小时", 10, 0),
+        ("12 小时", 12, 0)
+    ]
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(dotTextPresets, id: \.self) { preset in
-                            let active = store.dotBanner.text.uppercased() == preset
-                            Button {
-                                KIWIKeyboard.dismiss()
-                                store.dotBanner.text = preset
-                                store.saveAndReloadWidgets()
-                            } label: {
-                                Text(preset)
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.black : Color.white)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                Text("提示：桌面可添加多个「点阵文字组件」，长按单个小组件 → 编辑小组件可分别输入不同的文字与点阵颜色。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-        }
+    init(currentDuration: TimeInterval, onSave: @escaping (TimeInterval) -> Void) {
+        self.onSave = onSave
+        let totalMinutes = max(1, Int((currentDuration / 60.0).rounded()))
+        _selectedHours = State(initialValue: min(23, totalMinutes / 60))
+        _selectedMinutes = State(initialValue: totalMinutes % 60)
     }
 
-    // MARK: - 3. Minimal Battery & Hardware Telemetry
-
-    private var batteryAndTelemetrySection: some View {
-        VStack(spacing: 12) {
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 18) {
-                MinimalBatteryContentView(telemetry: store.telemetry, theme: store.theme, size: .medium)
-                    .frame(height: 110)
-            }
-
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
-                SystemTelemetryContentView(telemetry: store.telemetry, theme: store.theme, size: .medium)
-                    .frame(height: 82)
-            }
-        }
+    private var totalSeconds: TimeInterval {
+        TimeInterval(max(1, selectedHours * 60 + selectedMinutes) * 60)
     }
 
-    // MARK: - 4. Weather Studio Card
-
-    private var weatherStudioCard: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("点阵天气地区设置", systemImage: "cloud.sun.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    if isRefreshingWeather {
-                        ProgressView().scaleEffect(0.8)
-                    } else {
-                        Text(store.weather.hasValidReading ? "\(store.weather.cityName) · \(store.weather.temperature)°C" : "\(store.weather.cityName) · --°")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundStyle(store.theme.accent.primaryColor)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Button {
-                        KIWIKeyboard.dismiss()
-                        locateCurrentCity()
-                    } label: {
-                        Label("当前定位", systemImage: "location.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6.5)
-                            .background(Capsule().fill(Color.white.opacity(0.11)))
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isRefreshingWeather)
-
-                    Button {
-                        KIWIKeyboard.dismiss()
-                        refreshCurrentCityWeather()
-                    } label: {
-                        Label("立即刷新", systemImage: "arrow.clockwise")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6.5)
-                            .background(Capsule().fill(Color.white.opacity(0.11)))
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isRefreshingWeather)
-
-                    Spacer()
-                }
-
-                HStack(spacing: 8) {
-                    TextField("搜索任意城市/区县 (如: 南京 / 青岛 / 东京)", text: $citySearchQuery)
-                        .font(.system(size: 12))
-                        .padding(9)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-                        .submitLabel(.search)
-                        .onSubmit {
-                            KIWIKeyboard.dismiss()
-                            performCitySearch()
-                        }
-
-                    Button {
-                        KIWIKeyboard.dismiss()
-                        performCitySearch()
-                    } label: {
-                        Text(isSearchingCity ? "搜索中" : "搜索")
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
-                            .foregroundStyle(.black)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSearchingCity)
-                }
-
-                if !citySearchResults.isEmpty {
-                    VStack(spacing: 6) {
-                        ForEach(citySearchResults) { found in
-                            Button {
-                                KIWIKeyboard.dismiss()
-                                switchToCity(found)
-                                citySearchResults = []
-                                citySearchQuery = ""
-                            } label: {
-                                HStack {
-                                    Text(found.name)
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    if !found.subtitle.isEmpty {
-                                        Text(found.subtitle)
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.white.opacity(0.5))
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Text("切换")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(store.theme.accent.primaryColor)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                if !weatherStatusMessage.isEmpty {
-                    Text(weatherStatusMessage)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.62))
-                        .lineLimit(2)
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(WeatherCityPreset.presets) { preset in
-                            let active = (store.weather.cityName == preset.name)
-                            Button {
-                                KIWIKeyboard.dismiss()
-                                switchToCity(preset)
-                            } label: {
-                                Text(preset.name)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08))
-                                    )
-                                    .foregroundStyle(active ? Color.black : Color.white)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-        }
+    private var expectedEndText: String {
+        Self.clockFormatter.string(from: Date().addingTimeInterval(totalSeconds))
     }
 
-    // MARK: - 5. Countdowns Manager (Supports Deleting Any Item Including the Last One!)
-
-    private var countdownManagerCard: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("倒计时组件管理", systemImage: "hourglass")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(store.countdowns.count) 项")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-
-                if store.countdowns.isEmpty {
-                    Text("当前暂无倒计时事项，可在下方输入标题新增。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.52))
-                        .padding(.vertical, 4)
-                } else {
-                    ForEach(store.countdowns) { item in
-                        HStack(spacing: 10) {
-                            Image(systemName: item.iconName)
-                                .foregroundStyle(Color(kiwiHex: item.accentHex))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                    .font(.system(size: 13, weight: .bold))
-                                    .lineLimit(1)
-                                Text("剩余 \(item.daysRemaining()) 天 · 进度 \(Int((item.progressFraction() * 100).rounded()))%")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.6))
-                                    .lineLimit(1)
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("自定义计时时长") {
+                    HStack(spacing: 0) {
+                        Picker("小时", selection: $selectedHours) {
+                            ForEach(0..<24, id: \.self) { h in
+                                Text("\(h) 小时").tag(h)
                             }
-                            Spacer(minLength: 6)
-                            Button(role: .destructive) {
-                                KIWIKeyboard.dismiss()
-                                withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-                                    store.countdowns.removeAll { $0.id == item.id }
-                                }
-                                store.saveAndReloadWidgets()
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                    Text("删除")
-                                        .font(.system(size: 11, weight: .semibold))
-                                }
-                                .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(Color.red.opacity(0.16)))
-                            }
-                            .buttonStyle(.plain)
                         }
-                        .padding(.vertical, 4)
-                    }
-                }
-
-                Divider().overlay(Color.white.opacity(0.12))
-
-                TextField("新增倒计时标题 (例如: 考研 / 发薪日 / 旅行)", text: $newEventTitle)
-                    .font(.system(size: 12.5))
-                    .submitLabel(.done)
-                    .onSubmit { KIWIKeyboard.dismiss() }
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-
-                DatePicker("目标日期", selection: $newEventDate, displayedComponents: [.date, .hourAndMinute])
-                    .font(.system(size: 12.5))
-
-                Button {
-                    KIWIKeyboard.dismiss()
-                    let clean = newEventTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !clean.isEmpty else { return }
-                    let ev = CountdownEvent(
-                        title: clean,
-                        startDate: Date(),
-                        targetDate: newEventDate,
-                        iconName: "sparkles",
-                        accentHex: "#5CE1F5"
-                    )
-                    store.countdowns.insert(ev, at: 0)
-                    newEventTitle = ""
-                    store.saveAndReloadWidgets()
-                } label: {
-                    Text("添加至倒计时小组件")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .lineLimit(1)
+                        .pickerStyle(.wheel)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(store.theme.accent.primaryColor))
-                        .foregroundStyle(.black)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
 
-    // MARK: - 6. Calendar & Reminders / Manual To-Do Card
-
-    private var calendarTodoCard: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-            VStack(alignment: .leading, spacing: 11) {
-                HStack {
-                    Label("日历日程与待办事项", systemImage: "checklist")
-                        .font(.system(size: 14, weight: .bold))
-                        .lineLimit(1)
-                    Spacer()
-                    Button("同步日历与提醒") {
-                        KIWIKeyboard.dismiss()
-                        let fallbackEvents = store.calendarEvents
-                        Task { @MainActor in
-                            let events = await CalendarService.fetchUpcomingSystemEvents(
-                                fallback: fallbackEvents
-                            )
-                            store.applyRefreshedRuntimeData(calendarEvents: events)
-                        }
-                    }
-                    .font(.system(size: 11.5, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(store.theme.accent.primaryColor)
-                }
-
-                Toggle(isOn: Binding(
-                    get: { store.theme.showCalendarTodos },
-                    set: { store.theme.showCalendarTodos = $0; store.saveAndReloadWidgets() }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("日历小组件中间显示待办提醒")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text("也可长按桌面单个日历小组件单独开启或关闭")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.48))
-                    }
-                }
-                .tint(store.theme.accent.primaryColor)
-
-                HStack(spacing: 8) {
-                    TextField("快速新增待办事项（开启上方开关后显示在日历中间）", text: $newTodoTitle)
-                        .font(.system(size: 12))
-                        .padding(9)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-                        .submitLabel(.done)
-                        .onSubmit {
-                            KIWIKeyboard.dismiss()
-                            addManualTodoItem()
-                        }
-
-                    Button {
-                        KIWIKeyboard.dismiss()
-                        addManualTodoItem()
-                    } label: {
-                        Text("添加")
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(store.theme.accent.primaryColor))
-                            .foregroundStyle(.black)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if store.calendarEvents.isEmpty {
-                    Text("点击右上角授权读取系统「日历」与「提醒事项」，或在上方直接添加待办任务。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.5))
-                } else {
-                    ForEach(store.calendarEvents) { ev in
-                        HStack(spacing: 8) {
-                            Image(systemName: (ev.isReminder || ev.isManualTodo) ? "circle" : "circle.fill")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Color(kiwiHex: ev.colorHex))
-                            Text(ev.timeText)
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Color(kiwiHex: ev.colorHex))
-                                .lineLimit(1)
-                                .frame(width: 46, alignment: .leading)
-                            Text(ev.title)
-                                .font(.system(size: 12.5))
-                                .lineLimit(1)
-                            Spacer()
-                            if ev.isManualTodo {
-                                Button {
-                                    store.calendarEvents.removeAll { $0.id == ev.id }
-                                    store.saveAndReloadWidgets()
-                                } label: {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(store.theme.accent.primaryColor)
-                                }
-                                .buttonStyle(.plain)
+                        Picker("分钟", selection: $selectedMinutes) {
+                            ForEach(0..<60, id: \.self) { m in
+                                Text("\(m) 分钟").tag(m)
                             }
                         }
+                        .pickerStyle(.wheel)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .frame(height: 150)
+
+                    HStack {
+                        Text("若现在开始")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("预计下班 \(expectedEndText)")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.cyan)
                     }
                 }
+
+                Section("常用工作时长预设") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
+                        ForEach(presets, id: \.label) { preset in
+                            let active = (selectedHours == preset.hours && selectedMinutes == preset.minutes)
+                            Button {
+                                selectedHours = preset.hours
+                                selectedMinutes = preset.minutes
+                            } label: {
+                                Text(preset.label)
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(active ? Color.cyan : Color.white.opacity(0.09)))
+                                    .foregroundStyle(active ? .black : .white)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
             }
+            .navigationTitle("编辑工作计时时长")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        onSave(totalSeconds)
+                        dismiss()
+                    }
+                    .fontWeight(.bold)
+                }
+            }
+            .preferredColorScheme(.dark)
         }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Apple Clock-Style Add / Edit Countdown Modal Sheet
+
+private struct CountdownEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: KIWIStore
+
+    let existing: CountdownEvent?
+    let onSave: (CountdownEvent) -> Void
+
+    @State private var title: String
+    @State private var targetDate: Date
+    @State private var iconName: String
+    @State private var accentHex: String
+
+    private let iconOptions = [
+        "sparkles", "timer", "airplane", "calendar",
+        "gift.fill", "graduationcap.fill", "heart.fill", "star.fill",
+        "flag.fill", "flame.fill", "briefcase.fill", "moon.stars.fill"
+    ]
+
+    private let colorHexOptions = [
+        "#5CE1F5", "#FF4D40", "#FFB340", "#38DC9E",
+        "#D0BCFF", "#FF7AB8", "#C7FF52", "#FFFFFF"
+    ]
+
+    init(existing: CountdownEvent?, onSave: @escaping (CountdownEvent) -> Void) {
+        self.existing = existing
+        self.onSave = onSave
+        _title = State(initialValue: existing?.title ?? "")
+        _targetDate = State(initialValue: existing?.targetDate ?? Date().addingTimeInterval(86400 * 30))
+        _iconName = State(initialValue: existing?.iconName ?? "sparkles")
+        _accentHex = State(initialValue: existing?.accentHex ?? "#5CE1F5")
     }
 
-    private func addManualTodoItem() {
-        let clean = newTodoTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        let item = CalendarEventSummary(
-            title: clean,
-            timeText: newTodoTimeLabel,
-            colorHex: "#5CE1F5",
-            isAllDay: false,
-            isReminder: true,
-            isManualTodo: true
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("倒计时名称") {
+                    TextField("例如：考研 / 发薪日 / 年假旅行 / 发布日", text: $title)
+                        .submitLabel(.done)
+                }
+
+                Section("目标时间") {
+                    DatePicker(
+                        "目标日期与时间",
+                        selection: $targetDate,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            quickDateChip("+7 天") {
+                                targetDate = Date().addingTimeInterval(86400 * 7)
+                            }
+                            quickDateChip("+30 天") {
+                                targetDate = Date().addingTimeInterval(86400 * 30)
+                            }
+                            quickDateChip("+100 天") {
+                                targetDate = Date().addingTimeInterval(86400 * 100)
+                            }
+                            quickDateChip("本月底") {
+                                targetDate = endOfCurrentMonth()
+                            }
+                            quickDateChip("下个元旦") {
+                                targetDate = nextNewYearDay()
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section("卡片图标") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 10) {
+                        ForEach(iconOptions, id: \.self) { sym in
+                            let selected = (iconName == sym)
+                            let tint = Color(kiwiHex: accentHex)
+                            Button {
+                                iconName = sym
+                            } label: {
+                                Image(systemName: sym)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(selected ? .black : .white.opacity(0.82))
+                                    .frame(width: 40, height: 40)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(selected ? tint : Color.white.opacity(0.08))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("卡片主题色") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 10) {
+                        ForEach(colorHexOptions, id: \.self) { hex in
+                            let selected = (accentHex.uppercased() == hex.uppercased())
+                            let col = Color(kiwiHex: hex)
+                            Button {
+                                accentHex = hex
+                            } label: {
+                                Circle()
+                                    .fill(col)
+                                    .frame(width: 26, height: 26)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white, lineWidth: selected ? 2.5 : 0)
+                                            .padding(-3)
+                                    )
+                                    .shadow(color: col.opacity(selected ? 0.65 : 0.25), radius: 4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .navigationTitle(existing == nil ? "新建倒计时" : "编辑倒计时")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        saveAndDismiss()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(!canSave)
+                }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .presentationDetents([.large])
+    }
+
+    private func quickDateChip(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Color.white.opacity(0.11)))
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func endOfCurrentMonth() -> Date {
+        let cal = Calendar.current
+        let now = Date()
+        guard let range = cal.range(of: .day, in: .month, for: now) else {
+            return now.addingTimeInterval(86400 * 15)
+        }
+        var comps = cal.dateComponents([.year, .month], from: now)
+        comps.day = range.count
+        comps.hour = 23
+        comps.minute = 59
+        return cal.date(from: comps) ?? now.addingTimeInterval(86400 * 15)
+    }
+
+    private func nextNewYearDay() -> Date {
+        let cal = Calendar.current
+        let now = Date()
+        let year = cal.component(.year, from: now)
+        var comps = DateComponents()
+        comps.year = year + 1
+        comps.month = 1
+        comps.day = 1
+        comps.hour = 0
+        comps.minute = 0
+        return cal.date(from: comps) ?? now.addingTimeInterval(86400 * 180)
+    }
+
+    private func saveAndDismiss() {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return }
+        let now = Date()
+        let result = CountdownEvent(
+            id: existing?.id ?? UUID(),
+            title: cleanTitle,
+            startDate: existing?.startDate ?? now,
+            targetDate: targetDate,
+            iconName: iconName,
+            accentHex: accentHex,
+            isPinned: existing?.isPinned ?? false,
+            showHoursMinutes: existing?.showHoursMinutes ?? true
         )
-        store.calendarEvents.insert(item, at: 0)
-        newTodoTitle = ""
-        store.saveAndReloadWidgets()
-    }
-
-    private func performCitySearch() {
-        let q = citySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        Task { @MainActor in
-            isSearchingCity = true
-            let list = await WeatherService.searchCities(query: q)
-            citySearchResults = list
-            weatherStatusMessage = list.isEmpty ? "未找到「\(q)」，请尝试输入所属地级市名" : "找到 \(list.count) 个地区，点选即可切换"
-            isSearchingCity = false
-        }
-    }
-
-    private func switchToCity(_ preset: WeatherCityPreset) {
-        Task { @MainActor in
-            isRefreshingWeather = true
-            if let cached = WeatherService.cachedWeather(cityName: preset.name, latitude: preset.latitude, longitude: preset.longitude) {
-                store.weather = cached
-            } else {
-                store.weather = WeatherSnapshot(
-                    cityName: preset.name,
-                    latitude: preset.latitude,
-                    longitude: preset.longitude,
-                    temperature: 0,
-                    highTemp: 0,
-                    lowTemp: 0,
-                    feelsLike: 0,
-                    humidity: 0,
-                    uvIndex: 0,
-                    windSpeedKph: 0,
-                    aqi: 0,
-                    condition: .cloudy,
-                    hourly: [],
-                    hasValidReading: false,
-                    updatedAt: Date()
-                )
-            }
-            store.saveAndReloadWidgets()
-
-            let updated = await WeatherService.fetchWeather(
-                cityName: preset.name,
-                latitude: preset.latitude,
-                longitude: preset.longitude,
-                fallback: store.weather
-            )
-            store.applyRefreshedRuntimeData(weather: updated, weatherRequestedCity: preset.name)
-            if store.weather.cityName == preset.name {
-                weatherStatusMessage = updated.hasValidReading
-                    ? "已切换至 \(updated.cityName) · \(updated.temperature)°C (\(updated.condition.labelCN))"
-                    : "已切换至 \(updated.cityName)（当前离线，暂无实况数据）"
-            }
-            isRefreshingWeather = false
-        }
-    }
-
-    private func refreshCurrentCityWeather() {
-        let cur = store.weather
-        Task { @MainActor in
-            isRefreshingWeather = true
-            let updated = await WeatherService.fetchWeather(
-                cityName: cur.cityName,
-                latitude: cur.latitude,
-                longitude: cur.longitude,
-                fallback: cur
-            )
-            store.applyRefreshedRuntimeData(weather: updated, weatherRequestedCity: cur.cityName)
-            weatherStatusMessage = updated.hasValidReading
-                ? "已更新 \(updated.cityName) 实时天气 · \(updated.temperature)°C (\(updated.condition.labelCN))"
-                : "刷新失败，请检查网络连接"
-            isRefreshingWeather = false
-        }
-    }
-
-    private func locateCurrentCity() {
-        Task { @MainActor in
-            isRefreshingWeather = true
-            switch await WeatherService.resolveCurrentDeviceCity() {
-            case .success(let preset):
-                isRefreshingWeather = false
-                switchToCity(preset)
-            case .failure(let err):
-                weatherStatusMessage = err.message
-                isRefreshingWeather = false
-            }
-        }
+        onSave(result)
+        dismiss()
     }
 }

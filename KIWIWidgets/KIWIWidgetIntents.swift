@@ -1,7 +1,7 @@
 import AppIntents
 import Foundation
 
-// MARK: - Per-Widget Style & AI Platform Selection (Swift 6 Strict Concurrency Safe `static let`)
+// MARK: - Per-Widget Configuration Enums (Swift 6 Strict Concurrency Safe `static let`)
 
 public enum WidgetStyleOverride: String, AppEnum {
     case followApp = "followApp"
@@ -26,7 +26,7 @@ public enum WidgetChartOverride: String, AppEnum {
     case progressBar = "progressBar"
     case ring = "ring"
 
-    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "右侧周用形态")
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "右侧图表形态")
 
     public static let caseDisplayRepresentations: [WidgetChartOverride: DisplayRepresentation] = [
         .followApp: "圆点矩形点阵 (默认)",
@@ -155,47 +155,49 @@ public enum WidgetQuotaValueOverride: String, AppEnum {
     ]
 }
 
-public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
-    public static let title: LocalizedStringResource = "配置 KIWI 小组件"
-    public static let description = IntentDescription("支持自定义点阵颜色、UI 视觉风格、时间秒数、点阵文字、同平台多账号序号及独立 Gist 地址")
+// MARK: - Unified Resolved Configuration Bridge (Shared by All Focused Widget Intents)
 
-    @Parameter(title: "UI 风格", default: .followApp)
-    public var styleOverride: WidgetStyleOverride
+public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
+    public var styleOverride: WidgetStyleOverride = .followApp
+    public var dotColorOverride: WidgetDotColorOverride = .followApp
+    public var secondsOverride: WidgetSecondsOverride = .followApp
+    public var customDotText: String = ""
+    public var calendarTodoOverride: WidgetCalendarTodoOverride = .followApp
+    public var quotaLayoutMode: WidgetQuotaLayoutMode = .multiPlatform
+    public var platformOption: WidgetAIPlatformOption = .antigravity
+    public var quotaValueOverride: WidgetQuotaValueOverride = .followAccount
+    public var gistOverrideURL: String = ""
+    public var resetTimeOverride: WidgetResetTimeOverride = .followApp
+    public var chartOverride: WidgetChartOverride = .followApp
+    public var slotIndex: Int = 1
 
-    @Parameter(title: "点阵颜色", default: .followApp)
-    public var dotColorOverride: WidgetDotColorOverride
-
-    @Parameter(title: "时间显示秒数", default: .followApp)
-    public var secondsOverride: WidgetSecondsOverride
-
-    @Parameter(title: "点阵文字内容 (点阵文字组件)", default: "")
-    public var customDotText: String
-
-    @Parameter(title: "日历中间显示待办提醒", default: .followApp)
-    public var calendarTodoOverride: WidgetCalendarTodoOverride
-
-    @Parameter(title: "展示模式", default: .multiPlatform)
-    public var quotaLayoutMode: WidgetQuotaLayoutMode
-
-    @Parameter(title: "AI 平台 (单平台模式)", default: .antigravity)
-    public var platformOption: WidgetAIPlatformOption
-
-    @Parameter(title: "额度数值方式 (% / API金额)", default: .followAccount)
-    public var quotaValueOverride: WidgetQuotaValueOverride
-
-    @Parameter(title: "独立 Gist 地址 (可选覆盖)", default: "")
-    public var gistOverrideURL: String
-
-    @Parameter(title: "显示额度重置时间", default: .followApp)
-    public var resetTimeOverride: WidgetResetTimeOverride
-
-    @Parameter(title: "右侧图表形态", default: .followApp)
-    public var chartOverride: WidgetChartOverride
-
-    @Parameter(title: "同平台账号/文件夹/倒计时序号 (1-6)", default: 1)
-    public var slotIndex: Int
-
-    public init() {}
+    public init(
+        styleOverride: WidgetStyleOverride = .followApp,
+        dotColorOverride: WidgetDotColorOverride = .followApp,
+        secondsOverride: WidgetSecondsOverride = .followApp,
+        customDotText: String = "",
+        calendarTodoOverride: WidgetCalendarTodoOverride = .followApp,
+        quotaLayoutMode: WidgetQuotaLayoutMode = .multiPlatform,
+        platformOption: WidgetAIPlatformOption = .antigravity,
+        quotaValueOverride: WidgetQuotaValueOverride = .followAccount,
+        gistOverrideURL: String = "",
+        resetTimeOverride: WidgetResetTimeOverride = .followApp,
+        chartOverride: WidgetChartOverride = .followApp,
+        slotIndex: Int = 1
+    ) {
+        self.styleOverride = styleOverride
+        self.dotColorOverride = dotColorOverride
+        self.secondsOverride = secondsOverride
+        self.customDotText = customDotText
+        self.calendarTodoOverride = calendarTodoOverride
+        self.quotaLayoutMode = quotaLayoutMode
+        self.platformOption = platformOption
+        self.quotaValueOverride = quotaValueOverride
+        self.gistOverrideURL = gistOverrideURL
+        self.resetTimeOverride = resetTimeOverride
+        self.chartOverride = chartOverride
+        self.slotIndex = max(1, min(6, slotIndex))
+    }
 
     public func resolvedTheme(from base: KIWIThemeConfiguration) -> KIWIThemeConfiguration {
         var copy = base
@@ -207,15 +209,30 @@ public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
         case .dotMatrixPure: copy.style = .dotMatrixPure
         }
         switch dotColorOverride {
-        case .followApp: break
-        case .pureWhite: copy.dotColor = .pureWhite
-        case .cyberCyan: copy.dotColor = .cyberCyan
-        case .kiwiNeon: copy.dotColor = .kiwiNeon
-        case .warmAmber: copy.dotColor = .warmAmber
-        case .coralPulse: copy.dotColor = .coralPulse
-        case .googleIris: copy.dotColor = .googleIris
-        case .rosePink: copy.dotColor = .rosePink
-        case .mintLime: copy.dotColor = .mintLime
+        case .followApp:
+            break
+        case .pureWhite:
+            copy.dotColor = .pureWhite
+            copy.accent = .pureMonochrome
+        case .cyberCyan:
+            copy.dotColor = .cyberCyan
+            copy.accent = .cyberCyan
+        case .kiwiNeon:
+            copy.dotColor = .kiwiNeon
+            copy.accent = .kiwiNeon
+        case .warmAmber:
+            copy.dotColor = .warmAmber
+            copy.accent = .warmAmber
+        case .coralPulse:
+            copy.dotColor = .coralPulse
+            copy.accent = .coralPulse
+        case .googleIris:
+            copy.dotColor = .googleIris
+            copy.accent = .googleIris
+        case .rosePink:
+            copy.dotColor = .rosePink
+        case .mintLime:
+            copy.dotColor = .mintLime
         }
         switch secondsOverride {
         case .followApp: break
@@ -253,5 +270,289 @@ public struct KIWIWidgetStyleIntent: WidgetConfigurationIntent {
             copy.valueDisplayMode = .apiUsedAmount
         }
         return copy
+    }
+}
+
+public protocol KIWIWidgetConfigurableIntent: WidgetConfigurationIntent {
+    var resolvedConfig: KIWIResolvedWidgetConfig { get }
+}
+
+// MARK: - 1. Appearance-Only Intent (Weather · CPU/RAM · Minimal Battery · 9H Work Timer)
+
+public struct KIWIAppearanceWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "组件外观设置"
+    public static let description = IntentDescription("自定义当前小组件的 UI 风格与点阵颜色")
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride
+        )
+    }
+}
+
+// MARK: - 2. Clock & Pure Time Widget Intent
+
+public struct KIWIClockWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "时钟组件设置"
+    public static let description = IntentDescription("自定义时间秒数显示、UI 风格与点阵颜色")
+
+    @Parameter(title: "时间显示秒数", default: .followApp)
+    public var secondsOverride: WidgetSecondsOverride
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            secondsOverride: secondsOverride
+        )
+    }
+}
+
+// MARK: - 3. Dot-Matrix Text Widget Intent (Optional String prevents empty-field commit failures!)
+
+public struct KIWIDotTextWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "点阵文字设置"
+    public static let description = IntentDescription("自定义当前点阵文字内容、UI 风格与点阵颜色")
+
+    @Parameter(title: "点阵文字内容")
+    public var customDotText: String?
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            customDotText: customDotText ?? ""
+        )
+    }
+}
+
+// MARK: - 4. Calendar & To-Do Widget Intent
+
+public struct KIWICalendarWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "日历组件设置"
+    public static let description = IntentDescription("自定义日历待办提醒开关、UI 风格与点阵颜色")
+
+    @Parameter(title: "中间显示待办提醒", default: .followApp)
+    public var calendarTodoOverride: WidgetCalendarTodoOverride
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            calendarTodoOverride: calendarTodoOverride
+        )
+    }
+}
+
+// MARK: - 5. Countdown Widget Intent
+
+public struct KIWICountdownWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "倒计时组件设置"
+    public static let description = IntentDescription("选择要展示的倒计时序号，并自定义 UI 风格与点阵颜色")
+
+    @Parameter(title: "倒计时序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
+    public var slotIndex: Int
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            slotIndex: slotIndex
+        )
+    }
+}
+
+// MARK: - 6. Large Folder Widget Intent
+
+public struct KIWIFolderWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "大文件夹设置"
+    public static let description = IntentDescription("选择大文件夹序号，并自定义 UI 风格与图标主题色")
+
+    @Parameter(title: "文件夹序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
+    public var slotIndex: Int
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "图标主题色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            slotIndex: slotIndex
+        )
+    }
+}
+
+// MARK: - 7. Dedicated Single-Platform AI Quota Intent (Antigravity / Codex / Claude Code)
+
+public struct KIWISinglePlatformQuotaIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "AI 平台额度设置"
+    public static let description = IntentDescription("选择同平台账号序号、额度数值方式、独立 Gist 地址以及 UI 风格与点阵颜色")
+
+    @Parameter(title: "同平台账号序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
+    public var slotIndex: Int
+
+    @Parameter(title: "额度数值方式", default: .followAccount)
+    public var quotaValueOverride: WidgetQuotaValueOverride
+
+    @Parameter(title: "显示额度重置时间", default: .followApp)
+    public var resetTimeOverride: WidgetResetTimeOverride
+
+    @Parameter(title: "右侧图表形态", default: .followApp)
+    public var chartOverride: WidgetChartOverride
+
+    @Parameter(title: "独立 Gist 地址 (可选)")
+    public var gistOverrideURL: String?
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            quotaLayoutMode: .singlePlatform,
+            quotaValueOverride: quotaValueOverride,
+            gistOverrideURL: gistOverrideURL ?? "",
+            resetTimeOverride: resetTimeOverride,
+            chartOverride: chartOverride,
+            slotIndex: slotIndex
+        )
+    }
+}
+
+// MARK: - 8. Multi-Platform Combined AI Quota Intent
+
+public struct KIWIMultiPlatformQuotaIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "多平台额度聚合设置"
+    public static let description = IntentDescription("自定义额度数值方式、重置时间、图表形态以及 UI 风格与点阵颜色")
+
+    @Parameter(title: "额度数值方式", default: .followAccount)
+    public var quotaValueOverride: WidgetQuotaValueOverride
+
+    @Parameter(title: "显示额度重置时间", default: .followApp)
+    public var resetTimeOverride: WidgetResetTimeOverride
+
+    @Parameter(title: "右侧图表形态", default: .followApp)
+    public var chartOverride: WidgetChartOverride
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            quotaLayoutMode: .multiPlatform,
+            quotaValueOverride: quotaValueOverride,
+            resetTimeOverride: resetTimeOverride,
+            chartOverride: chartOverride
+        )
+    }
+}
+
+// MARK: - 9. Flexible Single/Multi-Platform AI Quota Intent
+
+public struct KIWIFlexQuotaWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "AI 额度灵活控件设置"
+    public static let description = IntentDescription("切换多平台同屏或指定单个 AI 平台账号，自定义数值方式、UI 风格与点阵颜色")
+
+    @Parameter(title: "展示模式", default: .multiPlatform)
+    public var quotaLayoutMode: WidgetQuotaLayoutMode
+
+    @Parameter(title: "AI 平台 (单平台模式)", default: .antigravity)
+    public var platformOption: WidgetAIPlatformOption
+
+    @Parameter(title: "同平台账号序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
+    public var slotIndex: Int
+
+    @Parameter(title: "额度数值方式", default: .followAccount)
+    public var quotaValueOverride: WidgetQuotaValueOverride
+
+    @Parameter(title: "显示额度重置时间", default: .followApp)
+    public var resetTimeOverride: WidgetResetTimeOverride
+
+    @Parameter(title: "右侧图表形态", default: .followApp)
+    public var chartOverride: WidgetChartOverride
+
+    @Parameter(title: "独立 Gist 地址 (可选)")
+    public var gistOverrideURL: String?
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            quotaLayoutMode: quotaLayoutMode,
+            platformOption: platformOption,
+            quotaValueOverride: quotaValueOverride,
+            gistOverrideURL: gistOverrideURL ?? "",
+            resetTimeOverride: resetTimeOverride,
+            chartOverride: chartOverride,
+            slotIndex: slotIndex
+        )
     }
 }

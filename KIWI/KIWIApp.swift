@@ -39,13 +39,64 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         isRelaying = true
 
         let candidates = resolveTargetCandidates(from: url)
+        let fallbackTab = resolveFallbackTab(from: url)
         guard !candidates.isEmpty else {
             isRelaying = false
+            if let fallbackTab {
+                KIWIStore.shared.pendingDeepLinkTab = fallbackTab
+            }
             return true
         }
 
-        openFirstAvailable(candidates, index: 0)
+        openFirstAvailable(candidates, index: 0, fallbackTab: fallbackTab)
         return true
+    }
+
+    /// Launches Apple's native Clock app (trying configured Apple Shortcut first if present,
+    /// then all known Clock URL schemes) and optionally falls back to the Countdown tab if iOS blocks private schemes.
+    func openSystemClock(fallbackToCountdown: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        let candidates = clockLaunchCandidates()
+        openFirstAvailable(
+            candidates,
+            index: 0,
+            fallbackTab: fallbackToCountdown ? "tools" : nil,
+            isRelaySession: false,
+            completion: completion
+        )
+    }
+
+    func clockLaunchCandidates() -> [URL] {
+        var urls: [URL] = []
+        let shortcutName = KIWIStore.shared.theme.clockShortcutName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !shortcutName.isEmpty,
+           let encoded = shortcutName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let shortcutURL = URL(string: "shortcuts://run-shortcut?name=\(encoded)") {
+            urls.append(shortcutURL)
+        }
+        let directSchemes = [
+            "clock-alarm://",
+            "clock-worldclock://",
+            "clock-timer://",
+            "clock-stopwatch://",
+            "clock-sleep-alarm://",
+            "mobiletimer://",
+            "clock://"
+        ]
+        urls.append(contentsOf: directSchemes.compactMap { URL(string: $0) })
+        return urls
+    }
+
+    private func resolveFallbackTab(from url: URL) -> String? {
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let systemTarget = comps.queryItems?.first(where: { $0.name == "system" })?.value?.lowercased() else {
+            return nil
+        }
+        switch systemTarget {
+        case "clock": return "tools"
+        case "weather", "calendar": return "studio"
+        default: return nil
+        }
     }
 
     func completeOrRecoverIfNeeded(for phase: ScenePhase) {
@@ -90,12 +141,7 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
                     URL(string: "weather://")
                 ].compactMap { $0 }
             case "clock":
-                return [
-                    URL(string: "clock-alarm://"),
-                    URL(string: "clock-worldclock://"),
-                    URL(string: "clock-timer://"),
-                    URL(string: "clock-stopwatch://")
-                ].compactMap { $0 }
+                return clockLaunchCandidates()
             default:
                 break
             }
@@ -118,23 +164,46 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         return []
     }
 
-    private func openFirstAvailable(_ candidates: [URL], index: Int) {
+    private func openFirstAvailable(
+        _ candidates: [URL],
+        index: Int,
+        fallbackTab: String? = nil,
+        isRelaySession: Bool = true,
+        completion: ((Bool) -> Void)? = nil
+    ) {
         #if canImport(UIKit)
         guard index < candidates.count else {
-            isRelaying = false
+            if isRelaySession {
+                isRelaying = false
+            }
+            if let fallbackTab {
+                KIWIStore.shared.pendingDeepLinkTab = fallbackTab
+            }
+            completion?(false)
             return
         }
         let target = candidates[index]
         UIApplication.shared.open(target, options: [:]) { [weak self] success in
             Task { @MainActor in
                 guard let self else { return }
-                if !success {
-                    self.openFirstAvailable(candidates, index: index + 1)
+                if success {
+                    completion?(true)
+                } else {
+                    self.openFirstAvailable(
+                        candidates,
+                        index: index + 1,
+                        fallbackTab: fallbackTab,
+                        isRelaySession: isRelaySession,
+                        completion: completion
+                    )
                 }
             }
         }
         #else
-        isRelaying = false
+        if isRelaySession {
+            isRelaying = false
+        }
+        completion?(false)
         #endif
     }
 }
@@ -200,9 +269,12 @@ struct KIWIApp: App {
     @State private var isQuotaSyncInFlight: Bool = false
     @State private var telemetryTickCount: Int = 0
     @State private var didPerformInitialSync: Bool = false
+    @State private var hasLeftForegroundOnce: Bool = false
 
-    private let telemetryTimer = Timer.publish(every: 2.5, on: .main, in: .common).autoconnect()
-    private let quotaPollTimer = Timer.publish(every: 30.0, on: .main, in: .common).autoconnect()
+    // Run on `.default` (NOT `.common`) so periodic telemetry sampling pauses cleanly during
+    // active scroll/pull-to-refresh tracking and never interrupts 120fps scrolling!
+    private let telemetryTimer = Timer.publish(every: 3.5, on: .main, in: .default).autoconnect()
+    private let quotaPollTimer = Timer.publish(every: 30.0, on: .main, in: .default).autoconnect()
 
     var body: some Scene {
         WindowGroup {
@@ -226,18 +298,29 @@ struct KIWIApp: App {
             }
             .onReceive(telemetryTimer) { _ in
                 guard scenePhase == .active, !relayCoordinator.isRelaying else { return }
-                let latest = SystemTelemetryService.shared.sampleNow()
-                store.telemetry = latest
+                let previous = store.telemetry
                 telemetryTickCount += 1
-                // Mirror live in-app telemetry into the shared App Group snapshot and keep desktop CPU/RAM fresh
-                if telemetryTickCount % 3 == 0 {
-                    KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: latest)
-                }
-                if telemetryTickCount % 6 == 0 {
-                    #if canImport(WidgetKit)
-                    WidgetCenter.shared.reloadTimelines(ofKind: "KIWISystemWidget")
-                    WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
-                    #endif
+                let currentTick = telemetryTickCount
+                Task(priority: .utility) {
+                    let latest = await SystemTelemetryService.shared.sampleLiveAsync()
+                    await MainActor.run {
+                        let cpuChanged = Int((latest.cpuUsage * 100).rounded()) != Int((previous.cpuUsage * 100).rounded())
+                        let ramChanged = Int((latest.memoryUsage * 100).rounded()) != Int((previous.memoryUsage * 100).rounded())
+                        let batChanged = Int((latest.batteryLevel * 100).rounded()) != Int((previous.batteryLevel * 100).rounded())
+                            || latest.isCharging != previous.isCharging
+                        if cpuChanged || ramChanged || batChanged {
+                            store.telemetry = latest
+                        }
+                        if currentTick % 3 == 0 {
+                            KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: latest)
+                        }
+                        if currentTick % 6 == 0 {
+                            #if canImport(WidgetKit)
+                            WidgetCenter.shared.reloadTimelines(ofKind: "KIWISystemWidget")
+                            WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
+                            #endif
+                        }
+                    }
                 }
             }
             .onReceive(quotaPollTimer) { _ in
@@ -250,11 +333,14 @@ struct KIWIApp: App {
                 }
             }
             .task {
-                guard !relayCoordinator.isRelaying else { return }
+                guard !relayCoordinator.isRelaying, !didPerformInitialSync else { return }
                 didPerformInitialSync = true
                 let now = Date()
                 lastForegroundQuotaSyncAt = now
                 lastForegroundWeatherSyncAt = now
+                // Yield briefly so the initial SwiftUI frame & TabView render instantaneously before startup I/O
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
                 await refreshAllDataDecoupled()
             }
             .onChange(of: scenePhase) { _, newPhase in
@@ -262,6 +348,7 @@ struct KIWIApp: App {
                 guard !relayCoordinator.isRelaying else { return }
 
                 if newPhase == .inactive {
+                    hasLeftForegroundOnce = true
                     var exactCurrent = store.telemetry
                     exactCurrent.sampledAt = Date()
                     store.telemetry = exactCurrent
@@ -271,15 +358,18 @@ struct KIWIApp: App {
                     WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
                     #endif
                 } else if newPhase == .background {
+                    hasLeftForegroundOnce = true
                     var exactCurrent = store.telemetry
                     exactCurrent.sampledAt = Date()
                     store.telemetry = exactCurrent
                     store.saveAndReloadWidgets()
                 } else if newPhase == .active {
-                    Task.detached(priority: .utility) {
-                        let snap = KIWIStore.loadSnapshot()
-                        await MainActor.run {
-                            store.applyRuntimeFields(from: snap)
+                    if hasLeftForegroundOnce {
+                        Task.detached(priority: .utility) {
+                            let snap = KIWIStore.loadSnapshot()
+                            await MainActor.run {
+                                store.applyRuntimeFields(from: snap)
+                            }
                         }
                     }
                     let now = Date()
@@ -288,6 +378,8 @@ struct KIWIApp: App {
                         lastForegroundQuotaSyncAt = now
                         lastForegroundWeatherSyncAt = now
                         Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            guard !relayCoordinator.isRelaying else { return }
                             await refreshAllDataDecoupled()
                         }
                         return

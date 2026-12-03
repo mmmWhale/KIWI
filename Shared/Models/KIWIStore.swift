@@ -70,17 +70,13 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
 @MainActor
 public final class KIWIStore: ObservableObject {
     nonisolated private static let appGroupResolveLock = NSLock()
-    nonisolated(unsafe) private static var cachedResolvedAppGroupID: String?
+    nonisolated(unsafe) private static var didResolveAppGroup: Bool = false
+    nonisolated(unsafe) private static var cachedResolvedAppGroupID: String = "group.com.eat5kiwis.app.widgets"
+    nonisolated(unsafe) private static var cachedResolvedContainerURL: URL? = nil
 
-    /// Dynamically resolves the live entitled App Group container across both `KIWI` and `KIWIWidgets`,
-    /// testing `Info.plist`, runtime Bundle ID variants, and signed entitlements so cross-process sync
-    /// works reliably regardless of developer team or bundle identifier customization.
-    nonisolated public static var appGroupID: String {
-        appGroupResolveLock.lock()
-        defer { appGroupResolveLock.unlock() }
-        if let cached = cachedResolvedAppGroupID {
-            return cached
-        }
+    nonisolated private static func ensureAppGroupResolvedLocked() {
+        guard !didResolveAppGroup else { return }
+        didResolveAppGroup = true
 
         var candidates: [String] = []
         if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
@@ -108,18 +104,50 @@ public final class KIWIStore: ObservableObject {
         let uniqueCandidates = candidates.filter { seen.insert($0).inserted }
 
         for candidate in uniqueCandidates {
-            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) != nil {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) {
                 cachedResolvedAppGroupID = candidate
-                return candidate
+                cachedResolvedContainerURL = url
+                return
             }
         }
 
-        let fallback = uniqueCandidates.first ?? "group.com.eat3kiwis.app.wigets"
-        cachedResolvedAppGroupID = fallback
-        return fallback
+        cachedResolvedAppGroupID = uniqueCandidates.first ?? "group.com.eat5kiwis.app.widgets"
+        cachedResolvedContainerURL = nil
     }
+
+    /// Dynamically resolves the live entitled App Group container across both `KIWI` and `KIWIWidgets`
+    /// once per process and caches both the identifier and container URL to avoid repeated IPC stalls.
+    nonisolated public static var appGroupID: String {
+        appGroupResolveLock.lock()
+        defer { appGroupResolveLock.unlock() }
+        ensureAppGroupResolvedLocked()
+        return cachedResolvedAppGroupID
+    }
+
+    nonisolated public static var sharedContainerURL: URL? {
+        appGroupResolveLock.lock()
+        defer { appGroupResolveLock.unlock() }
+        ensureAppGroupResolvedLocked()
+        return cachedResolvedContainerURL
+    }
+
     nonisolated public static var isAppGroupContainerAvailable: Bool {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil
+        sharedContainerURL != nil
+    }
+
+    /// Reads the legacy App Group preferences plist directly from disk (zero `cfprefsd` XPC!)
+    /// for one-time migration without triggering `CFPrefsPlistSource ... detaching from cfprefsd`.
+    nonisolated public static func loadLegacyAppGroupPreferencesPlist() -> [String: Any]? {
+        guard let container = sharedContainerURL else { return nil }
+        let plistURL = container
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Preferences", isDirectory: true)
+            .appendingPathComponent("\(appGroupID).plist", isDirectory: false)
+        guard FileManager.default.fileExists(atPath: plistURL.path),
+              let dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
+            return nil
+        }
+        return dict
     }
     // Bumped to v2 so legacy hardcoded fake demo numbers are cleanly replaced with honest unconfigured/live states
     nonisolated private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
@@ -144,8 +172,9 @@ public final class KIWIStore: ObservableObject {
 
     public init() {
         let initial = Self.loadSnapshot()
-        let knownKeys = initial.quotaAccounts.flatMap { [$0.id.uuidString, "custom." + $0.id.uuidString] }
-        KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
+        let knownKeys = initial.quotaAccounts.flatMap {
+            [$0.id.uuidString, "custom." + $0.id.uuidString, "e2e." + $0.id.uuidString]
+        }
         self.theme = initial.theme
         self.quotaAccounts = initial.quotaAccounts
         self.quotaBridgeURL = initial.quotaBridgeURL
@@ -157,23 +186,38 @@ public final class KIWIStore: ObservableObject {
         self.workTimer = initial.workTimer
         self.dotBanner = initial.dotBanner
 
-        #if !KIWI_WIDGET_EXTENSION
-        // Promote any existing snapshot previously saved in main-app `UserDefaults.standard`
-        // directly into the shared App Group container on launch so widgets read it immediately.
-        if let fileURL = Self.sharedSnapshotFileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
-            Self.persistSnapshot(initial)
+        // Defer Keychain migration and initial snapshot promotion off @MainActor so cold launch never stalls!
+        Self.ioQueue.async {
+            KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
+            #if !KIWI_WIDGET_EXTENSION
+            if let fileURL = Self.sharedSnapshotFileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
+                Self.persistSnapshot(initial)
+            }
+            #endif
         }
-        #endif
+    }
+
+    nonisolated private static let suiteDefaultsCacheLock = NSLock()
+    nonisolated(unsafe) private static var didResolveSuiteDefaults: Bool = false
+    nonisolated(unsafe) private static var _cachedSuiteDefaults: UserDefaults? = nil
+
+    nonisolated private static var cachedSuiteDefaults: UserDefaults? {
+        suiteDefaultsCacheLock.lock()
+        defer { suiteDefaultsCacheLock.unlock() }
+        if didResolveSuiteDefaults {
+            return _cachedSuiteDefaults
+        }
+        didResolveSuiteDefaults = true
+        _cachedSuiteDefaults = isAppGroupContainerAvailable ? UserDefaults(suiteName: appGroupID) : nil
+        return _cachedSuiteDefaults
     }
 
     nonisolated public static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: appGroupID) ?? .standard
+        cachedSuiteDefaults ?? .standard
     }
 
     nonisolated private static var sharedSnapshotFileURL: URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
-            .appendingPathComponent(snapshotFileName, isDirectory: false)
+        sharedContainerURL?.appendingPathComponent(snapshotFileName, isDirectory: false)
     }
 
     /// Serializes intra-process threads (`NSLock`) while relying on POSIX `.atomic` write-and-rename
@@ -200,13 +244,14 @@ public final class KIWIStore: ObservableObject {
            let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: data) {
             return decoded
         }
-        let defaults = sharedDefaults
-        if let data = defaults.data(forKey: snapshotKey),
-           let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: data) {
-            return decoded
-        }
         if let stdData = UserDefaults.standard.data(forKey: snapshotKey),
            let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: stdData) {
+            return decoded
+        }
+        // One-time legacy fallback reading the App Group plist directly from disk (zero cfprefsd XPC!)
+        if let plist = loadLegacyAppGroupPreferencesPlist(),
+           let data = plist[snapshotKey] as? Data,
+           let decoded = try? JSONDecoder().decode(KIWIDashboardSnapshot.self, from: data) {
             return decoded
         }
         return defaultSnapshot()
@@ -376,7 +421,6 @@ public final class KIWIStore: ObservableObject {
         if let coordinatedURL {
             try? data.write(to: coordinatedURL, options: .atomic)
         }
-        sharedDefaults.set(data, forKey: snapshotKey)
         UserDefaults.standard.set(data, forKey: snapshotKey)
     }
 

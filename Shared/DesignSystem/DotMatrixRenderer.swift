@@ -2,6 +2,12 @@ import SwiftUI
 #if canImport(CoreText)
 import CoreText
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 public enum KIWIDotFontRegistrar {
     private static let registered: Bool = {
@@ -103,7 +109,6 @@ public enum DotMatrixGlyphs {
 
 public enum DotMatrixPixel {
     /// Renders one LED dot at its EXACT geometric diameter (`rect.width`) with a subtle non-inflating diffuse halo.
-    /// Both `DotMatrixText` and `FullSpanWeeklyDotMatrix` call this exact method so circles are pixel-for-pixel identical!
     public static func draw(
         in context: inout GraphicsContext,
         rect: CGRect,
@@ -118,24 +123,1462 @@ public enum DotMatrixPixel {
 
         if isLit {
             if glowIntensity > 0.02 {
-                // Soft diffuse ambient bloom only (never an opaque expanded ring that inflates apparent dot diameter!)
-                let bloomRect = rect.insetBy(dx: -dotSize * 0.48, dy: -dotSize * 0.48)
+                let bloomRect = rect.insetBy(dx: -dotSize * 0.28, dy: -dotSize * 0.28)
                 context.fill(
                     Circle().path(in: bloomRect),
-                    with: .color(glowColor.opacity(0.16 * glowIntensity))
+                    with: .color(glowColor.opacity(min(0.32, 0.20 * glowIntensity)))
                 )
             }
-            // Exact geometric LED circle (identical radius = dotSize / 2 on both sides!)
             context.fill(coreCircle, with: .color(activeColor))
         } else if inactiveOpacity > 0.005 {
             context.fill(coreCircle, with: .color(.white.opacity(inactiveOpacity)))
         }
     }
+
+    /// Renders a combined LED bead `Path` with vivid phosphor bloom (1 offscreen wide ambient glow +
+    /// zero-FBO tight hot-rim stroke + razor-sharp solid LED cores) so 20+ simultaneous widgets scroll & animate at 120fps.
+    public static func drawPhosphorPath(
+        in context: inout GraphicsContext,
+        litPath: Path,
+        activeColor: Color,
+        glowColor: Color,
+        glowIntensity: Double,
+        dotSize: CGFloat
+    ) {
+        guard !litPath.isEmpty else { return }
+        let strength = min(max(glowIntensity, 0.0), 1.45)
+        if strength > 0.03 {
+            let wideRadius = max(3.6, dotSize * 1.60)
+            let hotRimWidth = max(1.0, dotSize * 0.44)
+
+            // Pass 1: Wide ambient phosphor bloom (single offscreen shadow pass)
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(
+                    color: glowColor.opacity(min(0.90, 0.64 * strength)),
+                    radius: wideRadius,
+                    x: 0,
+                    y: 0,
+                    options: .shadowOnly
+                ))
+                layer.fill(litPath, with: .color(.white))
+            }
+
+            // Pass 2: Tight crisp hot-rim halo directly on main GPU pass (zero extra FBO allocation!)
+            context.stroke(
+                litPath,
+                with: .color(glowColor.opacity(min(0.72, 0.48 * strength))),
+                lineWidth: hotRimWidth
+            )
+        }
+        context.fill(litPath, with: .color(activeColor))
+    }
 }
+
+// MARK: - Full-Color Bitmap Renderer for iOS Clear / Tinted Widget Mode (`widgetAccentedRenderingMode(.fullColor)`)
+
+#if canImport(UIKit)
+public enum KIWIWidgetBitmapRenderer {
+    public static func resolvedCGColor(_ color: Color) -> CGColor {
+        UIColor(color)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+            .cgColor
+    }
+
+    public static func resolvedUIColor(_ color: Color) -> UIColor {
+        UIColor(color)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+    }
+
+    private static let renderScale: CGFloat = 3.0
+
+    public static func snapToPixel(_ value: CGFloat) -> CGFloat {
+        ceil(max(1.0, value) * renderScale) / renderScale
+    }
+
+    private static func makeRenderer(size: CGSize) -> UIGraphicsImageRenderer {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = renderScale
+        format.opaque = false
+        format.preferredRange = .standard
+        let snapped = CGSize(width: snapToPixel(size.width), height: snapToPixel(size.height))
+        return UIGraphicsImageRenderer(size: snapped, format: format)
+    }
+
+    private static func drawPhosphorPath(
+        in cg: CGContext,
+        path: CGPath,
+        activeColor: CGColor,
+        glowColor: CGColor,
+        glowIntensity: Double,
+        dotSize: CGFloat
+    ) {
+        let strength = min(max(glowIntensity, 0.0), 1.45)
+        if strength > 0.03 {
+            let wideBlur = max(3.4, dotSize * 1.55)
+            let tightBlur = max(1.4, dotSize * 0.52)
+            if let wideCol = glowColor.copy(alpha: CGFloat(min(0.86, 0.56 * strength))) {
+                cg.saveGState()
+                cg.setShadow(offset: .zero, blur: wideBlur, color: wideCol)
+                cg.setFillColor(activeColor)
+                cg.addPath(path)
+                cg.fillPath()
+                cg.restoreGState()
+            }
+            if let tightCol = glowColor.copy(alpha: CGFloat(min(0.94, 0.72 * strength))) {
+                cg.saveGState()
+                cg.setShadow(offset: .zero, blur: tightBlur, color: tightCol)
+                cg.setFillColor(activeColor)
+                cg.addPath(path)
+                cg.fillPath()
+                cg.restoreGState()
+            }
+        }
+        cg.setFillColor(activeColor)
+        cg.addPath(path)
+        cg.fillPath()
+    }
+
+    private static func drawDot(
+        in cg: CGContext,
+        rect: CGRect,
+        isLit: Bool,
+        activeColor: CGColor,
+        glowColor: CGColor,
+        glowIntensity: Double,
+        inactiveOpacity: Double
+    ) {
+        let dotSize = rect.width
+        if isLit {
+            let strength = min(max(glowIntensity, 0.0), 1.45)
+            if strength > 0.03, let haloCol = glowColor.copy(alpha: CGFloat(min(0.85, 0.58 * strength))) {
+                cg.saveGState()
+                cg.setShadow(offset: .zero, blur: max(2.2, dotSize * 1.15), color: haloCol)
+                cg.setFillColor(activeColor)
+                cg.fillEllipse(in: rect)
+                cg.restoreGState()
+            }
+            cg.setFillColor(activeColor)
+            cg.fillEllipse(in: rect)
+        } else if inactiveOpacity > 0.005 {
+            cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(inactiveOpacity)).cgColor)
+            cg.fillEllipse(in: rect)
+        }
+    }
+
+    private static func columns(for char: Character) -> Int {
+        switch char {
+        case ":", ".", "!": return 3
+        case "°": return 4
+        case " ": return 3
+        default: return 5
+        }
+    }
+
+    private static func colOffset(for char: Character) -> Int {
+        switch char {
+        case ":", ".", "!": return 1
+        case "°": return 1
+        default: return 0
+        }
+    }
+
+    public static func renderDotMatrixText(
+        _ text: String,
+        dotSize: CGFloat,
+        dotSpacing: CGFloat,
+        activeColor: Color,
+        accentPunctuationColor: Color?,
+        glowColor: Color,
+        glowIntensity: Double,
+        inactiveOpacity: Double,
+        glow: Bool
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let chars = Array(text)
+        let pitch = dotSize + dotSpacing
+        let charGap = dotSize * 1.25
+        let bleedPad: CGFloat = glow ? max(6.0, dotSize * 1.9) : 0
+        let coreWidth: CGFloat = chars.enumerated().reduce(0) { acc, item in
+            let cols = CGFloat(columns(for: item.element))
+            let w = cols * dotSize + max(0, cols - 1) * dotSpacing
+            return acc + w + (item.offset < chars.count - 1 ? charGap : 0)
+        }
+        let coreHeight = 7 * dotSize + 6 * dotSpacing
+        let totalSize = CGSize(
+            width: snapToPixel(coreWidth + bleedPad * 2),
+            height: snapToPixel(coreHeight + bleedPad * 2)
+        )
+
+        let activeCG = resolvedCGColor(activeColor)
+        let punctCG = accentPunctuationColor.map { resolvedCGColor($0) }
+        let bloomCG = resolvedCGColor(glowColor)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            var cursorX: CGFloat = bleedPad
+            let originY: CGFloat = bleedPad
+
+            let inactivePath = CGMutablePath()
+            let mainLitPath = CGMutablePath()
+            let punctLitPath = CGMutablePath()
+
+            for char in chars {
+                let rows = DotMatrixGlyphs.bitmap(for: char)
+                let cols = columns(for: char)
+                let offset = colOffset(for: char)
+                let isPunct = (char == ":" || char == "." || char == "%" || char == "°") && punctCG != nil
+
+                for rowIdx in 0..<7 {
+                    let mask = rows[rowIdx]
+                    for colIdx in 0..<cols {
+                        let bitIndex = 4 - (colIdx + offset)
+                        let isLit = ((mask >> bitIndex) & 1) == 1
+                        let rect = CGRect(
+                            x: cursorX + CGFloat(colIdx) * pitch,
+                            y: originY + CGFloat(rowIdx) * pitch,
+                            width: dotSize,
+                            height: dotSize
+                        )
+                        if isLit {
+                            if isPunct {
+                                punctLitPath.addEllipse(in: rect)
+                            } else {
+                                mainLitPath.addEllipse(in: rect)
+                            }
+                        } else if inactiveOpacity > 0.005 {
+                            inactivePath.addEllipse(in: rect)
+                        }
+                    }
+                }
+                cursorX += CGFloat(cols) * dotSize + CGFloat(max(0, cols - 1)) * dotSpacing + charGap
+            }
+
+            if !inactivePath.isEmpty {
+                cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(inactiveOpacity)).cgColor)
+                cg.addPath(inactivePath)
+                cg.fillPath()
+            }
+            if !mainLitPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: mainLitPath,
+                    activeColor: activeCG,
+                    glowColor: bloomCG,
+                    glowIntensity: glow ? glowIntensity : 0,
+                    dotSize: dotSize
+                )
+            }
+            if !punctLitPath.isEmpty, let punctCG {
+                drawPhosphorPath(
+                    in: cg,
+                    path: punctLitPath,
+                    activeColor: punctCG,
+                    glowColor: punctCG,
+                    glowIntensity: glow ? glowIntensity : 0,
+                    dotSize: dotSize
+                )
+            }
+        }
+        return (img, totalSize, bleedPad)
+    }
+
+    public static func renderWeeklyMatrix(
+        remainingFraction: Double,
+        availWidth: CGFloat,
+        dotSize: CGFloat,
+        dotSpacing: CGFloat,
+        activeColor: Color,
+        glowColor: Color,
+        glowIntensity: Double,
+        inactiveOpacity: Double
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let rows = KIWIDesignTokens.matrixRows
+        let exactHeight = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
+        let pitch = dotSize + dotSpacing
+        let bleedPad: CGFloat = glowIntensity > 0.02 ? max(6.0, dotSize * 1.9) : 0
+        let cols = max(4, Int((availWidth + dotSpacing) / pitch))
+        let totalDots = rows * cols
+        let litDots = Int((min(max(remainingFraction, 0.0), 1.0) * Double(totalDots)).rounded())
+        let totalSize = CGSize(
+            width: snapToPixel(availWidth + bleedPad * 2),
+            height: snapToPixel(exactHeight + bleedPad * 2)
+        )
+
+        let activeCG = resolvedCGColor(activeColor)
+        let glowCG = resolvedCGColor(glowColor)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            let litPath = CGMutablePath()
+            let dimPath = CGMutablePath()
+
+            for c in 0..<cols {
+                for r in 0..<rows {
+                    let idx = c * rows + r
+                    let rect = CGRect(
+                        x: bleedPad + CGFloat(c) * pitch,
+                        y: bleedPad + CGFloat(r) * pitch,
+                        width: dotSize,
+                        height: dotSize
+                    )
+                    if idx < litDots {
+                        litPath.addEllipse(in: rect)
+                    } else if inactiveOpacity > 0.005 {
+                        dimPath.addEllipse(in: rect)
+                    }
+                }
+            }
+            if !dimPath.isEmpty {
+                cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(inactiveOpacity)).cgColor)
+                cg.addPath(dimPath)
+                cg.fillPath()
+            }
+            if !litPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: litPath,
+                    activeColor: activeCG,
+                    glowColor: glowCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotSize
+                )
+            }
+        }
+        return (img, totalSize, bleedPad)
+    }
+
+    public static func renderWeatherGlyph(
+        matrix: [[Int]],
+        dotSize: CGFloat,
+        dotSpacing: CGFloat,
+        primaryColor: Color,
+        accentColor: Color,
+        glowIntensity: Double = 0.85
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let rows = 7
+        let cols = 9
+        let pitch = dotSize + dotSpacing
+        let totalW = CGFloat(cols) * dotSize + CGFloat(cols - 1) * dotSpacing
+        let totalH = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
+        let bleedPad: CGFloat = max(6.0, dotSize * 1.9)
+        let totalSize = CGSize(
+            width: snapToPixel(totalW + bleedPad * 2),
+            height: snapToPixel(totalH + bleedPad * 2)
+        )
+
+        let primaryCG = resolvedCGColor(primaryColor)
+        let accentCG = resolvedCGColor(accentColor)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            let dimPath = CGMutablePath()
+            let primaryPath = CGMutablePath()
+            let accentPath = CGMutablePath()
+
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let cell = matrix[r][c]
+                    let rect = CGRect(
+                        x: bleedPad + CGFloat(c) * pitch,
+                        y: bleedPad + CGFloat(r) * pitch,
+                        width: dotSize,
+                        height: dotSize
+                    )
+                    if cell == 2 {
+                        accentPath.addEllipse(in: rect)
+                    } else if cell == 1 {
+                        primaryPath.addEllipse(in: rect)
+                    } else {
+                        dimPath.addEllipse(in: rect)
+                    }
+                }
+            }
+            if !dimPath.isEmpty {
+                cg.setFillColor(UIColor(white: 1.0, alpha: 0.08).cgColor)
+                cg.addPath(dimPath)
+                cg.fillPath()
+            }
+            if !primaryPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: primaryPath,
+                    activeColor: primaryCG,
+                    glowColor: accentCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotSize
+                )
+            }
+            if !accentPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: accentPath,
+                    activeColor: accentCG,
+                    glowColor: accentCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotSize
+                )
+            }
+        }
+        return (img, totalSize, bleedPad)
+    }
+
+    public static func renderIndicator(
+        isCapsule: Bool,
+        width: CGFloat,
+        height: CGFloat,
+        color: Color,
+        glowRadius: CGFloat = 3.5
+    ) -> (image: UIImage, size: CGSize) {
+        let pad: CGFloat = max(2, glowRadius)
+        let totalSize = CGSize(width: width + pad * 2, height: height + pad * 2)
+        let col = resolvedCGColor(color)
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let rect = CGRect(x: pad, y: pad, width: width, height: height)
+            if glowRadius > 0.5, let glowCol = col.copy(alpha: 0.55) {
+                cg.setShadow(offset: .zero, blur: glowRadius, color: glowCol)
+            }
+            cg.setFillColor(col)
+            if isCapsule {
+                let path = UIBezierPath(roundedRect: rect, cornerRadius: height * 0.5)
+                cg.addPath(path.cgPath)
+                cg.fillPath()
+            } else {
+                cg.fillEllipse(in: rect)
+            }
+        }
+        return (img, totalSize)
+    }
+
+    public static func renderCapsuleProgress(
+        width: CGFloat,
+        height: CGFloat,
+        fraction: Double,
+        activeColor: Color,
+        trackColor: Color,
+        showGapAndEndDot: Bool = false
+    ) -> UIImage {
+        let clamped = min(max(fraction, 0.0), 1.0)
+        let size = CGSize(width: max(2, width), height: max(2, height))
+        let activeCG = resolvedCGColor(activeColor)
+        let trackCG = resolvedCGColor(trackColor)
+        let renderer = makeRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let r = height * 0.5
+            if showGapAndEndDot {
+                let showGap = clamped > 0.04 && clamped < 0.96
+                let gap: CGFloat = showGap ? 4.5 : 0
+                let activeW = max(0, (width - gap) * clamped)
+                let remainW = max(0, width - activeW - gap)
+                if activeW > 1 {
+                    let p = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: activeW, height: height), cornerRadius: r)
+                    cg.setFillColor(activeCG)
+                    cg.addPath(p.cgPath)
+                    cg.fillPath()
+                }
+                if remainW > 1 {
+                    let p = UIBezierPath(roundedRect: CGRect(x: activeW + gap, y: 0, width: remainW, height: height), cornerRadius: r)
+                    cg.setFillColor(trackCG)
+                    cg.addPath(p.cgPath)
+                    cg.fillPath()
+                    let dotD = max(4, height * 0.34)
+                    let dotX = width - max(3, height * 0.25) - dotD
+                    let dotY = (height - dotD) * 0.5
+                    cg.setFillColor(activeCG)
+                    cg.fillEllipse(in: CGRect(x: dotX, y: dotY, width: dotD, height: dotD))
+                }
+            } else {
+                let bg = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: height), cornerRadius: r)
+                cg.setFillColor(trackCG)
+                cg.addPath(bg.cgPath)
+                cg.fillPath()
+                let fillW = clamped <= 0.005 ? 0 : max(height, width * clamped)
+                if fillW > 0 {
+                    let fg = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: min(width, fillW), height: height), cornerRadius: r)
+                    cg.setFillColor(activeCG)
+                    cg.addPath(fg.cgPath)
+                    cg.fillPath()
+                }
+            }
+        }
+    }
+
+    public static func renderBatterySlab(
+        trackW: CGFloat,
+        barHeight: CGFloat,
+        barRadius: CGFloat,
+        clamped: Double,
+        slabColor: Color,
+        haloColor: Color,
+        trackColor: Color,
+        glowStrength: Double
+    ) -> (image: UIImage, pad: CGFloat) {
+        let pad: CGFloat = 10
+        let totalSize = CGSize(width: max(24, trackW) + pad * 2, height: max(12, barHeight) + pad * 2)
+        let activeW: CGFloat = clamped <= 0.005 ? 0 : min(trackW, max(barRadius * 1.45, trackW * clamped))
+        let trackCG = resolvedCGColor(trackColor)
+        let slabCG = resolvedCGColor(slabColor)
+        let haloCG = resolvedCGColor(haloColor)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let trackRect = CGRect(x: pad, y: pad, width: trackW, height: barHeight)
+            let trackPath = UIBezierPath(roundedRect: trackRect, cornerRadius: barRadius)
+            cg.setFillColor(trackCG)
+            cg.addPath(trackPath.cgPath)
+            cg.fillPath()
+
+            if activeW > 0 {
+                let activeRect = CGRect(x: pad, y: pad, width: activeW, height: barHeight)
+                let activePath = UIBezierPath(roundedRect: activeRect, cornerRadius: barRadius)
+                cg.saveGState()
+                if let gCol = haloCG.copy(alpha: CGFloat(0.55 * glowStrength)) {
+                    cg.setShadow(offset: .zero, blur: 8.5, color: gCol)
+                }
+                cg.setFillColor(slabCG)
+                cg.addPath(activePath.cgPath)
+                cg.fillPath()
+                cg.restoreGState()
+            }
+
+            let markerH = barHeight * 0.64
+            let markerRect = CGRect(x: pad + trackW * 0.5 - 0.75, y: pad + (barHeight - markerH) * 0.5, width: 1.5, height: markerH)
+            let markerCol = clamped >= 0.51
+                ? UIColor(white: 0.0, alpha: 0.16).cgColor
+                : UIColor(white: 1.0, alpha: 0.22).cgColor
+            cg.setFillColor(markerCol)
+            cg.addPath(UIBezierPath(roundedRect: markerRect, cornerRadius: 0.75).cgPath)
+            cg.fillPath()
+        }
+        return (img, pad)
+    }
+
+    public static func renderRingGauge(
+        size: CGFloat,
+        lineWidth: CGFloat,
+        progress: Double,
+        isMD3: Bool,
+        focalColor: Color,
+        trackColor: Color
+    ) -> UIImage {
+        let clamped = min(max(progress, 0.0), 1.0)
+        let canvasSize = CGSize(width: max(12, size), height: max(12, size))
+        let focalCG = resolvedCGColor(focalColor)
+        let trackCG = resolvedCGColor(trackColor)
+        let renderer = makeRenderer(size: canvasSize)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let center = CGPoint(x: size * 0.5, y: size * 0.5)
+            if isMD3 {
+                let r = max(4, size * 0.5 - lineWidth * 0.5)
+                let startA = -CGFloat.pi * 0.5
+                let gap = 0.05
+                cg.setLineWidth(lineWidth)
+                cg.setLineCap(.round)
+                if clamped + gap < 1.0 {
+                    cg.setStrokeColor(trackCG)
+                    cg.addArc(center: center, radius: r, startAngle: startA + CGFloat(clamped + gap) * .pi * 2, endAngle: startA + .pi * 2, clockwise: false)
+                    cg.strokePath()
+                }
+                if clamped > 0.005 {
+                    cg.setStrokeColor(focalCG)
+                    cg.addArc(center: center, radius: r, startAngle: startA, endAngle: startA + CGFloat(clamped) * .pi * 2, clockwise: false)
+                    cg.strokePath()
+                }
+            } else {
+                let tickCount = 24
+                let activeTicks = Int((clamped * Double(tickCount)).rounded())
+                let outerR = size * 0.5 - 1.5
+                let innerR = outerR - max(5.0, lineWidth * 0.95)
+                cg.setLineCap(.round)
+                for i in 0..<tickCount {
+                    let angle = -Double.pi * 0.5 + (Double(i) / Double(tickCount)) * Double.pi * 2.0
+                    let cosA = CGFloat(cos(angle))
+                    let sinA = CGFloat(sin(angle))
+                    let isHead = (i + 1 == activeTicks)
+                    let isLit = (i + 1 < activeTicks)
+                    if isHead {
+                        cg.setStrokeColor(focalCG)
+                        cg.setLineWidth(2.5)
+                    } else if isLit {
+                        cg.setStrokeColor(focalCG.copy(alpha: 0.90) ?? focalCG)
+                        cg.setLineWidth(1.75)
+                    } else {
+                        cg.setStrokeColor(UIColor(white: 1.0, alpha: 0.16).cgColor)
+                        cg.setLineWidth(1.75)
+                    }
+                    cg.move(to: CGPoint(x: center.x + cosA * innerR, y: center.y + sinA * innerR))
+                    cg.addLine(to: CGPoint(x: center.x + cosA * outerR, y: center.y + sinA * outerR))
+                    cg.strokePath()
+                }
+            }
+        }
+    }
+
+    public static func renderSymbol(
+        systemName: String,
+        pointSize: CGFloat,
+        weight: UIImage.SymbolWeight = .medium,
+        color: Color
+    ) -> UIImage? {
+        let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+        guard let sym = UIImage(systemName: systemName, withConfiguration: cfg) else { return nil }
+        let uiCol = resolvedUIColor(color)
+        let targetSize = CGSize(width: max(4, sym.size.width), height: max(4, sym.size.height))
+        let renderer = makeRenderer(size: targetSize)
+        return renderer.image { _ in
+            sym.withTintColor(uiCol, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+
+    public static func renderPlainText(
+        _ text: String,
+        fontSize: CGFloat,
+        color: Color,
+        glowColor: Color,
+        glowIntensity: Double,
+        glow: Bool
+    ) -> (image: UIImage, size: CGSize) {
+        let baseFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+        let roundedFont: UIFont
+        if let desc = baseFont.fontDescriptor.withDesign(.rounded) {
+            roundedFont = UIFont(descriptor: desc, size: fontSize)
+        } else {
+            roundedFont = baseFont
+        }
+        let uiCol = resolvedUIColor(color)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: roundedFont,
+            .foregroundColor: uiCol,
+            .kern: -0.4
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let measured = attrStr.boundingRect(
+            with: CGSize(width: 1200, height: 400),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        let pad: CGFloat = glow ? 6 : 2
+        let coreW = ceil(max(2, measured.width))
+        let coreH = ceil(max(2, measured.height))
+        let totalSize = CGSize(width: coreW + pad * 2, height: coreH + pad * 2)
+        let glowCG = resolvedCGColor(glowColor)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            if glow && glowIntensity > 0.05, let shadowCol = glowCG.copy(alpha: CGFloat(0.32 * glowIntensity)) {
+                cg.setShadow(offset: .zero, blur: 6, color: shadowCol)
+            }
+            attrStr.draw(at: CGPoint(x: pad - measured.minX, y: pad - measured.minY))
+        }
+        return (img, totalSize)
+    }
+
+    /// Renders crisp vector `KIWIDotMatrix.ttf` clock digits at exact native `@3x` Retina pixels
+    /// (zero bitmap resampling blur) with optional smooth Gaussian glow for iOS Clear / Tinted modes.
+    public static func renderDotFontClockText(
+        _ text: String,
+        fontSize: CGFloat,
+        useDotMatrix: Bool,
+        activeColor: Color,
+        accentPunctuationColor: Color?,
+        glowColor: Color,
+        glowIntensity: Double
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        KIWIDotFontRegistrar.ensureRegistered()
+        let ctFont: CTFont
+        if useDotMatrix, let customFont = UIFont(name: "KIWIDotMatrix", size: fontSize) {
+            ctFont = customFont as CTFont
+        } else {
+            let sys = UIFont.monospacedDigitSystemFont(ofSize: fontSize * 0.82, weight: .bold)
+            ctFont = sys as CTFont
+        }
+
+        let activeCG = resolvedCGColor(activeColor)
+        let punctCG = accentPunctuationColor.map { resolvedCGColor($0) } ?? activeCG
+        let glowCG = resolvedCGColor(glowColor)
+
+        let attributed = NSMutableAttributedString()
+        for ch in text {
+            let isPunct = (ch == ":" || ch == ".")
+            let attrs: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): isPunct ? punctCG : activeCG
+            ]
+            attributed.append(NSAttributedString(string: String(ch), attributes: attrs))
+        }
+
+        let line = CTLineCreateWithAttributedString(attributed)
+        let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let strength = min(max(glowIntensity, 0.0), 1.45)
+        let wideGlowRadius = max(3.2, fontSize * 0.19)
+        let tightGlowRadius = max(1.4, fontSize * 0.065)
+        let pad = snapToPixel(strength > 0.04 ? ceil(wideGlowRadius * 1.75) : 2.0)
+        let coreW = max(4.0, glyphBounds.width)
+        let coreH = max(4.0, glyphBounds.height)
+        let totalSize = CGSize(
+            width: snapToPixel(coreW + pad * 2),
+            height: snapToPixel(coreH + pad * 2)
+        )
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            cg.setAllowsFontSmoothing(false)
+            cg.setShouldSmoothFonts(false)
+            // Flip from UIKit top-left to CoreText bottom-left origin
+            cg.translateBy(x: 0, y: totalSize.height)
+            cg.scaleBy(x: 1, y: -1)
+
+            let drawX = (totalSize.width - coreW) * 0.5 - glyphBounds.minX
+            let drawY = (totalSize.height - coreH) * 0.5 - glyphBounds.minY
+
+            if strength > 0.04 {
+                if let wideHalo = glowCG.copy(alpha: CGFloat(min(0.84, 0.52 * strength))) {
+                    cg.saveGState()
+                    cg.setShadow(offset: .zero, blur: wideGlowRadius, color: wideHalo)
+                    cg.textPosition = CGPoint(x: drawX, y: drawY)
+                    CTLineDraw(line, cg)
+                    cg.restoreGState()
+                }
+                if let tightHalo = glowCG.copy(alpha: CGFloat(min(0.92, 0.68 * strength))) {
+                    cg.saveGState()
+                    cg.setShadow(offset: .zero, blur: tightGlowRadius, color: tightHalo)
+                    cg.textPosition = CGPoint(x: drawX, y: drawY)
+                    CTLineDraw(line, cg)
+                    cg.restoreGState()
+                }
+            }
+
+            // Crisp un-blurred foreground vector pass on top of dual phosphor glow
+            cg.textPosition = CGPoint(x: drawX, y: drawY)
+            CTLineDraw(line, cg)
+        }
+        return (img, totalSize, pad)
+    }
+
+    /// Renders a crisp full-color UI label bitmap at `@3x` for iOS Clear / Tinted Home Screen widgets
+    /// so custom widget text colors remain vibrant at exact 1:1 native point size instead of reverting to monochrome.
+    public static func renderStyledLabel(
+        _ text: String,
+        fontSize: CGFloat,
+        weight: UIFont.Weight,
+        design: UIFontDescriptor.SystemDesign,
+        monospacedDigits: Bool = false,
+        color: Color,
+        glowColor: Color? = nil,
+        glowRadius: CGFloat = 0
+    ) -> (image: UIImage, size: CGSize, coreSize: CGSize, pad: CGFloat) {
+        let baseFont: UIFont = monospacedDigits
+            ? UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
+            : UIFont.systemFont(ofSize: fontSize, weight: weight)
+        let finalFont: UIFont
+        if design != .default, let desc = baseFont.fontDescriptor.withDesign(design) {
+            finalFont = UIFont(descriptor: desc, size: fontSize)
+        } else {
+            finalFont = baseFont
+        }
+        let uiCol = resolvedUIColor(color)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: finalFont,
+            .foregroundColor: uiCol
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let measured = attrStr.boundingRect(
+            with: CGSize(width: 900, height: 120),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        let pad: CGFloat = glowRadius > 0.5 ? ceil(glowRadius * 1.4) : 1.0
+        let coreW = snapToPixel(max(2.0, ceil(measured.width)))
+        let coreH = snapToPixel(max(ceil(finalFont.lineHeight), ceil(measured.height)))
+        let totalSize = CGSize(
+            width: snapToPixel(coreW + pad * 2),
+            height: snapToPixel(coreH + pad * 2)
+        )
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            if let glowColor, glowRadius > 0.5 {
+                let glowCG = resolvedCGColor(glowColor)
+                cg.setShadow(offset: .zero, blur: glowRadius, color: glowCG)
+            }
+            let drawY = pad + (coreH - measured.height) * 0.5 - measured.minY
+            attrStr.draw(at: CGPoint(x: pad - measured.minX, y: drawY))
+        }
+        return (img, totalSize, CGSize(width: coreW, height: coreH), pad)
+    }
+
+    public static func renderMultiRowDotBar(
+        size: CGSize,
+        rows: Int,
+        progress: Double,
+        dotColor: Color,
+        focalAccent: Color,
+        glowColor: Color,
+        glowIntensity: Double,
+        inactiveOpacity: Double
+    ) -> UIImage {
+        let clamped = min(max(progress, 0.0), 1.0)
+        let gap: CGFloat = 3.4
+        let dotDiameter = max(3.6, (size.height - CGFloat(rows - 1) * gap) / CGFloat(rows))
+        let cols = max(10, Int((size.width + gap) / (dotDiameter + gap)))
+        let totalDots = rows * cols
+        let litDots = Int((clamped * Double(totalDots)).rounded())
+        let dotCG = resolvedCGColor(dotColor)
+        let focalCG = resolvedCGColor(focalAccent)
+        let glowCG = resolvedCGColor(glowColor)
+
+        let renderer = makeRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let gridW = CGFloat(cols) * dotDiameter + CGFloat(cols - 1) * gap
+            let originX = max(0, (size.width - gridW) * 0.5)
+            for c in 0..<cols {
+                for r in 0..<rows {
+                    let linearIndex = c * rows + r
+                    let rect = CGRect(
+                        x: originX + CGFloat(c) * (dotDiameter + gap),
+                        y: CGFloat(r) * (dotDiameter + gap),
+                        width: dotDiameter,
+                        height: dotDiameter
+                    )
+                    let isLit = linearIndex < litDots
+                    let isFrontier = isLit && (linearIndex >= litDots - rows)
+                    drawDot(
+                        in: cg,
+                        rect: rect,
+                        isLit: isLit,
+                        activeColor: isFrontier ? focalCG : dotCG,
+                        glowColor: isFrontier ? focalCG : glowCG,
+                        glowIntensity: glowIntensity,
+                        inactiveOpacity: inactiveOpacity
+                    )
+                }
+            }
+        }
+    }
+
+    public static func renderSegmentedTrack(
+        size: CGSize,
+        segments: Int,
+        progress: Double,
+        isCapsule: Bool,
+        activeColor: Color,
+        focalAccent: Color
+    ) -> UIImage {
+        let clamped = min(max(progress, 0.0), 1.0)
+        let count = max(10, min(segments, Int(size.width / 9.2)))
+        let activeCount = Int((clamped * Double(count)).rounded())
+        let gap: CGFloat = 4.2
+        let itemW = max(3.0, (size.width - CGFloat(count - 1) * gap) / CGFloat(count))
+        let h = size.height
+        let activeCG = resolvedCGColor(activeColor)
+        let focalCG = resolvedCGColor(focalAccent)
+        let dimCG = UIColor(white: 1.0, alpha: 0.14).cgColor
+
+        let renderer = makeRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            for i in 0..<count {
+                let x = CGFloat(i) * (itemW + gap)
+                let isPassed = i + 1 < activeCount
+                let isCurrentHead = (i + 1 == activeCount)
+                cg.setFillColor(isCurrentHead ? focalCG : (isPassed ? activeCG : dimCG))
+                if isCapsule {
+                    let p = UIBezierPath(roundedRect: CGRect(x: x, y: 0, width: itemW, height: h), cornerRadius: itemW * 0.5)
+                    cg.addPath(p.cgPath)
+                    cg.fillPath()
+                } else {
+                    let slant: CGFloat = min(3.4, h * 0.30)
+                    cg.beginPath()
+                    cg.move(to: CGPoint(x: x + slant, y: 0))
+                    cg.addLine(to: CGPoint(x: x + itemW + slant, y: 0))
+                    cg.addLine(to: CGPoint(x: x + itemW, y: h))
+                    cg.addLine(to: CGPoint(x: x, y: h))
+                    cg.closePath()
+                    cg.fillPath()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Hand-Crafted 13x13 Chinese + 5x7 ASCII Vector LED Page Title (Unified Phosphor Glow)
+
+public enum KIWICJKTitleGlyphs {
+    /// Pixel-crafted 13-row LED matrix bitmaps for every KIWI page title character.
+    /// Every stroke is strictly 1 LED bead wide with guaranteed empty-bead air gaps between radicals,
+    /// eliminating anti-aliasing clumps and matching Home "KIWI" LED crispness 1:1.
+    public static let table13: [Character: [String]] = [
+        "大": [
+            "......#......",
+            "......#......",
+            "......#......",
+            "......#......",
+            ".###########.",
+            "......#......",
+            "......#......",
+            ".....#.#.....",
+            ".....#.#.....",
+            "....#...#....",
+            "...#.....#...",
+            "..#.......#..",
+            ".#.........#."
+        ],
+        "文": [
+            "......#......",
+            "......#......",
+            ".###########.",
+            ".............",
+            "...#.....#...",
+            "...#.....#...",
+            "....#...#....",
+            ".....#.#.....",
+            "......#......",
+            ".....#.#.....",
+            "....#...#....",
+            "..##.....##..",
+            "##.........##"
+        ],
+        "件": [
+            "..#.....#....",
+            "..#...#.#....",
+            ".#....#.#....",
+            ".#...######..",
+            "#.#..#..#....",
+            "..#.....#....",
+            "..#.....#....",
+            "..#.#########",
+            "..#.....#....",
+            "..#.....#....",
+            "..#.....#....",
+            "..#.....#....",
+            "..#.....#...."
+        ],
+        "夹": [
+            "......#......",
+            "......#......",
+            "..#########..",
+            "......#......",
+            "...#..#..#...",
+            "....#.#.#....",
+            "......#......",
+            ".###########.",
+            "......#......",
+            ".....#.#.....",
+            "....#...#....",
+            "...#.....#...",
+            ".##.......##."
+        ],
+        "额": [
+            "...#...######",
+            ".#####....#..",
+            "#.....#..#...",
+            "..#.....#####",
+            ".####...#...#",
+            "#...#...#.#.#",
+            "...#....#.#.#",
+            "..#.#...#.#.#",
+            ".#...#..#.#.#",
+            "#.####..#.#.#",
+            "..#..#....#..",
+            "..#..#...#.#.",
+            "..####..#...#"
+        ],
+        "度": [
+            "......#......",
+            "..###########",
+            "..#..........",
+            "..#..#...#...",
+            "..#.#########",
+            "..#..#...#...",
+            "..#..#####...",
+            "..#..........",
+            "..#.#######..",
+            "..#..#...#...",
+            ".#....###....",
+            ".#...#...#...",
+            "#..##.....##."
+        ],
+        "效": [
+            "...#....#....",
+            "...#....#....",
+            "#######.#....",
+            "........#####",
+            ".#...#.#...#.",
+            "#.....#....#.",
+            ".#...#....#..",
+            "..#.#.....#..",
+            "...#.....#...",
+            "..#.#...#.#..",
+            ".#...#...#...",
+            "#.......#..#.",
+            ".......#....#"
+        ],
+        "果": [
+            "..#########..",
+            "..#...#...#..",
+            "..#...#...#..",
+            "..#########..",
+            "..#...#...#..",
+            "..#...#...#..",
+            "..#########..",
+            "......#......",
+            ".###########.",
+            "....#.#.#....",
+            "...#..#..#...",
+            "..#...#...#..",
+            ".#....#....#."
+        ],
+        "调": [
+            ".#...########",
+            "..#..#...#..#",
+            ".....#..###.#",
+            "###..#...#..#",
+            "..#..#.####.#",
+            "..#..#......#",
+            "..#..#.####.#",
+            "..#..#.#..#.#",
+            "..#..#.#..#.#",
+            "..#..#.####.#",
+            "..#.#.......#",
+            "..#..#......#",
+            "....#.....##."
+        ],
+        "校": [
+            "..#......#...",
+            "..#......#...",
+            "..#...#######",
+            "#####........",
+            "..#....#...#.",
+            ".#.#..#.....#",
+            ".#..#..#...#.",
+            "#.#.....#.#..",
+            "#.#......#...",
+            "..#.....#.#..",
+            "..#....#...#.",
+            "..#...#.....#",
+            "..#..#......#"
+        ],
+        "倒": [
+            "..#.........#",
+            "..#.#####...#",
+            ".#....#.....#",
+            ".#...#..#.#.#",
+            "#.#.#####.#.#",
+            "..#...#...#.#",
+            "..#...#...#.#",
+            "..#.#####.#.#",
+            "..#...#...#.#",
+            "..#...#...#.#",
+            "..#...###...#",
+            "..#.###.....#",
+            "..#.......##."
+        ],
+        "计": [
+            ".#.......#...",
+            "..#......#...",
+            ".........#...",
+            ".........#...",
+            "####.....#...",
+            "...#.....#...",
+            "...#..#######",
+            "...#.....#...",
+            "...#.....#...",
+            "...#.....#...",
+            "...#.#...#...",
+            "...##....#...",
+            ".........#..."
+        ],
+        "时": [
+            "..........#..",
+            "..........#..",
+            "#####.....#..",
+            "#...#.....#..",
+            "#...#.#######",
+            "#...#.....#..",
+            "#####.....#..",
+            "#...#..#..#..",
+            "#...#...#.#..",
+            "#...#.....#..",
+            "#####.....#..",
+            "..........#..",
+            "........##..."
+        ],
+        "A": [
+            ".......",
+            "..###..",
+            ".#...#.",
+            "#.....#",
+            "#.....#",
+            "#.....#",
+            "#.....#",
+            "#######",
+            "#.....#",
+            "#.....#",
+            "#.....#",
+            "#.....#",
+            "......."
+        ],
+        "I": [
+            ".....",
+            "#####",
+            "..#..",
+            "..#..",
+            "..#..",
+            "..#..",
+            "..#..",
+            "..#..",
+            "..#..",
+            "..#..",
+            "..#..",
+            "#####",
+            "....."
+        ],
+        " ": Array(repeating: "..", count: 13)
+    ]
+
+    private static var fallbackCache: [Character: [[Bool]]] = [:]
+
+    public static func matrix13(for char: Character) -> [[Bool]] {
+        let upper = Character(String(char).uppercased())
+        if let rows = table13[char] ?? table13[upper] {
+            return rows.map { $0.map { $0 == "#" } }
+        }
+        if let cached = fallbackCache[char] {
+            return cached
+        }
+        let gridH = 13
+        let grayCS = CGColorSpaceCreateDeviceGray()
+        let ctFont = CTFontCreateWithName("PingFangSC-Regular" as CFString, 11.5, nil)
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1.0, alpha: 1.0)
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(char), attributes: attrs))
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let cols = max(4, min(14, Int(ceil(bounds.width)) + 1))
+        var pixels = [UInt8](repeating: 0, count: cols * gridH)
+        if let gCtx = CGContext(
+            data: &pixels,
+            width: cols,
+            height: gridH,
+            bitsPerComponent: 8,
+            bytesPerRow: cols,
+            space: grayCS,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) {
+            gCtx.setAllowsAntialiasing(true)
+            gCtx.setShouldAntialias(true)
+            gCtx.setFillColor(gray: 0, alpha: 1)
+            gCtx.fill(CGRect(x: 0, y: 0, width: cols, height: gridH))
+            let drawX = (CGFloat(cols) - bounds.width) * 0.5 - bounds.minX
+            let drawY = (CGFloat(gridH) - bounds.height) * 0.5 - bounds.minY
+            gCtx.textPosition = CGPoint(x: drawX, y: drawY)
+            CTLineDraw(line, gCtx)
+        }
+        var grid = Array(repeating: Array(repeating: false, count: cols), count: gridH)
+        for r in 0..<gridH {
+            for c in 0..<cols {
+                grid[r][c] = pixels[r * cols + c] >= 115
+            }
+        }
+        fallbackCache[char] = grid
+        return grid
+    }
+
+    public static func isPureASCII(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { $0.isASCII }
+    }
+}
+
+public struct KIWIDotMatrixTitle: View {
+    public var text: String
+    public var theme: KIWIThemeConfiguration
+
+    public init(_ text: String, theme: KIWIThemeConfiguration) {
+        self.text = text
+        self.theme = theme
+    }
+
+    private func asciiColumns(for char: Character) -> Int {
+        switch char {
+        case ":", ".", "!": return 3
+        case "°": return 4
+        case " ": return 3
+        default: return 5
+        }
+    }
+
+    private func asciiColOffset(for char: Character) -> Int {
+        switch char {
+        case ":", ".", "!": return 1
+        case "°": return 1
+        default: return 0
+        }
+    }
+
+    private func buildDotLayout() -> (rects: [CGRect], coreSize: CGSize) {
+        let chars = Array(text)
+        var rects: [CGRect] = []
+
+        if KIWICJKTitleGlyphs.isPureASCII(text) {
+            let dotSize: CGFloat = 2.75
+            let dotGap: CGFloat = 1.00
+            let pitch = dotSize + dotGap
+            let charGap: CGFloat = 3.6
+            var cx: CGFloat = 0
+
+            for (idx, char) in chars.enumerated() {
+                let rows = DotMatrixGlyphs.bitmap(for: char)
+                let cols = asciiColumns(for: char)
+                let offset = asciiColOffset(for: char)
+                for r in 0..<7 {
+                    let mask = rows[r]
+                    for c in 0..<cols {
+                        let bitIndex = 4 - (c + offset)
+                        if ((mask >> bitIndex) & 1) == 1 {
+                            rects.append(CGRect(
+                                x: cx + CGFloat(c) * pitch,
+                                y: CGFloat(r) * pitch,
+                                width: dotSize,
+                                height: dotSize
+                            ))
+                        }
+                    }
+                }
+                cx += CGFloat(cols) * pitch - dotGap + (idx < chars.count - 1 ? charGap : 0)
+            }
+            let coreH = 6 * pitch + dotSize
+            return (rects, CGSize(width: max(4, cx), height: coreH))
+        } else {
+            let dotSize: CGFloat = 1.56
+            let dotGap: CGFloat = 0.58
+            let pitch = dotSize + dotGap
+            let charGap: CGFloat = 4.2
+            var cx: CGFloat = 0
+
+            for (idx, char) in chars.enumerated() {
+                let matrix = KIWICJKTitleGlyphs.matrix13(for: char)
+                let cols = matrix.first?.count ?? 0
+                for r in 0..<matrix.count {
+                    for c in 0..<cols where matrix[r][c] {
+                        rects.append(CGRect(
+                            x: cx + CGFloat(c) * pitch,
+                            y: CGFloat(r) * pitch,
+                            width: dotSize,
+                            height: dotSize
+                        ))
+                    }
+                }
+                cx += CGFloat(cols) * pitch - dotGap + (idx < chars.count - 1 ? charGap : 0)
+            }
+            let coreH = 12 * pitch + dotSize
+            return (rects, CGSize(width: max(4, cx), height: coreH))
+        }
+    }
+
+    public var body: some View {
+        let layout = buildDotLayout()
+        let padX: CGFloat = 6.5
+        let padY: CGFloat = 7.0
+        let totalW = layout.coreSize.width + padX * 2
+        let totalH = layout.coreSize.height + padY * 2
+        let activeColor = theme.resolvedDotColor
+        let glowColor = theme.resolvedDotGlowColor
+        let glowIntensity = theme.resolvedGlowMultiplier
+
+        Canvas { context, _ in
+            var dotsPath = Path()
+            for rect in layout.rects {
+                dotsPath.addEllipse(in: rect.offsetBy(dx: padX, dy: padY))
+            }
+
+            if glowIntensity > 0.04 {
+                // Pass 1: Wide soft ambient phosphor bloom (single offscreen shadow pass)
+                context.drawLayer { layer in
+                    layer.addFilter(.shadow(
+                        color: glowColor.opacity(min(0.90, 0.64 * glowIntensity)),
+                        radius: 5.5,
+                        x: 0,
+                        y: 0,
+                        options: .shadowOnly
+                    ))
+                    layer.fill(dotsPath, with: .color(.white))
+                }
+
+                // Pass 2: Tight crisp hot-rim LED halo directly on main pass
+                context.stroke(
+                    dotsPath,
+                    with: .color(glowColor.opacity(min(0.72, 0.48 * glowIntensity))),
+                    lineWidth: 1.15
+                )
+            }
+
+            // Pass 3: Razor-sharp native Retina vector LED bead cores
+            context.fill(dotsPath, with: .color(activeColor))
+        }
+        .frame(width: totalW, height: totalH)
+        .fixedSize()
+        .accessibilityLabel(text)
+    }
+}
+
+// MARK: - Clear/Tinted-Safe Color-Synchronized Widget Text
+
+public struct KIWIWidgetTintedText: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    public var text: String
+    public var fontSize: CGFloat
+    public var weight: Font.Weight
+    public var design: Font.Design
+    public var color: Color
+    public var glowColor: Color?
+    public var glowRadius: CGFloat
+    public var monospacedDigits: Bool
+    public var minimumScaleFactor: CGFloat
+    public var preserveColorInClearMode: Bool
+
+    public init(
+        _ text: String,
+        size: CGFloat,
+        weight: Font.Weight = .semibold,
+        design: Font.Design = .rounded,
+        color: Color,
+        glowColor: Color? = nil,
+        glowRadius: CGFloat = 0,
+        monospacedDigits: Bool = false,
+        minimumScaleFactor: CGFloat = 0.75,
+        preserveColorInClearMode: Bool = false
+    ) {
+        self.text = text
+        self.fontSize = size
+        self.weight = weight
+        self.design = design
+        self.color = color
+        self.glowColor = glowColor
+        self.glowRadius = glowRadius
+        self.monospacedDigits = monospacedDigits
+        self.minimumScaleFactor = minimumScaleFactor
+        self.preserveColorInClearMode = preserveColorInClearMode
+    }
+
+    #if canImport(UIKit)
+    private var uiWeight: UIFont.Weight {
+        switch weight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+
+    private var uiDesign: UIFontDescriptor.SystemDesign {
+        switch design {
+        case .monospaced: return .monospaced
+        case .rounded: return .rounded
+        case .serif: return .serif
+        default: return .default
+        }
+    }
+    #endif
+
+    public var body: some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor && preserveColorInClearMode {
+            let rendered = KIWIWidgetBitmapRenderer.renderStyledLabel(
+                text,
+                fontSize: fontSize,
+                weight: uiWeight,
+                design: uiDesign,
+                monospacedDigits: monospacedDigits,
+                color: color,
+                glowColor: glowColor,
+                glowRadius: glowRadius
+            )
+            let coreW = rendered.coreSize.width
+            let coreH = rendered.coreSize.height
+            ViewThatFits(in: .horizontal) {
+                Image(uiImage: rendered.image)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: coreW, height: coreH, alignment: .center)
+
+                Image(uiImage: rendered.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(
+                        minHeight: max(8, coreH * minimumScaleFactor),
+                        maxHeight: coreH,
+                        alignment: .leading
+                    )
+            }
+            .accessibilityLabel(text)
+        } else {
+            nativeText
+        }
+        #else
+        nativeText
+        #endif
+    }
+
+    @ViewBuilder
+    private var nativeText: some View {
+        let base = Text(text)
+            .font(.system(size: fontSize, weight: weight, design: design))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(minimumScaleFactor)
+            .truncationMode(.tail)
+            .shadow(color: glowColor ?? .clear, radius: glowRadius)
+
+        if monospacedDigits {
+            base.monospacedDigit()
+        } else {
+            base
+        }
+    }
+}
+#endif
 
 // MARK: - Unified Phosphor Glow Dot-Matrix Text
 
 public struct DotMatrixText: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var text: String
     public var dotSize: CGFloat
     public var dotSpacing: CGFloat
@@ -165,7 +1608,7 @@ public struct DotMatrixText: View {
         self.activeColor = activeColor
         self.accentPunctuationColor = accentPunctuationColor
         self.glowColor = glowColor
-        self.glowIntensity = min(max(glowIntensity, 0.0), 1.0)
+        self.glowIntensity = min(max(glowIntensity, 0.0), 1.45)
         self.inactiveOpacity = inactiveOpacity
         self.enabled = enabled
         self.glow = glow
@@ -188,9 +1631,77 @@ public struct DotMatrixText: View {
         }
     }
 
+    private func drawCanvasGlyphs(
+        in context: inout GraphicsContext,
+        chars: [Character],
+        bleedPad: CGFloat,
+        pitch: CGFloat,
+        charGap: CGFloat,
+        bloomTint: Color
+    ) {
+        var cursorX: CGFloat = bleedPad
+        let originY: CGFloat = bleedPad
+        var inactivePath = Path()
+        var mainLitPath = Path()
+        var punctLitPath = Path()
+
+        for char in chars {
+            let rows = DotMatrixGlyphs.bitmap(for: char)
+            let cols = columns(for: char)
+            let offset = colOffset(for: char)
+            let isPunct = (char == ":" || char == "." || char == "%" || char == "°") && accentPunctuationColor != nil
+
+            for rowIdx in 0..<7 {
+                let mask = rows[rowIdx]
+                for colIdx in 0..<cols {
+                    let bitIndex = 4 - (colIdx + offset)
+                    let isLit = ((mask >> bitIndex) & 1) == 1
+                    let rect = CGRect(
+                        x: cursorX + CGFloat(colIdx) * pitch,
+                        y: originY + CGFloat(rowIdx) * pitch,
+                        width: dotSize,
+                        height: dotSize
+                    )
+                    if isLit {
+                        if isPunct {
+                            punctLitPath.addEllipse(in: rect)
+                        } else {
+                            mainLitPath.addEllipse(in: rect)
+                        }
+                    } else if inactiveOpacity > 0.005 {
+                        inactivePath.addEllipse(in: rect)
+                    }
+                }
+            }
+            cursorX += CGFloat(cols) * dotSize + CGFloat(max(0, cols - 1)) * dotSpacing + charGap
+        }
+
+        if !inactivePath.isEmpty {
+            context.fill(inactivePath, with: .color(.white.opacity(inactiveOpacity)))
+        }
+        DotMatrixPixel.drawPhosphorPath(
+            in: &context,
+            litPath: mainLitPath,
+            activeColor: activeColor,
+            glowColor: bloomTint,
+            glowIntensity: glow ? glowIntensity : 0,
+            dotSize: dotSize
+        )
+        if let punctColor = accentPunctuationColor {
+            DotMatrixPixel.drawPhosphorPath(
+                in: &context,
+                litPath: punctLitPath,
+                activeColor: punctColor,
+                glowColor: punctColor,
+                glowIntensity: glow ? glowIntensity : 0,
+                dotSize: dotSize
+            )
+        }
+    }
+
     public var body: some View {
         let bloomTint = glowColor ?? accentPunctuationColor ?? activeColor
-        let bleedPad: CGFloat = glow ? dotSize * 1.1 : 0
+        let bleedPad: CGFloat = glow ? max(6.0, dotSize * 1.9) : 0
 
         if enabled {
             let chars = Array(text)
@@ -203,51 +1714,85 @@ public struct DotMatrixText: View {
             }
             let coreHeight = 7 * dotSize + 6 * dotSpacing
 
-            Canvas { context, _ in
-                var cursorX: CGFloat = bleedPad
-                let originY: CGFloat = bleedPad
-
-                for char in chars {
-                    let rows = DotMatrixGlyphs.bitmap(for: char)
-                    let cols = columns(for: char)
-                    let offset = colOffset(for: char)
-                    let isPunct = (char == ":" || char == "." || char == "%" || char == "°")
-                    let litColor = (isPunct && accentPunctuationColor != nil) ? accentPunctuationColor! : activeColor
-                    let haloTint = isPunct ? litColor : bloomTint
-
-                    for rowIdx in 0..<7 {
-                        let mask = rows[rowIdx]
-                        for colIdx in 0..<cols {
-                            let bitIndex = 4 - (colIdx + offset)
-                            let isLit = ((mask >> bitIndex) & 1) == 1
-                            let rect = CGRect(
-                                x: cursorX + CGFloat(colIdx) * pitch,
-                                y: originY + CGFloat(rowIdx) * pitch,
-                                width: dotSize,
-                                height: dotSize
-                            )
-                            DotMatrixPixel.draw(
-                                in: &context,
-                                rect: rect,
-                                isLit: isLit,
-                                activeColor: litColor,
-                                glowColor: haloTint,
-                                glowIntensity: glow ? glowIntensity : 0,
-                                inactiveOpacity: inactiveOpacity
-                            )
-                        }
-                    }
-                    cursorX += CGFloat(cols) * dotSize + CGFloat(max(0, cols - 1)) * dotSpacing + charGap
+            #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+            if widgetRenderingMode != .fullColor {
+                let rendered = KIWIWidgetBitmapRenderer.renderDotMatrixText(
+                    text,
+                    dotSize: dotSize,
+                    dotSpacing: dotSpacing,
+                    activeColor: activeColor,
+                    accentPunctuationColor: accentPunctuationColor,
+                    glowColor: bloomTint,
+                    glowIntensity: glowIntensity,
+                    inactiveOpacity: inactiveOpacity,
+                    glow: glow
+                )
+                Image(uiImage: rendered.image)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: rendered.size.width, height: rendered.size.height)
+                    .padding(-rendered.pad)
+                    .accessibilityLabel(text)
+            } else {
+                Canvas { context, _ in
+                    drawCanvasGlyphs(
+                        in: &context,
+                        chars: chars,
+                        bleedPad: bleedPad,
+                        pitch: pitch,
+                        charGap: charGap,
+                        bloomTint: bloomTint
+                    )
                 }
+                .frame(width: max(1, coreWidth + bleedPad * 2), height: coreHeight + bleedPad * 2)
+                .padding(-bleedPad)
+                .accessibilityLabel(text)
+            }
+            #else
+            Canvas { context, _ in
+                drawCanvasGlyphs(
+                    in: &context,
+                    chars: chars,
+                    bleedPad: bleedPad,
+                    pitch: pitch,
+                    charGap: charGap,
+                    bloomTint: bloomTint
+                )
             }
             .frame(width: max(1, coreWidth + bleedPad * 2), height: coreHeight + bleedPad * 2)
             .padding(-bleedPad)
-            .shadow(
-                color: glow ? bloomTint.opacity(0.32 * glowIntensity) : .clear,
-                radius: glow ? dotSize * 1.55 : 0
-            )
             .accessibilityLabel(text)
+            #endif
         } else {
+            #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+            if widgetRenderingMode != .fullColor {
+                let rendered = KIWIWidgetBitmapRenderer.renderPlainText(
+                    text,
+                    fontSize: dotSize * 7.0,
+                    color: activeColor,
+                    glowColor: bloomTint,
+                    glowIntensity: glowIntensity,
+                    glow: glow
+                )
+                let pad: CGFloat = glow ? 6 : 2
+                Image(uiImage: rendered.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: rendered.size.width, height: rendered.size.height)
+                    .padding(-pad)
+                    .accessibilityLabel(text)
+            } else {
+                Text(text)
+                    .font(.system(size: dotSize * 7.0, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .tracking(-0.4)
+                    .foregroundStyle(activeColor)
+                    .shadow(
+                        color: glow ? bloomTint.opacity(0.30 * glowIntensity) : .clear,
+                        radius: glow ? 6 : 0
+                    )
+            }
+            #else
             Text(text)
                 .font(.system(size: dotSize * 7.0, weight: .semibold, design: .rounded))
                 .monospacedDigit()
@@ -257,6 +1802,7 @@ public struct DotMatrixText: View {
                     color: glow ? bloomTint.opacity(0.30 * glowIntensity) : .clear,
                     radius: glow ? 6 : 0
                 )
+            #endif
         }
     }
 }
@@ -371,24 +1917,30 @@ public struct KIWIFlipCard: View {
 // MARK: - 7x9 Luminous Dot-Matrix Weather Icon (Matches Exact 7-Row Font Dot Pitch!)
 
 public struct DotMatrixWeatherGlyph: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var condition: KIWIWeatherCondition
     public var accentColor: Color
     public var primaryColor: Color
     public var dotSize: CGFloat
     public var dotSpacing: CGFloat
+    public var glowIntensity: Double
 
     public init(
         condition: KIWIWeatherCondition,
         accentColor: Color,
         primaryColor: Color = .white,
         dotSize: CGFloat = KIWIDesignTokens.stdDotSize,
-        dotSpacing: CGFloat = KIWIDesignTokens.stdDotGap
+        dotSpacing: CGFloat = KIWIDesignTokens.stdDotGap,
+        glowIntensity: Double = 0.85
     ) {
         self.condition = condition
         self.accentColor = accentColor
         self.primaryColor = primaryColor
         self.dotSize = dotSize
         self.dotSpacing = dotSpacing
+        self.glowIntensity = glowIntensity
     }
 
     /// Legacy convenience initializer mapping overall size to unified 7-row dotSize/dotSpacing
@@ -396,6 +1948,7 @@ public struct DotMatrixWeatherGlyph: View {
         self.condition = condition
         self.accentColor = accentColor
         self.primaryColor = primaryColor
+        self.glowIntensity = 0.85
         if size <= 36 {
             self.dotSize = KIWIDesignTokens.compactDotSize
             self.dotSpacing = KIWIDesignTokens.compactDotGap
@@ -452,6 +2005,55 @@ public struct DotMatrixWeatherGlyph: View {
         }
     }
 
+    private func drawWeatherCanvas(
+        in context: inout GraphicsContext,
+        matrix: [[Int]],
+        bleedPad: CGFloat,
+        pitch: CGFloat
+    ) {
+        var dimPath = Path()
+        var primaryPath = Path()
+        var accentPath = Path()
+
+        for r in 0..<7 {
+            for c in 0..<9 {
+                let cell = matrix[r][c]
+                let rect = CGRect(
+                    x: bleedPad + CGFloat(c) * pitch,
+                    y: bleedPad + CGFloat(r) * pitch,
+                    width: dotSize,
+                    height: dotSize
+                )
+                if cell == 2 {
+                    accentPath.addEllipse(in: rect)
+                } else if cell == 1 {
+                    primaryPath.addEllipse(in: rect)
+                } else {
+                    dimPath.addEllipse(in: rect)
+                }
+            }
+        }
+        if !dimPath.isEmpty {
+            context.fill(dimPath, with: .color(.white.opacity(0.08)))
+        }
+        DotMatrixPixel.drawPhosphorPath(
+            in: &context,
+            litPath: primaryPath,
+            activeColor: primaryColor,
+            glowColor: accentColor,
+            glowIntensity: glowIntensity,
+            dotSize: dotSize
+        )
+        DotMatrixPixel.drawPhosphorPath(
+            in: &context,
+            litPath: accentPath,
+            activeColor: accentColor,
+            glowColor: accentColor,
+            glowIntensity: glowIntensity,
+            dotSize: dotSize
+        )
+    }
+
     public var body: some View {
         let matrix = colorGrid
         let rows = 7
@@ -459,54 +2061,35 @@ public struct DotMatrixWeatherGlyph: View {
         let pitch = dotSize + dotSpacing
         let totalW = CGFloat(cols) * dotSize + CGFloat(cols - 1) * dotSpacing
         let totalH = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
-        let bleedPad: CGFloat = dotSize * 1.1
+        let bleedPad: CGFloat = max(6.0, dotSize * 1.9)
 
-        Canvas { context, _ in
-            for r in 0..<rows {
-                for c in 0..<cols {
-                    let cell = matrix[r][c]
-                    let rect = CGRect(
-                        x: bleedPad + CGFloat(c) * pitch,
-                        y: bleedPad + CGFloat(r) * pitch,
-                        width: dotSize,
-                        height: dotSize
-                    )
-                    if cell == 2 {
-                        DotMatrixPixel.draw(
-                            in: &context,
-                            rect: rect,
-                            isLit: true,
-                            activeColor: accentColor,
-                            glowColor: accentColor,
-                            glowIntensity: 0.72,
-                            inactiveOpacity: 0.08
-                        )
-                    } else if cell == 1 {
-                        DotMatrixPixel.draw(
-                            in: &context,
-                            rect: rect,
-                            isLit: true,
-                            activeColor: primaryColor,
-                            glowColor: accentColor,
-                            glowIntensity: 0.72,
-                            inactiveOpacity: 0.08
-                        )
-                    } else {
-                        DotMatrixPixel.draw(
-                            in: &context,
-                            rect: rect,
-                            isLit: false,
-                            activeColor: .white,
-                            glowColor: accentColor,
-                            glowIntensity: 0,
-                            inactiveOpacity: 0.08
-                        )
-                    }
-                }
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let rendered = KIWIWidgetBitmapRenderer.renderWeatherGlyph(
+                matrix: matrix,
+                dotSize: dotSize,
+                dotSpacing: dotSpacing,
+                primaryColor: primaryColor,
+                accentColor: accentColor,
+                glowIntensity: glowIntensity
+            )
+            Image(uiImage: rendered.image)
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: rendered.size.width, height: rendered.size.height)
+                .padding(-rendered.pad)
+        } else {
+            Canvas { context, _ in
+                drawWeatherCanvas(in: &context, matrix: matrix, bleedPad: bleedPad, pitch: pitch)
             }
+            .frame(width: totalW + bleedPad * 2, height: totalH + bleedPad * 2)
+            .padding(-bleedPad)
+        }
+        #else
+        Canvas { context, _ in
+            drawWeatherCanvas(in: &context, matrix: matrix, bleedPad: bleedPad, pitch: pitch)
         }
         .frame(width: totalW + bleedPad * 2, height: totalH + bleedPad * 2)
         .padding(-bleedPad)
-        .shadow(color: accentColor.opacity(0.24), radius: dotSize * 1.55)
+        #endif
     }
 }

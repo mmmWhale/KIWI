@@ -13,6 +13,8 @@ import UIKit
 struct FolderBuilderView: View {
     @EnvironmentObject private var store: KIWIStore
     @Environment(\.openURL) private var openURL
+    @Environment(\.kiwiIsWideCanvas) private var isWideCanvas
+    @Environment(\.kiwiContentWidth) private var contentWidth
     @State private var selectedFolderIndex: Int = 0
     @State private var folderTitleDraft: String = ""
     @State private var titleSavedToast: Bool = false
@@ -48,31 +50,58 @@ struct FolderBuilderView: View {
                     let currentFolder = store.folders[safeIdx]
                     let previewTheme = currentFolder.resolvedTheme(fallback: store.theme)
 
-                    // 1. Live Folder Preview
-                    KIWISurfaceCard(theme: previewTheme, cornerRadius: 30, padding: 18) {
-                        LargeFolderContentView(folder: currentFolder, theme: store.theme, size: .large)
+                    if isWideCanvas {
+                        let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                // 1. Live Folder Preview (Locked 1:1 / 2:1 iOS Widget Aspect Ratio — Never Stretches!)
+                                liveFolderPreviewCard(currentFolder: currentFolder, previewTheme: previewTheme, availableWidth: colWidth)
+
+                                // 2. Dedicated Folder Name & Grid Card
+                                folderRenameAndGridCard(safeIdx: safeIdx)
+
+                                // 6. Independent Folder Appearance Settings
+                                independentAppearanceCard(safeIdx: safeIdx, currentFolder: currentFolder)
+                            }
+                            .frame(width: colWidth, alignment: .top)
+
+                            VStack(spacing: 14) {
+                                // 3. Configured Local Apps in Current Folder
+                                configuredAppsCard(safeIdx: safeIdx, currentFolder: currentFolder)
+
+                                // 4. Scan & Add Installed Local Apps on This iPhone
+                                onDeviceScannerCard(safeIdx: safeIdx, currentFolder: currentFolder)
+
+                                // 5. Search ANY iOS App & Pull Official App Icon
+                                anyLocalAppSearchCard(safeIdx: safeIdx)
+                            }
+                            .frame(width: colWidth, alignment: .top)
+                        }
+                    } else {
+                        // 1. Live Folder Preview (Locked iOS Widget Aspect Ratio)
+                        liveFolderPreviewCard(currentFolder: currentFolder, previewTheme: previewTheme, availableWidth: max(240, contentWidth - 32))
+
+                        // 2. Dedicated Folder Name & Grid Card (Top-level, IME-safe!)
+                        folderRenameAndGridCard(safeIdx: safeIdx)
+
+                        // 3. Configured Local Apps in Current Folder
+                        configuredAppsCard(safeIdx: safeIdx, currentFolder: currentFolder)
+
+                        // 4. Scan & Add Installed Local Apps on This iPhone
+                        onDeviceScannerCard(safeIdx: safeIdx, currentFolder: currentFolder)
+
+                        // 5. Search ANY iOS App & Pull Official App Icon
+                        anyLocalAppSearchCard(safeIdx: safeIdx)
+
+                        // 6. Independent Folder Appearance Settings
+                        independentAppearanceCard(safeIdx: safeIdx, currentFolder: currentFolder)
                     }
-
-                    // 2. Dedicated Folder Name & Grid Card (Top-level, IME-safe!)
-                    folderRenameAndGridCard(safeIdx: safeIdx)
-
-                    // 3. Configured Local Apps in Current Folder
-                    configuredAppsCard(safeIdx: safeIdx, currentFolder: currentFolder)
-
-                    // 4. Scan & Add Installed Local Apps on This iPhone
-                    onDeviceScannerCard(safeIdx: safeIdx, currentFolder: currentFolder)
-
-                    // 5. Search ANY iOS App & Pull Official App Icon
-                    anyLocalAppSearchCard(safeIdx: safeIdx)
-
-                    // 6. Independent Folder Appearance Settings
-                    independentAppearanceCard(safeIdx: safeIdx, currentFolder: currentFolder)
                 }
 
                 Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.top, 6)
             .background(
                 Color.clear
                     .contentShape(Rectangle())
@@ -81,6 +110,20 @@ struct FolderBuilderView: View {
         }
         .kiwiDismissKeyboardOnTap()
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                KIWIDotMatrixTitle("大文件夹", theme: store.theme)
+            }
+            .kiwiNoGlassPill()
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    createNewFolder()
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                }
+                .accessibilityLabel("新建文件夹")
+            }
+
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("收起键盘") {
@@ -120,42 +163,43 @@ struct FolderBuilderView: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("大文件夹 · 本地应用")
-                    .font(KIWIDesignTokens.pageTitleFont)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text("自定义文件夹名称、扫描本机已装应用或搜索拉取真实图标")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.60))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Button {
-                let newFolder = LauncherFolder(
-                    title: "本地应用 \(store.folders.count + 1)",
-                    gridLayout: .grid3x3,
-                    showAppLabels: true,
-                    apps: Array(KIWIStore.presetAppLibrary.prefix(9))
-                )
-                store.folders.append(newFolder)
-                selectedFolderIndex = store.folders.count - 1
-                syncTitleDraft(index: selectedFolderIndex)
-                store.saveAndReloadWidgets()
-            } label: {
-                Label("新建", systemImage: "folder.badge.plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.white))
-                    .foregroundStyle(.black)
-            }
-            .buttonStyle(.plain)
+    private func createNewFolder() {
+        KIWIKeyboard.dismiss()
+        let newFolder = LauncherFolder(
+            title: "本地应用 \(store.folders.count + 1)",
+            gridLayout: .grid3x3,
+            showAppLabels: true,
+            apps: Array(KIWIStore.presetAppLibrary.prefix(9))
+        )
+        store.folders.append(newFolder)
+        selectedFolderIndex = store.folders.count - 1
+        syncTitleDraft(index: selectedFolderIndex)
+        store.saveAndReloadWidgets()
+    }
+
+    private func liveFolderPreviewCard(currentFolder: LauncherFolder, previewTheme: KIWIThemeConfiguration, availableWidth: CGFloat) -> some View {
+        let isWideMedium = (currentFolder.gridLayout == .grid2x4)
+        let cardSize: KIWICardSize = isWideMedium ? .medium : .large
+        let targetW = max(240, availableWidth)
+        let targetH = isWideMedium ? round(targetW / 2.08) : targetW
+
+        return KIWISurfaceCard(theme: previewTheme, cornerRadius: 26, padding: 18) {
+            LargeFolderContentView(
+                folder: currentFolder,
+                theme: store.theme,
+                size: cardSize,
+                fitContainer: true
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(width: targetW, height: targetH)
+    }
+
+    private var headerBar: some View {
+        Text("自定义文件夹名称、扫描本机已装应用或搜索拉取真实图标")
+            .font(.system(size: 12))
+            .foregroundStyle(.white.opacity(0.60))
+            .lineLimit(1)
     }
 
     private func folderSlotTabs(safeIdx: Int) -> some View {
@@ -340,7 +384,7 @@ struct FolderBuilderView: View {
     @ViewBuilder
     private func appThumbnail(app: LauncherAppItem) -> some View {
         #if canImport(UIKit)
-        if let data = app.customIconData, let uiImg = UIImage(data: data) {
+        if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
             Image(uiImage: uiImg)
                 .resizable()
                 .scaledToFill()

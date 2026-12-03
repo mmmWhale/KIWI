@@ -53,17 +53,29 @@ public struct KIWISurfaceCard<Content: View>: View {
     }
 
     private var baseCard: some View {
-        content()
+        let shape = RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous)
+        let shadowColor = Color.black.opacity(
+            insideDeviceStage
+                ? (theme.style == .dotMatrixPure ? 0.24 : 0.16)
+                : (theme.style == .dotMatrixPure ? 0.32 : (theme.style == .liquidGlass ? 0.18 : 0.22))
+        )
+        let shadowRadius: CGFloat = insideDeviceStage
+            ? 8
+            : (theme.style == .liquidGlass ? 22 : (theme.style == .frostedBlur ? 18 : 14))
+        let shadowY: CGFloat = insideDeviceStage ? 4 : (theme.style == .dotMatrixPure ? 8 : 12)
+
+        return content()
             .padding(padding)
             .background { surfaceBackground }
             .overlay { surfaceRimOverlay }
-            .clipShape(RoundedRectangle(cornerRadius: effectiveRadius, style: .continuous))
-            .shadow(
-                color: Color.black.opacity(theme.style == .dotMatrixPure ? 0.32 : (theme.style == .liquidGlass ? 0.18 : 0.22)),
-                radius: theme.style == .liquidGlass ? 26 : (theme.style == .frostedBlur ? 20 : 14),
-                x: 0,
-                y: theme.style == .dotMatrixPure ? 8 : 12
-            )
+            .clipShape(shape)
+            .background {
+                // Analytical shadow on a pure RoundedRectangle behind the clipped card:
+                // avoids CoreAnimation rasterizing child Canvas subtrees into offscreen alpha masks on every scroll frame!
+                shape
+                    .fill(Color.black.opacity(0.01))
+                    .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: shadowY)
+            }
     }
 
     @ViewBuilder
@@ -100,15 +112,29 @@ public struct KIWISurfaceCard<Content: View>: View {
 
         case .frostedBlur:
             ZStack {
-                // Smoked dark Gaussian frosted glass: guarantees crisp contrast in both Light & Dark system modes!
-                shape.fill(Color(red: 0.065, green: 0.085, blue: 0.135).opacity(0.68))
-                shape.fill(.ultraThinMaterial)
+                // Smoked dark Gaussian frosted glass: guarantees crisp contrast in both Light & Dark system modes.
+                // Inside the scrolling Duo device stage, uses a GPU-fast frosted gradient instead of 12+ live backdrop blurs!
+                if insideDeviceStage {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.17, green: 0.21, blue: 0.29).opacity(0.76),
+                                Color(red: 0.11, green: 0.14, blue: 0.21).opacity(0.80)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                } else {
+                    shape.fill(Color(red: 0.065, green: 0.085, blue: 0.135).opacity(0.68))
+                    shape.fill(.ultraThinMaterial)
+                }
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.12), location: 0.0),
-                            .init(color: theme.accent.primaryColor.opacity(0.08), location: 0.38),
-                            .init(color: Color(red: 0.04, green: 0.05, blue: 0.09).opacity(0.32), location: 1.0)
+                            .init(color: Color.white.opacity(0.16), location: 0.0),
+                            .init(color: theme.resolvedAccentColor.opacity(0.08), location: 0.38),
+                            .init(color: Color(red: 0.04, green: 0.05, blue: 0.09).opacity(0.28), location: 1.0)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -119,13 +145,13 @@ public struct KIWISurfaceCard<Content: View>: View {
         case .materialYou:
             ZStack {
                 // Rich Google Material You Expressive tonal surface container
-                shape.fill(theme.accent.md3SurfaceContainer)
+                shape.fill(theme.resolvedMD3Surface)
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: theme.accent.md3SecondaryContainer.opacity(0.72), location: 0.0),
-                            .init(color: theme.accent.md3SurfaceContainer.opacity(0.95), location: 0.62),
-                            .init(color: theme.accent.md3SecondaryContainer.opacity(0.32), location: 1.0)
+                            .init(color: theme.resolvedMD3Secondary.opacity(0.76), location: 0.0),
+                            .init(color: theme.resolvedMD3Surface.opacity(0.95), location: 0.62),
+                            .init(color: theme.resolvedMD3Secondary.opacity(0.36), location: 1.0)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -195,13 +221,13 @@ public struct KIWISurfaceCard<Content: View>: View {
             shape.strokeBorder(
                 LinearGradient(
                     colors: [
-                        theme.accent.primaryColor.opacity(0.48),
-                        theme.accent.primaryColor.opacity(0.22)
+                        theme.resolvedAccentColor.opacity(0.56),
+                        theme.resolvedAccentColor.opacity(0.24)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                lineWidth: 1.5
+                lineWidth: 1.6
             )
 
         case .dotMatrixPure:
@@ -320,32 +346,32 @@ public struct KIWIWidgetBackgroundView: View {
     @ViewBuilder
     private var homeScreenBackground: some View {
         // IMPORTANT WidgetKit Architecture Note:
-        // - When the user enables iOS's system-wide "Clear / 透明" Home Screen mode, SpringBoard automatically
-        //   strips `.containerBackground(for: .widget)` and renders live wallpaper Liquid Glass behind the widget.
-        // - When the user is in iOS's default NON-TRANSPARENT Home Screen mode (Light or Dark), SpringBoard keeps
-        //   `.containerBackground(for: .widget)` over an opaque system platter (pure #FFFFFF white in Light Mode!).
-        // Therefore, every branch below MUST begin with a 100% opaque (`alpha = 1.0`) rich dark base layer (never a
-        // near-zero alpha color or Light-Mode-sensitive `Material`), guaranteeing razor-sharp contrast in ALL modes!
+        // - In iOS's system-wide "Clear / 透明" Home Screen mode, SpringBoard strips `.containerBackground`
+        //   and renders live wallpaper Liquid Glass behind the widget.
+        // - In Default & Dark Home Screen modes, SpringBoard renders `.containerBackground` over an opaque platter,
+        //   so each of our 4 visual styles begins with a 100% opaque base and maintains unmistakable visual contrast!
+        let focalAccent = theme.resolvedAccentColor
         switch theme.style {
         case .liquidGlass:
             ZStack {
                 Rectangle().fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.068, green: 0.090, blue: 0.148),
-                            Color(red: 0.042, green: 0.056, blue: 0.096),
-                            Color(red: 0.026, green: 0.034, blue: 0.060)
+                            Color(red: 0.055, green: 0.082, blue: 0.145),
+                            Color(red: 0.032, green: 0.046, blue: 0.086),
+                            Color(red: 0.018, green: 0.025, blue: 0.048)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
+                // Crisp prismatic 135° lens caustic dispersion sheen
                 LinearGradient(
                     stops: [
-                        .init(color: .white.opacity(0.13 * theme.specularRimIntensity), location: 0.0),
-                        .init(color: theme.accent.primaryColor.opacity(0.08 * theme.specularRimIntensity), location: 0.26),
-                        .init(color: .clear, location: 0.60),
-                        .init(color: .black.opacity(0.22), location: 1.0)
+                        .init(color: .white.opacity(0.20 * theme.specularRimIntensity), location: 0.0),
+                        .init(color: focalAccent.opacity(0.14 * theme.specularRimIntensity), location: 0.22),
+                        .init(color: .clear, location: 0.54),
+                        .init(color: .black.opacity(0.28), location: 1.0)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -354,92 +380,115 @@ public struct KIWIWidgetBackgroundView: View {
                     .strokeBorder(
                         LinearGradient(
                             stops: [
-                                .init(color: .white.opacity(0.58 * theme.specularRimIntensity), location: 0.0),
-                                .init(color: theme.accent.primaryColor.opacity(0.24 * theme.specularRimIntensity), location: 0.20),
+                                .init(color: .white.opacity(0.76 * theme.specularRimIntensity), location: 0.0),
+                                .init(color: focalAccent.opacity(0.36 * theme.specularRimIntensity), location: 0.22),
                                 .init(color: .white.opacity(0.06), location: 0.54),
-                                .init(color: .white.opacity(0.24 * theme.specularRimIntensity), location: 1.0)
+                                .init(color: .white.opacity(0.32 * theme.specularRimIntensity), location: 1.0)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 1.15
+                        lineWidth: 1.4
+                    )
+                ContainerRelativeShape()
+                    .inset(by: 1.4)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.30 * theme.specularRimIntensity), .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 0.7
                     )
             }
             .ignoresSafeArea()
 
         case .frostedBlur:
             ZStack {
+                // Distinctly brighter cool silver-frosted matte glass platter (unmistakable vs sleek obsidian Liquid Glass!)
                 Rectangle().fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.135, green: 0.162, blue: 0.228),
-                            Color(red: 0.092, green: 0.112, blue: 0.165),
-                            Color(red: 0.065, green: 0.080, blue: 0.120)
+                            Color(red: 0.205, green: 0.240, blue: 0.315),
+                            Color(red: 0.155, green: 0.184, blue: 0.248),
+                            Color(red: 0.125, green: 0.148, blue: 0.202)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
+                Rectangle().fill(Color.white.opacity(0.08))
                 RadialGradient(
                     colors: [
-                        Color.white.opacity(0.14),
-                        theme.accent.primaryColor.opacity(0.09),
+                        Color.white.opacity(0.24),
+                        focalAccent.opacity(0.12),
                         Color.clear
                     ],
                     center: .topLeading,
                     startRadius: 4,
-                    endRadius: 220
+                    endRadius: 230
                 )
                 ContainerRelativeShape()
                     .strokeBorder(
                         LinearGradient(
-                            colors: [.white.opacity(0.42), .white.opacity(0.14)],
+                            colors: [.white.opacity(0.58), .white.opacity(0.24)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 1.15
+                        lineWidth: 1.5
                     )
+                ContainerRelativeShape()
+                    .inset(by: 1.8)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
             }
             .ignoresSafeArea()
 
         case .materialYou:
             ZStack {
-                Rectangle().fill(theme.accent.md3SurfaceContainer)
+                // Unmistakable Google Material You Expressive saturated tonal surface container!
+                Rectangle().fill(theme.resolvedMD3Surface)
                 LinearGradient(
                     stops: [
-                        .init(color: theme.accent.md3SecondaryContainer.opacity(0.78), location: 0.0),
-                        .init(color: theme.accent.md3SurfaceContainer.opacity(0.96), location: 0.62),
-                        .init(color: theme.accent.md3SecondaryContainer.opacity(0.36), location: 1.0)
+                        .init(color: theme.resolvedMD3Secondary.opacity(0.92), location: 0.0),
+                        .init(color: theme.resolvedMD3Surface.opacity(0.96), location: 0.58),
+                        .init(color: theme.resolvedMD3Secondary.opacity(0.52), location: 1.0)
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [focalAccent.opacity(0.22), .clear],
+                    center: .topTrailing,
+                    startRadius: 4,
+                    endRadius: 190
                 )
                 ContainerRelativeShape()
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                theme.accent.primaryColor.opacity(0.50),
-                                theme.accent.primaryColor.opacity(0.24)
+                                focalAccent.opacity(0.70),
+                                focalAccent.opacity(0.32)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 1.5
+                        lineWidth: 2.0
                     )
             }
             .ignoresSafeArea()
 
         case .dotMatrixPure:
             ZStack {
-                Rectangle().fill(Color(red: 0.035, green: 0.038, blue: 0.045))
-                DotMatrixWallpaperBackdrop(opacity: 0.14, step: 9.5, dotSize: 1.45)
+                // Pure pitch-black OLED matte technical dot-matrix surface with crisp double hairline frame
+                Rectangle().fill(Color(red: 0.012, green: 0.014, blue: 0.018))
+                DotMatrixWallpaperBackdrop(opacity: 0.22, step: 8.5, dotSize: 1.55)
                 ContainerRelativeShape()
-                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1.0)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 1.0)
                 ContainerRelativeShape()
-                    .inset(by: 3.0)
+                    .inset(by: 3.5)
                     .strokeBorder(
-                        Color.white.opacity(0.08),
-                        style: StrokeStyle(lineWidth: 0.7, dash: [2.5, 3.5])
+                        focalAccent.opacity(0.24),
+                        style: StrokeStyle(lineWidth: 0.8, dash: [2.5, 3.5])
                     )
             }
             .ignoresSafeArea()
@@ -450,6 +499,9 @@ public struct KIWIWidgetBackgroundView: View {
 // MARK: - Unified Minimalist Card Header (Identical Typography Across Every Card)
 
 public struct KIWIHeaderBadge: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var title: String
     public var icon: String
     public var theme: KIWIThemeConfiguration
@@ -474,12 +526,45 @@ public struct KIWIHeaderBadge: View {
     }
 
     public var body: some View {
-        let dotCol = dotColorOverride ?? theme.accent.primaryColor
-        let titleFont: Font = theme.style == .dotMatrixPure
-            ? .system(size: 12.5, weight: .bold, design: .monospaced)
-            : KIWIDesignTokens.cardTitleFont
+        let dotCol = dotColorOverride ?? theme.resolvedAccentColor
+        let isPure = (theme.style == .dotMatrixPure)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let secondaryTextCol = theme.resolvedWidgetSecondaryText
+        let textGlow: Color? = theme.hasCustomChromaticDotColor
+            ? theme.resolvedDotGlowColor.opacity(0.32 * theme.dotGlowIntensity)
+            : nil
 
         HStack(alignment: .center, spacing: 7) {
+            #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+            if widgetRenderingMode != .fullColor {
+                let isCapsule = (theme.style == .materialYou)
+                let w: CGFloat = isCapsule ? 10 : 6
+                let h: CGFloat = isCapsule ? 5 : 6
+                let glowR: CGFloat = isCapsule ? 0 : (theme.style == .dotMatrixPure ? 2 : 3.5)
+                let pad: CGFloat = max(2, glowR)
+                let rendered = KIWIWidgetBitmapRenderer.renderIndicator(
+                    isCapsule: isCapsule,
+                    width: w,
+                    height: h,
+                    color: dotCol,
+                    glowRadius: glowR
+                )
+                Image(uiImage: rendered.image)
+                    .resizable()
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: rendered.size.width, height: rendered.size.height)
+                    .padding(-pad)
+            } else if theme.style == .materialYou {
+                Capsule()
+                    .fill(dotCol)
+                    .frame(width: 10, height: 5)
+            } else {
+                Circle()
+                    .fill(dotCol)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: dotCol.opacity(0.75), radius: theme.style == .dotMatrixPure ? 2 : 4)
+            }
+            #else
             if theme.style == .materialYou {
                 Capsule()
                     .fill(dotCol)
@@ -488,40 +573,58 @@ public struct KIWIHeaderBadge: View {
                 Circle()
                     .fill(dotCol)
                     .frame(width: 6, height: 6)
-                    .shadow(color: dotCol.opacity(0.70), radius: theme.style == .dotMatrixPure ? 2 : 4)
+                    .shadow(color: dotCol.opacity(0.75), radius: theme.style == .dotMatrixPure ? 2 : 4)
             }
+            #endif
 
-            Text(title)
-                .font(titleFont)
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .truncationMode(.tail)
+            KIWIWidgetTintedText(
+                title,
+                size: isPure ? 12.5 : 13,
+                weight: isPure ? .bold : .semibold,
+                design: isPure ? .monospaced : .rounded,
+                color: primaryTextCol,
+                glowColor: textGlow,
+                glowRadius: textGlow == nil ? 0 : 3.0,
+                minimumScaleFactor: 0.78,
+                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+            )
 
             Spacer(minLength: 6)
 
             if trailingLabel != nil || trailingText != nil {
                 HStack(alignment: .center, spacing: 4) {
                     if let trailingLabel {
-                        Text(trailingLabel)
-                            .font(KIWIDesignTokens.cardTrailingLabelFont)
-                            .foregroundStyle(.white.opacity(theme.style == .materialYou ? 0.74 : 0.54))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                        KIWIWidgetTintedText(
+                            trailingLabel,
+                            size: 12,
+                            weight: .medium,
+                            design: .rounded,
+                            color: theme.style == .materialYou
+                                ? theme.resolvedWidgetPrimaryText.opacity(0.78)
+                                : secondaryTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     if let trailingText {
-                        Text(trailingText)
-                            .font(KIWIDesignTokens.cardTrailingValueFont)
-                            .foregroundStyle(theme.style == .materialYou ? theme.accent.secondaryColor : .white.opacity(0.92))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                        KIWIWidgetTintedText(
+                            trailingText,
+                            size: 12,
+                            weight: .semibold,
+                            design: .monospaced,
+                            color: primaryTextCol,
+                            glowColor: textGlow,
+                            glowRadius: textGlow == nil ? 0 : 2.5,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .padding(.horizontal, theme.style == .materialYou ? 7 : 0)
                 .padding(.vertical, theme.style == .materialYou ? 2.5 : 0)
                 .background {
                     if theme.style == .materialYou {
-                        Capsule().fill(theme.accent.md3SecondaryContainer.opacity(0.90))
+                        Capsule().fill(theme.resolvedMD3Secondary.opacity(0.90))
                     }
                 }
             }

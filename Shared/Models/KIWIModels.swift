@@ -1071,6 +1071,13 @@ public struct WorkTimerState: Codable, Equatable, Hashable, Sendable {
     public var targetEndDate: Date?
     public var durationSeconds: TimeInterval
 
+    private static let endClockFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+
     public init(
         isRunning: Bool = false,
         startDate: Date? = nil,
@@ -1081,6 +1088,66 @@ public struct WorkTimerState: Codable, Equatable, Hashable, Sendable {
         self.startDate = startDate
         self.targetEndDate = targetEndDate
         self.durationSeconds = max(60, durationSeconds)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isRunning, startDate, targetEndDate, durationSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isRunning = try c.decodeIfPresent(Bool.self, forKey: .isRunning) ?? false
+        startDate = try c.decodeIfPresent(Date.self, forKey: .startDate)
+        targetEndDate = try c.decodeIfPresent(Date.self, forKey: .targetEndDate)
+        durationSeconds = max(60, try c.decodeIfPresent(TimeInterval.self, forKey: .durationSeconds) ?? WorkTimerState.defaultNineHours)
+    }
+
+    public var durationHours: Int {
+        max(0, Int(durationSeconds) / 3600)
+    }
+
+    public var durationMinutesPart: Int {
+        max(0, (Int(durationSeconds) % 3600) / 60)
+    }
+
+    /// Compact duration tag for badges & buttons: e.g. `"9H"`, `"8.5H"`, `"8H15m"`, `"45m"`
+    public var durationLabelShort: String {
+        let h = durationHours
+        let m = durationMinutesPart
+        if h == 0 {
+            return "\(max(1, m))m"
+        }
+        if m == 0 {
+            return "\(h)H"
+        }
+        if m == 30 {
+            return "\(h).5H"
+        }
+        return "\(h)H\(m)m"
+    }
+
+    /// Chinese readable duration label: e.g. `"9 小时"`, `"8.5 小时"`, `"8 小时 15 分"`, `"45 分钟"`
+    public var durationLabelCN: String {
+        let h = durationHours
+        let m = durationMinutesPart
+        if h == 0 {
+            return "\(max(1, m)) 分钟"
+        }
+        if m == 0 {
+            return "\(h) 小时"
+        }
+        if m == 30 {
+            return "\(h).5 小时"
+        }
+        return "\(h) 小时 \(m) 分"
+    }
+
+    public var initialFormattedHM: String {
+        String(format: "%02d:%02d", durationHours, durationMinutesPart)
+    }
+
+    public var initialFormattedHMS: String {
+        String(format: "%02d:%02d:00", durationHours, durationMinutesPart)
     }
 
     public func isActivelyCounting(at now: Date = Date()) -> Bool {
@@ -1126,10 +1193,7 @@ public struct WorkTimerState: Codable, Equatable, Hashable, Sendable {
 
     public var endClockText: String? {
         guard let end = targetEndDate else { return nil }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "HH:mm"
-        return df.string(from: end)
+        return Self.endClockFormatter.string(from: end)
     }
 }
 

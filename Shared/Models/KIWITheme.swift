@@ -303,6 +303,8 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var showCalendarTodos: Bool
     /// When true, displays live seconds (`HH:mm:ss`) on Clock and Pure Time widgets/cards
     public var showClockSeconds: Bool
+    /// Optional Apple Shortcut name used as a reliable iOS bridge to open Apple's native Clock app (e.g. "打开时钟")
+    public var clockShortcutName: String
 
     public init(
         style: KIWIVisualStyle = .liquidGlass,
@@ -320,7 +322,8 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         combinePlatformsInOneCard: Bool = false,
         showQuotaResetTime: Bool = false,
         showCalendarTodos: Bool = false,
-        showClockSeconds: Bool = false
+        showClockSeconds: Bool = false,
+        clockShortcutName: String = ""
     ) {
         self.style = style
         self.accent = accent
@@ -338,6 +341,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         self.showQuotaResetTime = showQuotaResetTime
         self.showCalendarTodos = showCalendarTodos
         self.showClockSeconds = showClockSeconds
+        self.clockShortcutName = clockShortcutName
     }
 
     public var resolvedDotColor: Color {
@@ -358,12 +362,122 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    public var resolvedPunctuationColor: Color {
+    /// True when the user explicitly selected a chromatic LED color (not auto/white).
+    public var hasCustomChromaticDotColor: Bool {
         switch dotColor {
         case .auto, .pureWhite:
-            return accent.primaryColor
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// Boosted effective phosphor intensity for chromatic LED colors (red, purple, pink, cyan, amber, mint, lime)
+    /// whose perceived luminance on dark glass is lower than pure white, giving every color vivid Nixie/LED bloom.
+    public var resolvedGlowMultiplier: Double {
+        let base = min(max(dotGlowIntensity, 0.0), 1.0)
+        guard base > 0.02 else { return 0 }
+        switch dotColor {
+        case .auto, .pureWhite:
+            return base
+        case .kiwiNeon, .googleIris, .rosePink:
+            return min(1.38, base * 1.35)
+        case .cyberCyan, .warmAmber, .coralPulse, .mintLime:
+            return min(1.28, base * 1.24)
+        }
+    }
+
+    /// Synchronized primary widget text color: tracks custom `dotColor` across all widget titles & labels.
+    public var resolvedWidgetPrimaryText: Color {
+        switch dotColor {
+        case .auto:
+            return style == .materialYou ? accent.primaryColor : .white
+        case .pureWhite:
+            return Color(red: 0.99, green: 0.995, blue: 1.00)
         default:
             return dotColor.color
+        }
+    }
+
+    /// Synchronized secondary widget text color (trailing badges, subtitles, weather conditions, app labels).
+    public var resolvedWidgetSecondaryText: Color {
+        resolvedWidgetPrimaryText.opacity(hasCustomChromaticDotColor ? 0.78 : 0.62)
+    }
+
+    /// Synchronized muted widget metadata text color (reset captions, scales, units).
+    public var resolvedWidgetMutedText: Color {
+        resolvedWidgetPrimaryText.opacity(hasCustomChromaticDotColor ? 0.60 : 0.46)
+    }
+
+    public var resolvedPunctuationColor: Color {
+        switch dotColor {
+        case .auto:
+            return accent.primaryColor
+        case .pureWhite:
+            return Color(red: 0.99, green: 0.995, blue: 1.00)
+        default:
+            return dotColor.color
+        }
+    }
+
+    /// Harmonized accent color that honors explicit per-widget/global `dotColor` overrides
+    /// (so indicator dots, badges, progress bars, and MD3 tints always reflect the selected dot color!).
+    public var resolvedAccentColor: Color {
+        switch dotColor {
+        case .auto:
+            return accent.primaryColor
+        case .pureWhite:
+            return Color(red: 0.96, green: 0.98, blue: 1.00)
+        default:
+            return dotColor.color
+        }
+    }
+
+    /// Harmonized Google Material You Expressive surface container color.
+    public var resolvedMD3Surface: Color {
+        switch dotColor {
+        case .auto:
+            return accent.md3SurfaceContainer
+        case .pureWhite:
+            return Color(red: 0.16, green: 0.17, blue: 0.21)
+        case .cyberCyan:
+            return Color(red: 0.08, green: 0.19, blue: 0.26)
+        case .kiwiNeon:
+            return Color(red: 0.25, green: 0.11, blue: 0.12)
+        case .warmAmber:
+            return Color(red: 0.24, green: 0.17, blue: 0.08)
+        case .coralPulse:
+            return Color(red: 0.08, green: 0.22, blue: 0.17)
+        case .googleIris:
+            return Color(red: 0.18, green: 0.15, blue: 0.29)
+        case .rosePink:
+            return Color(red: 0.26, green: 0.12, blue: 0.19)
+        case .mintLime:
+            return Color(red: 0.16, green: 0.23, blue: 0.09)
+        }
+    }
+
+    /// Harmonized Google Material You Expressive secondary tonal container color.
+    public var resolvedMD3Secondary: Color {
+        switch dotColor {
+        case .auto:
+            return accent.md3SecondaryContainer
+        case .pureWhite:
+            return Color(red: 0.30, green: 0.32, blue: 0.38)
+        case .cyberCyan:
+            return Color(red: 0.14, green: 0.38, blue: 0.50)
+        case .kiwiNeon:
+            return Color(red: 0.48, green: 0.20, blue: 0.21)
+        case .warmAmber:
+            return Color(red: 0.46, green: 0.33, blue: 0.13)
+        case .coralPulse:
+            return Color(red: 0.14, green: 0.41, blue: 0.32)
+        case .googleIris:
+            return Color(red: 0.37, green: 0.30, blue: 0.58)
+        case .rosePink:
+            return Color(red: 0.49, green: 0.22, blue: 0.35)
+        case .mintLime:
+            return Color(red: 0.32, green: 0.44, blue: 0.16)
         }
     }
 
@@ -372,6 +486,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         case dotGlowIntensity, glassOpacityLevel, specularRimIntensity
         case showInactiveMatrixDots, cornerRadiusScale, duoPosture
         case combinePlatformsInOneCard, showQuotaResetTime, showCalendarTodos, showClockSeconds
+        case clockShortcutName
     }
 
     public init(from decoder: Decoder) throws {
@@ -392,5 +507,6 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         showQuotaResetTime = try c.decodeIfPresent(Bool.self, forKey: .showQuotaResetTime) ?? false
         showCalendarTodos = try c.decodeIfPresent(Bool.self, forKey: .showCalendarTodos) ?? false
         showClockSeconds = try c.decodeIfPresent(Bool.self, forKey: .showClockSeconds) ?? false
+        clockShortcutName = try c.decodeIfPresent(String.self, forKey: .clockShortcutName) ?? ""
     }
 }

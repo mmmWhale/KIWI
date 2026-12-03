@@ -1,10 +1,16 @@
 import SwiftUI
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 // MARK: - 2D Multi-Row Dot-Matrix & Capsule Progress Indicator
 // When blockShape == .dotMatrix, renders a TRUE multi-row 2D LED Matrix (3xN grid of dots),
 // never a single flat 1D dotted line!
 
 public struct KIWIProgressBar: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var progress: Double
     public var theme: KIWIThemeConfiguration
     public var tint: Color?
@@ -29,7 +35,7 @@ public struct KIWIProgressBar: View {
     }
 
     private var focalAccent: Color {
-        tint ?? theme.accent.primaryColor
+        tint ?? theme.resolvedAccentColor
     }
 
     /// Automatically expands vertical height when rendering a true multi-row 2D Dot Matrix!
@@ -70,6 +76,7 @@ public struct KIWIProgressBar: View {
     }
 
     /// Renders a genuine `matrixRows × cols` 2D grid of circular LEDs filling column-by-column!
+    @ViewBuilder
     private func twoDimensionalDotMatrix(size: CGSize) -> some View {
         let rows = matrixRows
         let gap: CGFloat = 3.4
@@ -78,47 +85,137 @@ public struct KIWIProgressBar: View {
         let totalDots = rows * cols
         let litDots = Int((progress * Double(totalDots)).rounded())
 
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let img = KIWIWidgetBitmapRenderer.renderMultiRowDotBar(
+                size: CGSize(width: max(20, size.width), height: max(8, size.height)),
+                rows: rows,
+                progress: progress,
+                dotColor: theme.resolvedDotColor.opacity(0.94),
+                focalAccent: focalAccent,
+                glowColor: theme.resolvedDotGlowColor,
+                glowIntensity: theme.resolvedGlowMultiplier,
+                inactiveOpacity: theme.style == .dotMatrixPure ? 0.18 : 0.13
+            )
+            Image(uiImage: img)
+                .resizable()
+                .interpolation(.high)
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: size.width, height: size.height)
+        } else {
+            multiRowDotCanvas(cols: cols, rows: rows, dotDiameter: dotDiameter, gap: gap, litDots: litDots)
+        }
+        #else
+        multiRowDotCanvas(cols: cols, rows: rows, dotDiameter: dotDiameter, gap: gap, litDots: litDots)
+        #endif
+    }
+
+    private func multiRowDotCanvas(cols: Int, rows: Int, dotDiameter: CGFloat, gap: CGFloat, litDots: Int) -> some View {
+        let bleedPad: CGFloat = theme.resolvedGlowMultiplier > 0.03 ? max(5.0, dotDiameter * 1.5) : 0
         return Canvas { context, canvasSize in
+            let innerW = max(1, canvasSize.width - bleedPad * 2)
             let gridW = CGFloat(cols) * dotDiameter + CGFloat(cols - 1) * gap
-            let originX = max(0, (canvasSize.width - gridW) * 0.5)
+            let originX = bleedPad + max(0, (innerW - gridW) * 0.5)
+
+            var dimPath = Path()
+            var mainPath = Path()
+            var frontierPath = Path()
 
             for c in 0..<cols {
                 for r in 0..<rows {
-                    // Column-major index so matrix fills cleanly left-to-right across all rows
                     let linearIndex = c * rows + r
                     let rect = CGRect(
                         x: originX + CGFloat(c) * (dotDiameter + gap),
-                        y: CGFloat(r) * (dotDiameter + gap),
+                        y: bleedPad + CGFloat(r) * (dotDiameter + gap),
                         width: dotDiameter,
                         height: dotDiameter
                     )
-                    let circle = Circle().path(in: rect)
-
                     if linearIndex < litDots {
-                        let isFrontierCol = (linearIndex >= litDots - rows)
-                        let baseDotCol = theme.resolvedDotColor
-                        let dotColor = isFrontierCol ? focalAccent : baseDotCol.opacity(0.94)
-                        if theme.dotGlowIntensity > 0.05 {
-                            let halo = rect.insetBy(dx: -dotDiameter * 0.38, dy: -dotDiameter * 0.38)
-                            context.fill(
-                                Circle().path(in: halo),
-                                with: .color((isFrontierCol ? focalAccent : theme.resolvedDotGlowColor).opacity(0.22 * theme.dotGlowIntensity))
-                            )
+                        if linearIndex >= litDots - rows {
+                            frontierPath.addEllipse(in: rect)
+                        } else {
+                            mainPath.addEllipse(in: rect)
                         }
-                        context.fill(circle, with: .color(dotColor))
                     } else {
-                        context.fill(circle, with: .color(.white.opacity(theme.style == .dotMatrixPure ? 0.18 : 0.13)))
+                        dimPath.addEllipse(in: rect)
                     }
                 }
             }
+
+            if !dimPath.isEmpty {
+                context.fill(dimPath, with: .color(.white.opacity(theme.style == .dotMatrixPure ? 0.18 : 0.13)))
+            }
+            DotMatrixPixel.drawPhosphorPath(
+                in: &context,
+                litPath: mainPath,
+                activeColor: theme.resolvedDotColor.opacity(0.95),
+                glowColor: theme.resolvedDotGlowColor,
+                glowIntensity: theme.resolvedGlowMultiplier,
+                dotSize: dotDiameter
+            )
+            DotMatrixPixel.drawPhosphorPath(
+                in: &context,
+                litPath: frontierPath,
+                activeColor: focalAccent,
+                glowColor: focalAccent,
+                glowIntensity: theme.resolvedGlowMultiplier,
+                dotSize: dotDiameter
+            )
         }
+        .padding(-bleedPad)
     }
 
+    @ViewBuilder
     private func airyCapsuleOrSlashTrack(size: CGSize) -> some View {
         let count = max(10, min(segments, Int(size.width / 9.2)))
         let activeCount = Int((progress * Double(count)).rounded())
 
-        return Canvas { context, canvasSize in
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let img = KIWIWidgetBitmapRenderer.renderSegmentedTrack(
+                size: CGSize(width: max(20, size.width), height: max(6, size.height)),
+                segments: segments,
+                progress: progress,
+                isCapsule: theme.blockShape == .capsule,
+                activeColor: theme.resolvedDotColor.opacity(0.92),
+                focalAccent: focalAccent
+            )
+            Image(uiImage: img)
+                .resizable()
+                .interpolation(.high)
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: size.width, height: size.height)
+        } else {
+            Canvas { context, canvasSize in
+                let gap: CGFloat = 4.2
+                let itemW = max(3.0, (canvasSize.width - CGFloat(count - 1) * gap) / CGFloat(count))
+                let h = canvasSize.height
+
+                for i in 0..<count {
+                    let x = CGFloat(i) * (itemW + gap)
+                    let isPassed = i + 1 < activeCount
+                    let isCurrentHead = (i + 1 == activeCount)
+                    let color: Color = isCurrentHead ? focalAccent : (isPassed ? theme.resolvedDotColor.opacity(0.90) : Color.white.opacity(0.13))
+
+                    if theme.blockShape == .capsule {
+                        let rect = CGRect(x: x, y: 0, width: itemW, height: h)
+                        let pill = RoundedRectangle(cornerRadius: itemW * 0.5, style: .continuous).path(in: rect)
+                        context.fill(pill, with: .color(color))
+                    } else {
+                        var path = Path()
+                        let slant: CGFloat = min(3.4, h * 0.30)
+                        path.move(to: CGPoint(x: x + slant, y: 0))
+                        path.addLine(to: CGPoint(x: x + itemW + slant, y: 0))
+                        path.addLine(to: CGPoint(x: x + itemW, y: h))
+                        path.addLine(to: CGPoint(x: x, y: h))
+                        path.closeSubpath()
+                        context.fill(path, with: .color(color))
+                    }
+                }
+            }
+        }
+        #else
+        Canvas { context, canvasSize in
             let gap: CGFloat = 4.2
             let itemW = max(3.0, (canvasSize.width - CGFloat(count - 1) * gap) / CGFloat(count))
             let h = canvasSize.height
@@ -127,7 +224,7 @@ public struct KIWIProgressBar: View {
                 let x = CGFloat(i) * (itemW + gap)
                 let isPassed = i + 1 < activeCount
                 let isCurrentHead = (i + 1 == activeCount)
-                let color: Color = isCurrentHead ? focalAccent : (isPassed ? Color.white.opacity(0.90) : Color.white.opacity(0.13))
+                let color: Color = isCurrentHead ? focalAccent : (isPassed ? theme.resolvedDotColor.opacity(0.90) : Color.white.opacity(0.13))
 
                 if theme.blockShape == .capsule {
                     let rect = CGRect(x: x, y: 0, width: itemW, height: h)
@@ -145,19 +242,58 @@ public struct KIWIProgressBar: View {
                 }
             }
         }
+        #endif
     }
 
+    @ViewBuilder
     private func smoothOpticalBar(size: CGSize) -> some View {
         let barH = min(height, 7.0)
         let fillW = max(barH, size.width * progress)
-        return ZStack(alignment: .leading) {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let img = KIWIWidgetBitmapRenderer.renderCapsuleProgress(
+                width: max(12, size.width),
+                height: barH,
+                fraction: progress,
+                activeColor: focalAccent,
+                trackColor: Color.white.opacity(0.14),
+                showGapAndEndDot: false
+            )
+            Image(uiImage: img)
+                .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: size.width, height: barH)
+                .frame(maxHeight: .infinity)
+        } else {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(height: barH)
+
+                if progress > 0.005 {
+                    Capsule()
+                        .fill(theme.resolvedDotColor.opacity(0.92))
+                        .frame(width: min(size.width, fillW), height: barH)
+                        .overlay(alignment: .trailing) {
+                            Circle()
+                                .fill(focalAccent)
+                                .frame(width: barH - 1.5, height: barH - 1.5)
+                                .padding(.trailing, 1)
+                        }
+                        .shadow(color: focalAccent.opacity(0.45), radius: 5)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        #else
+        ZStack(alignment: .leading) {
             Capsule()
                 .fill(Color.white.opacity(0.12))
                 .frame(height: barH)
 
             if progress > 0.005 {
                 Capsule()
-                    .fill(Color.white.opacity(0.92))
+                    .fill(theme.resolvedDotColor.opacity(0.92))
                     .frame(width: min(size.width, fillW), height: barH)
                     .overlay(alignment: .trailing) {
                         Circle()
@@ -169,8 +305,10 @@ public struct KIWIProgressBar: View {
             }
         }
         .frame(maxHeight: .infinity)
+        #endif
     }
 
+    @ViewBuilder
     private func md3ExpressiveBar(size: CGSize) -> some View {
         let barH = min(height, 10.0)
         let gap: CGFloat = 5.0
@@ -178,7 +316,45 @@ public struct KIWIProgressBar: View {
         let remainW = max(0, size.width - activeW - (progress > 0.02 && progress < 0.98 ? gap : 0))
         let fillCol = theme.resolvedDotColor
 
-        return HStack(spacing: progress > 0.02 && progress < 0.98 ? gap : 0) {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let img = KIWIWidgetBitmapRenderer.renderCapsuleProgress(
+                width: max(12, size.width),
+                height: barH,
+                fraction: progress,
+                activeColor: fillCol,
+                trackColor: theme.resolvedMD3Secondary,
+                showGapAndEndDot: true
+            )
+            Image(uiImage: img)
+                .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: size.width, height: barH)
+                .frame(maxHeight: .infinity)
+        } else {
+            HStack(spacing: progress > 0.02 && progress < 0.98 ? gap : 0) {
+                if activeW > 1 {
+                    Capsule()
+                        .fill(fillCol)
+                        .frame(width: activeW, height: barH)
+                }
+                if remainW > 1 {
+                    ZStack(alignment: .trailing) {
+                        Capsule()
+                            .fill(theme.resolvedMD3Secondary)
+                            .frame(width: remainW, height: barH)
+
+                        Circle()
+                            .fill(fillCol)
+                            .frame(width: 4.5, height: 4.5)
+                            .padding(.trailing, 3)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        #else
+        HStack(spacing: progress > 0.02 && progress < 0.98 ? gap : 0) {
             if activeW > 1 {
                 Capsule()
                     .fill(fillCol)
@@ -187,7 +363,7 @@ public struct KIWIProgressBar: View {
             if remainW > 1 {
                 ZStack(alignment: .trailing) {
                     Capsule()
-                        .fill(theme.accent.md3SecondaryContainer)
+                        .fill(theme.resolvedMD3Secondary)
                         .frame(width: remainW, height: barH)
 
                     Circle()
@@ -198,12 +374,16 @@ public struct KIWIProgressBar: View {
             }
         }
         .frame(maxHeight: .infinity)
+        #endif
     }
 }
 
 // MARK: - Luminous Radial Ring Gauge
 
 public struct KIWIRingGauge: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var progress: Double
     public var theme: KIWIThemeConfiguration
     public var tint: Color?
@@ -231,30 +411,62 @@ public struct KIWIRingGauge: View {
     }
 
     private var focalAccent: Color {
-        tint ?? theme.accent.primaryColor
+        tint ?? theme.resolvedAccentColor
     }
 
     public var body: some View {
         ZStack {
+            #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+            if widgetRenderingMode != .fullColor {
+                let img = KIWIWidgetBitmapRenderer.renderRingGauge(
+                    size: size,
+                    lineWidth: lineWidth,
+                    progress: progress,
+                    isMD3: theme.style == .materialYou,
+                    focalColor: focalAccent,
+                    trackColor: theme.style == .materialYou ? theme.resolvedMD3Secondary : Color.white.opacity(0.16)
+                )
+                Image(uiImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: size, height: size)
+            } else if theme.style == .materialYou {
+                md3ArcRing
+            } else {
+                chronographTickRing
+            }
+            #else
             if theme.style == .materialYou {
                 md3ArcRing
             } else {
                 chronographTickRing
             }
+            #endif
 
             VStack(spacing: 2) {
                 if let centerText {
-                    Text(centerText)
-                        .font(.system(size: size * 0.21, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .shadow(color: focalAccent.opacity(0.35 * theme.dotGlowIntensity), radius: 5)
+                    KIWIWidgetTintedText(
+                        centerText,
+                        size: size * 0.21,
+                        weight: .semibold,
+                        design: .rounded,
+                        color: theme.resolvedWidgetPrimaryText,
+                        glowColor: focalAccent.opacity(0.45 * theme.resolvedGlowMultiplier),
+                        glowRadius: 5,
+                        monospacedDigits: true,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
                 }
                 if let subtitleText {
-                    Text(subtitleText)
-                        .font(.system(size: max(8.0, size * 0.12), weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .lineLimit(1)
+                    KIWIWidgetTintedText(
+                        subtitleText,
+                        size: max(8.0, size * 0.12),
+                        weight: .medium,
+                        design: .rounded,
+                        color: theme.resolvedWidgetMutedText,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
                 }
             }
         }
@@ -281,7 +493,7 @@ public struct KIWIRingGauge: View {
 
                 let isHead = (i + 1 == activeTicks)
                 let isLit = (i + 1 < activeTicks)
-                let strokeColor: Color = isHead ? focalAccent : (isLit ? Color.white.opacity(0.92) : Color.white.opacity(0.14))
+                let strokeColor: Color = isHead ? focalAccent : (isLit ? theme.resolvedDotColor.opacity(0.92) : Color.white.opacity(0.14))
                 let strokeW: CGFloat = isHead ? 2.5 : 1.75
 
                 context.stroke(tick, with: .color(strokeColor), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
@@ -295,7 +507,7 @@ public struct KIWIRingGauge: View {
             Circle()
                 .trim(from: CGFloat(min(1.0, progress + gap)), to: 1.0)
                 .stroke(
-                    theme.accent.md3SecondaryContainer,
+                    theme.resolvedMD3Secondary,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))

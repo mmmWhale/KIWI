@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
@@ -13,15 +16,78 @@ struct WidgetGalleryView: View {
     var formFactor: ResolvedDuoFormFactor = .foldedOuter
 
     // Local fast-animating stage state (decoupled from TabView & disk I/O for instant 120fps response)
-    @State private var localPosture: iPhoneDuoPosture = .auto
+    @State private var localPosture: iPhoneDuoPosture = KIWIStore.shared.theme.duoPosture
     @State private var didSyncInitialPosture: Bool = false
+    @State private var hasSettledInitialLayout: Bool = false
+    @State private var lastObservedForm: ResolvedDuoFormFactor? = nil
+    @State private var lastViewportWidth: CGFloat = 0
     @State private var showLockScreenInsideDuo: Bool = false
     @State private var zoomUnfolded1to1: Bool = false
     @State private var hingeYawPulse: Double = 0
     @State private var hingePitchPulse: Double = 0
+    @State private var bookFoldAngle: Double = 0
+    @State private var flexFoldAngle: Double = 0
+    @State private var hingeSpineGlow: Double = 0
+    @State private var hingeLeafShade: Double = 0
+    @State private var unfoldAnimationTask: Task<Void, Never>? = nil
 
     @State private var syncedToast: Bool = false
     @State private var isSyncingNow: Bool = false
+    @State private var statusBannerMessage: String? = nil
+    @State private var statusBannerTask: Task<Void, Never>? = nil
+    @State private var stageContentLeadingX: CGFloat = 0
+    @State private var toolbarLeadingAnchorX: CGFloat = 0
+    @State private var isUnfoldedWideLayout: Bool = false
+
+    private struct DuoStageMetrics {
+        let availW: CGFloat
+        let availH: CGFloat
+        let isFlex: Bool
+        let isUnfolded: Bool
+        let isFolded: Bool
+        let canonW: CGFloat
+        let canonH: CGFloat
+        let shouldPan1to1: Bool
+        let fitScale: CGFloat
+
+        var modelWidth: CGFloat { canonW * fitScale }
+        var modelHeight: CGFloat { canonH * fitScale }
+    }
+
+    private func computeStageMetrics(stageSize: CGSize, currentForm: ResolvedDuoFormFactor) -> DuoStageMetrics {
+        let isFlex = (!showLockScreenInsideDuo && currentForm == .tabletopFlex)
+        let isUnfolded = (currentForm == .unfoldedBook && !isFlex)
+        let isFolded = !isUnfolded && !isFlex
+        let isWideViewport = (stageSize.width >= 560)
+
+        // Lock strictly to real iPhone Duo hardware aspect ratios (never stretch or squash canonH!):
+        // - Folded 5.4" outer display: 362 × 524 (~1 : 1.45 compact passport proportion)
+        // - Unfolded 7.6" dual-page book: 740 × 524 (~1.41 : 1, exact 2× width at identical height)
+        // - 90° Tabletop Flex stand: 548 × 516
+        let canonW: CGFloat = isUnfolded ? 740 : (isFlex ? 548 : 362)
+        let canonH: CGFloat = isFlex ? 516 : 524
+
+        let horizMargin: CGFloat = isWideViewport ? 16 : 8
+        let availW = max(240, stageSize.width - horizMargin * 2)
+        let availH = max(280, stageSize.height - 8)
+
+        let shouldPan1to1 = (isUnfolded && !showLockScreenInsideDuo && availW < 600 && zoomUnfolded1to1)
+        let fitScale: CGFloat = shouldPan1to1
+            ? min(1.04, availH / canonH)
+            : min(1.48, min(availW / canonW, availH / canonH))
+
+        return DuoStageMetrics(
+            availW: availW,
+            availH: availH,
+            isFlex: isFlex,
+            isUnfolded: isUnfolded,
+            isFolded: isFolded,
+            canonW: canonW,
+            canonH: canonH,
+            shouldPan1to1: shouldPan1to1,
+            fitScale: fitScale
+        )
+    }
 
     @State private var showWeatherEditor: Bool = false
     @State private var showFolderQuickEditor: Bool = false
@@ -65,29 +131,156 @@ struct WidgetGalleryView: View {
     var body: some View {
         GeometryReader { viewport in
             let currentForm = resolvedFormFactor(for: viewport.size)
-            let stageHeight = max(300, viewport.size.height - 86)
+            let isUnfoldedWide = (viewport.size.width >= 560 && currentForm == .unfoldedBook)
+            let stageHeight = max(280, viewport.size.height - 46)
             let stageSize = CGSize(width: viewport.size.width, height: stageHeight)
+            let metrics = computeStageMetrics(stageSize: stageSize, currentForm: currentForm)
+            let maxStripW = max(240, viewport.size.width - 32)
+            let alignedStripWidth: CGFloat = metrics.shouldPan1to1
+                ? maxStripW
+                : min(maxStripW, metrics.modelWidth)
 
-            VStack(spacing: 8) {
-                compactStudioHeader(currentForm: currentForm)
-                    .padding(.horizontal, 14)
-
-                duoModeControlStrip(viewportSize: viewport.size, currentForm: currentForm)
-                    .padding(.horizontal, 14)
+            VStack(alignment: .center, spacing: 8) {
+                duoModeControlStrip(
+                    viewportSize: viewport.size,
+                    currentForm: currentForm,
+                    stripWidth: alignedStripWidth
+                )
+                .frame(width: alignedStripWidth, height: 30)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minX
+                } action: { newMinX in
+                    if newMinX > 0 && abs(stageContentLeadingX - newMinX) > 0.5 {
+                        stageContentLeadingX = newMinX
+                    }
+                }
+                .animation(
+                    hasSettledInitialLayout ? .spring(response: 0.52, dampingFraction: 0.84) : nil,
+                    value: alignedStripWidth
+                )
 
                 // Continuous Morphing iPhone Duo Hardware Stage
-                duoMorphingHardwareStage(stageSize: stageSize, currentForm: currentForm)
-                    .frame(width: stageSize.width, height: stageSize.height)
-                    .environment(\.kiwiInsideDeviceStage, true)
+                ZStack(alignment: .top) {
+                    duoMorphingHardwareStage(stageSize: stageSize, currentForm: currentForm, metrics: metrics)
+                        .frame(width: stageSize.width, height: stageSize.height)
+                        .environment(\.kiwiInsideDeviceStage, true)
+
+                    if let statusBannerMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(store.theme.resolvedAccentColor)
+                            Text(statusBannerMessage)
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(Color.black.opacity(0.68))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+                        )
+                        .padding(.top, 6)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: stageSize.width, height: stageSize.height)
             }
-            .padding(.top, 6)
+            .padding(.top, 4)
             .padding(.bottom, 6)
             .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
+            .onAppear {
+                if !didSyncInitialPosture {
+                    localPosture = store.theme.duoPosture
+                    didSyncInitialPosture = true
+                }
+                isUnfoldedWideLayout = (viewport.size.width >= 560 && resolvedFormFactor(for: viewport.size) == .unfoldedBook)
+                if viewport.size.width > 1 {
+                    lastObservedForm = resolvedFormFactor(for: viewport.size)
+                    lastViewportWidth = viewport.size.width
+                    DispatchQueue.main.async {
+                        hasSettledInitialLayout = true
+                    }
+                }
+            }
+            .onChange(of: isUnfoldedWide) { _, newValue in
+                isUnfoldedWideLayout = newValue
+            }
+            .onChange(of: viewport.size.width) { _, newWidth in
+                guard newWidth > 1 else { return }
+                if !hasSettledInitialLayout {
+                    lastObservedForm = resolvedFormFactor(for: viewport.size)
+                    lastViewportWidth = newWidth
+                    DispatchQueue.main.async {
+                        hasSettledInitialLayout = true
+                    }
+                }
+            }
+            .onChange(of: currentForm) { oldForm, newForm in
+                guard viewport.size.width > 1 else { return }
+                let isPhysical = lastViewportWidth > 1 && abs(viewport.size.width - lastViewportWidth) > 120
+                lastViewportWidth = viewport.size.width
+                guard hasSettledInitialLayout, let prev = lastObservedForm else {
+                    lastObservedForm = newForm
+                    return
+                }
+                guard prev != newForm, oldForm != newForm else { return }
+                lastObservedForm = newForm
+                playHingeMorphAnimation(from: oldForm, to: newForm, isPhysicalTransition: isPhysical)
+            }
         }
-        .onAppear {
-            if !didSyncInitialPosture {
-                localPosture = store.theme.duoPosture
-                didSyncInitialPosture = true
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                let visualKInset: CGFloat = 6.5
+                let canAlign = isUnfoldedWideLayout && toolbarLeadingAnchorX > 0 && stageContentLeadingX > 0
+                let rawDelta: CGFloat = canAlign
+                    ? (stageContentLeadingX - (toolbarLeadingAnchorX + visualKInset))
+                    : 0
+                let positivePad: CGFloat = min(max(0, rawDelta), 220)
+                let negativeShift: CGFloat = max(-visualKInset, min(0, rawDelta))
+
+                HStack(spacing: 0) {
+                    KIWIDotMatrixTitle("KIWI", theme: store.theme)
+                        .offset(x: negativeShift)
+                }
+                .padding(.leading, positivePad)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minX
+                } action: { newMinX in
+                    if newMinX > 0 && abs(toolbarLeadingAnchorX - newMinX) > 0.5 {
+                        toolbarLeadingAnchorX = newMinX
+                    }
+                }
+            }
+            .kiwiNoGlassPill()
+
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.32)) {
+                        wallpaperIndex = (wallpaperIndex + 1) % SimulatedHomeWallpaper.presetNames.count
+                    }
+                    let name = SimulatedHomeWallpaper.presetNames[wallpaperIndex % SimulatedHomeWallpaper.presetNames.count]
+                    showStatusBanner("壁纸：\(name)")
+                } label: {
+                    Image(systemName: "sparkles")
+                }
+                .accessibilityLabel("切换预览壁纸")
+
+                Button {
+                    Task { @MainActor in
+                        await performDecoupledSync()
+                    }
+                } label: {
+                    // Single stable SF Symbol identity (no ProgressView swap!) avoids iOS 27 Liquid Glass toolbar giant-dot glitch
+                    Image(systemName: syncedToast ? "checkmark" : "arrow.clockwise")
+                        .symbolEffect(.rotate, options: .repeating, isActive: isSyncingNow)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .disabled(isSyncingNow)
+                .accessibilityLabel("同步桌面")
             }
         }
         .sheet(isPresented: $showWeatherEditor) {
@@ -102,7 +295,93 @@ struct WidgetGalleryView: View {
         }
     }
 
-    // MARK: - Smooth 3D Hinge Transition Trigger
+    @MainActor
+    private func showStatusBanner(_ message: String) {
+        statusBannerTask?.cancel()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            statusBannerMessage = message
+        }
+        statusBannerTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                statusBannerMessage = nil
+            }
+        }
+    }
+
+    // MARK: - True Foldable Dual-Leaf 3D Book-Unfold & Flex-Fold Transition Engine (Zero-DrawingGroup, 120fps Safe!)
+
+    @MainActor
+    private func playHingeMorphAnimation(
+        from oldForm: ResolvedDuoFormFactor,
+        to newForm: ResolvedDuoFormFactor,
+        isPhysicalTransition: Bool = false
+    ) {
+        unfoldAnimationTask?.cancel()
+
+        let isOpeningBook = (newForm == .unfoldedBook && oldForm == .foldedOuter)
+
+        // 1. Pre-seed physical foldable leaf starting keyframe with zero implicit animation
+        var noAnimTx = Transaction(animation: nil)
+        noAnimTx.disablesAnimations = true
+        withTransaction(noAnimTx) {
+            if isOpeningBook {
+                #if canImport(UIKit)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                #endif
+                bookFoldAngle = isPhysicalTransition ? 58 : 50
+                flexFoldAngle = 0
+                hingeYawPulse = -14
+                hingePitchPulse = 0
+                hingeSpineGlow = 1.0
+                hingeLeafShade = 1.0
+            } else if newForm == .foldedOuter && oldForm == .unfoldedBook {
+                #if canImport(UIKit)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                bookFoldAngle = 36
+                flexFoldAngle = 0
+                hingeYawPulse = 18
+                hingePitchPulse = 0
+                hingeSpineGlow = 0.85
+                hingeLeafShade = 0.65
+            } else if newForm == .tabletopFlex || oldForm == .tabletopFlex {
+                bookFoldAngle = 0
+                flexFoldAngle = (newForm == .tabletopFlex) ? 46 : 36
+                hingeYawPulse = 0
+                hingePitchPulse = (newForm == .tabletopFlex) ? 16 : -14
+                hingeSpineGlow = 0.85
+                hingeLeafShade = 0.70
+            } else {
+                bookFoldAngle = 28
+                flexFoldAngle = 0
+                hingeYawPulse = -10
+                hingePitchPulse = 0
+                hingeSpineGlow = 0.60
+                hingeLeafShade = 0.45
+            }
+        }
+
+        // 2. After brief wake-up beat (60ms on hardware outer->inner unfold, 16ms on tap),
+        //    spring open smoothly into flat 180° crease-free posture!
+        let leadDelayNs: UInt64 = isPhysicalTransition ? 60_000_000 : 16_000_000
+
+        unfoldAnimationTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: leadDelayNs)
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: isOpeningBook ? 0.78 : 0.58, dampingFraction: isOpeningBook ? 0.78 : 0.82)) {
+                bookFoldAngle = 0
+                flexFoldAngle = 0
+                hingeYawPulse = 0
+                hingePitchPulse = 0
+                hingeLeafShade = 0
+            }
+            withAnimation(.easeOut(duration: isOpeningBook ? 0.82 : 0.56)) {
+                hingeSpineGlow = 0
+            }
+        }
+    }
 
     private func switchPostureSmoothly(to newPosture: iPhoneDuoPosture, viewportSize: CGSize) {
         let oldForm = resolvedFormFactor(for: viewportSize)
@@ -117,31 +396,20 @@ struct WidgetGalleryView: View {
             }
         }()
 
-        // Pre-seed a tactile 3D hinge impulse before springing back to 0°
-        if oldForm != nextForm || showLockScreenInsideDuo {
-            if nextForm == .foldedOuter && oldForm == .unfoldedBook {
-                hingeYawPulse = -18
-            } else if nextForm == .unfoldedBook && oldForm == .foldedOuter {
-                hingeYawPulse = 18
-            } else if nextForm == .tabletopFlex {
-                hingePitchPulse = 14
-            } else if oldForm == .tabletopFlex {
-                hingePitchPulse = -12
-            } else {
-                hingeYawPulse = 8
-            }
-        }
-
-        withAnimation(.spring(response: 0.48, dampingFraction: 0.80)) {
+        withAnimation(.spring(response: 0.62, dampingFraction: 0.80)) {
             showLockScreenInsideDuo = false
             localPosture = newPosture
-            hingeYawPulse = 0
-            hingePitchPulse = 0
+        }
+        if oldForm == nextForm && showLockScreenInsideDuo {
+            hingeYawPulse = 10
+            withAnimation(.spring(response: 0.44, dampingFraction: 0.82)) {
+                hingeYawPulse = 0
+            }
         }
 
         // Persist asynchronously off the animation frame without triggering redundant TabView rebuilds
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 480_000_000)
+            try? await Task.sleep(nanoseconds: 520_000_000)
             if store.theme.duoPosture != localPosture {
                 store.theme.duoPosture = localPosture
                 store.saveHostPreferencesAsync()
@@ -150,226 +418,222 @@ struct WidgetGalleryView: View {
     }
 
     private func toggleLockScreenSmoothly() {
-        hingeYawPulse = showLockScreenInsideDuo ? -8 : 8
+        hingeYawPulse = showLockScreenInsideDuo ? -10 : 10
         withAnimation(.spring(response: 0.44, dampingFraction: 0.82)) {
             showLockScreenInsideDuo.toggle()
             hingeYawPulse = 0
         }
     }
 
-    // MARK: - Top Compact Header & Mode Switcher
-
-    private func activeStageTitle(currentForm: ResolvedDuoFormFactor) -> String {
-        if showLockScreenInsideDuo {
-            return "Duo 锁屏预览"
-        }
-        switch currentForm {
-        case .foldedOuter: return "5.4″ 闭合外屏"
-        case .unfoldedBook: return "7.6″ 展开双屏"
-        case .tabletopFlex: return "90° 悬停支架"
-        }
-    }
-
-    private func compactStudioHeader(currentForm: ResolvedDuoFormFactor) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            HStack(spacing: 7) {
-                Image("DuoTabIcon")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 18, height: 18)
-                    .foregroundStyle(store.theme.accent.primaryColor)
-
-                DotMatrixText(
-                    "KIWI",
-                    dotSize: 3.1,
-                    dotSpacing: 1.1,
-                    activeColor: store.theme.resolvedDotColor,
-                    glowColor: store.theme.resolvedDotGlowColor,
-                    glowIntensity: store.theme.dotGlowIntensity,
-                    inactiveOpacity: 0.0
-                )
-                .fixedSize()
-
-                Text("· \(activeStageTitle(currentForm: currentForm))")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.56))
-                    .lineLimit(1)
-                    .contentTransition(.numericText())
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 6) {
-                Button {
-                    let all = KIWIVisualStyle.allCases
-                    let idx = all.firstIndex(of: store.theme.style) ?? 0
-                    let next = all[(idx + 1) % all.count]
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                        store.applyGlobalStyle(next)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "drop.halffull")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(store.theme.style.shortName)
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.white.opacity(0.09)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
-                    .foregroundStyle(.white.opacity(0.88))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.32)) {
-                        wallpaperIndex = (wallpaperIndex + 1) % SimulatedHomeWallpaper.presetNames.count
-                    }
-                } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .padding(6.5)
-                        .background(Circle().fill(Color.white.opacity(0.09)))
-                        .foregroundStyle(.white.opacity(0.88))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    Task { @MainActor in
-                        await performDecoupledSync()
-                    }
-                } label: {
-                    Text(isSyncingNow ? "同步中" : (syncedToast ? "已同步" : "同步桌面"))
-                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.white))
-                        .foregroundStyle(.black)
-                }
-                .buttonStyle(.plain)
-                .disabled(isSyncingNow)
-            }
-        }
-        .frame(height: 32)
-    }
-
-    private func duoModeControlStrip(viewportSize: CGSize, currentForm: ResolvedDuoFormFactor) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(iPhoneDuoPosture.allCases) { pos in
-                    let active = (!showLockScreenInsideDuo && localPosture == pos)
-                    Button {
-                        switchPostureSmoothly(to: pos, viewportSize: viewportSize)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: pos.symbolName)
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(pos.displayName)
-                                .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
-                        .background(Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
-                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button {
-                    toggleLockScreenSmoothly()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock.iphone")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("锁屏组件")
-                            .font(.system(size: 11, weight: showLockScreenInsideDuo ? .bold : .medium, design: .rounded))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
-                    .background(Capsule().fill(showLockScreenInsideDuo ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
-                    .foregroundStyle(showLockScreenInsideDuo ? Color.black : Color.white.opacity(0.84))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                        store.theme.combinePlatformsInOneCard.toggle()
-                    }
-                    store.saveAndReloadWidgets()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: store.theme.combinePlatformsInOneCard ? "rectangle.stack.fill" : "square.grid.2x2")
-                            .font(.system(size: 10))
-                        Text(store.theme.combinePlatformsInOneCard ? "同屏额度" : "独立分卡")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
-                    .background(Capsule().fill(Color.white.opacity(0.10)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
-                    .foregroundStyle(.white.opacity(0.88))
-                }
-                .buttonStyle(.plain)
-
-                if currentForm == .unfoldedBook && viewportSize.width < 620 && !showLockScreenInsideDuo {
-                    Button {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                            zoomUnfolded1to1.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: zoomUnfolded1to1 ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(zoomUnfolded1to1 ? "全景双屏" : "1:1 滑动双屏")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
-                        .background(Capsule().fill(Color.white))
-                        .foregroundStyle(.black)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .frame(height: 30)
-    }
-
-    // MARK: - Unified Continuous Morphing iPhone Duo Hardware Stage
+    // MARK: - Top Mode & Quick-Style Switcher Strip (Flush-Aligned to KIWI Title & Duo Model)
 
     @ViewBuilder
-    private func duoMorphingHardwareStage(stageSize: CGSize, currentForm: ResolvedDuoFormFactor) -> some View {
-        let availW = max(240, stageSize.width - 16)
-        let availH = max(280, stageSize.height - 8)
+    private func duoModeControlStrip(
+        viewportSize: CGSize,
+        currentForm: ResolvedDuoFormFactor,
+        stripWidth: CGFloat
+    ) -> some View {
+        let splitWide = (stripWidth >= 696)
+        if splitWide {
+            duoModeControlButtonsRow(
+                viewportSize: viewportSize,
+                currentForm: currentForm,
+                splitWithSpacer: true
+            )
+            .frame(width: stripWidth, height: 30, alignment: .leading)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                duoModeControlButtonsRow(
+                    viewportSize: viewportSize,
+                    currentForm: currentForm,
+                    splitWithSpacer: false
+                )
+                .frame(minWidth: stripWidth, alignment: viewportSize.width >= 560 ? .leading : .center)
+            }
+            .frame(width: stripWidth, height: 30)
+        }
+    }
 
-        let isFlex = (!showLockScreenInsideDuo && currentForm == .tabletopFlex)
-        let isUnfolded = (currentForm == .unfoldedBook && !isFlex)
-        let isFolded = !isUnfolded && !isFlex
+    private func duoModeControlButtonsRow(
+        viewportSize: CGSize,
+        currentForm: ResolvedDuoFormFactor,
+        splitWithSpacer: Bool
+    ) -> some View {
+        HStack(spacing: 6) {
+            ForEach(iPhoneDuoPosture.allCases) { pos in
+                let active = (!showLockScreenInsideDuo && localPosture == pos)
+                Button {
+                    switchPostureSmoothly(to: pos, viewportSize: viewportSize)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: pos.symbolName)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(pos.displayName)
+                            .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
+                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                }
+                .buttonStyle(.plain)
+            }
 
-        // Canonical geometry smoothly interpolates across all postures!
-        let foldedScale = min(1.04, availW / 362.0)
-        let foldedCanonH = min(640, max(486, availH / foldedScale))
+            Button {
+                toggleLockScreenSmoothly()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.iphone")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("锁屏组件")
+                        .font(.system(size: 11, weight: showLockScreenInsideDuo ? .bold : .medium, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(showLockScreenInsideDuo ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
+                .foregroundStyle(showLockScreenInsideDuo ? Color.black : Color.white.opacity(0.84))
+            }
+            .buttonStyle(.plain)
 
-        let canonW: CGFloat = isUnfolded ? 740 : (isFlex ? 548 : 362)
-        let canonH: CGFloat = isUnfolded ? 524 : (isFlex ? 516 : foldedCanonH)
+            if splitWithSpacer {
+                Spacer(minLength: 8)
+            }
 
-        let shouldPan1to1 = (isUnfolded && !showLockScreenInsideDuo && availW < 600 && zoomUnfolded1to1)
-        let fitScale: CGFloat = shouldPan1to1
-            ? min(0.96, availH / canonH)
-            : min(1.04, min(availW / canonW, availH / canonH))
+            Button {
+                let all = KIWIVisualStyle.allCases
+                let idx = all.firstIndex(of: store.theme.style) ?? 0
+                let next = all[(idx + 1) % all.count]
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    store.applyGlobalStyle(next)
+                }
+                showStatusBanner("风格：\(next.shortName)")
+            } label: {
+                HStack(spacing: 4) {
+                    Image("StudioTabIcon")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 11, height: 11)
+                    Text(store.theme.style.shortName)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(Color.white.opacity(0.10)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
+                .foregroundStyle(.white.opacity(0.88))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                    store.theme.combinePlatformsInOneCard.toggle()
+                }
+                store.saveAndReloadWidgets()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: store.theme.combinePlatformsInOneCard ? "rectangle.stack.fill" : "square.grid.2x2")
+                        .font(.system(size: 10))
+                    Text(store.theme.combinePlatformsInOneCard ? "同屏额度" : "独立分卡")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(Color.white.opacity(0.10)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
+                .foregroundStyle(.white.opacity(0.88))
+            }
+            .buttonStyle(.plain)
+
+            if currentForm == .unfoldedBook && viewportSize.width < 620 && !showLockScreenInsideDuo {
+                Button {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                        zoomUnfolded1to1.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: zoomUnfolded1to1 ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(zoomUnfolded1to1 ? "全景双屏" : "1:1 滑动双屏")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(Capsule().fill(Color.white))
+                    .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Unified Continuous Morphing iPhone Duo Hardware Stage (Single Persistent Hierarchy — Zero DrawingGroup!)
+
+    @ViewBuilder
+    private func foldableChassisStage(
+        canonW: CGFloat,
+        canonH: CGFloat,
+        isFolded: Bool,
+        isFlex: Bool,
+        screenKey: ScreenStageKey,
+        fitScale: CGFloat
+    ) -> some View {
+        let foldWidthCos = max(0.56, CGFloat(cos(bookFoldAngle * .pi / 180.0)))
+        let foldHeightCos = max(0.68, CGFloat(cos(flexFoldAngle * .pi / 180.0)))
+
+        unifiedDuoChassis(
+            canonW: canonW,
+            canonH: canonH,
+            isFolded: isFolded,
+            isFlex: isFlex,
+            screenKey: screenKey
+        )
+        .scaleEffect(
+            x: isFlex ? 1.0 : foldWidthCos,
+            y: isFlex ? foldHeightCos : (0.95 + 0.05 * foldWidthCos),
+            anchor: .center
+        )
+        .rotation3DEffect(
+            .degrees(hingeYawPulse),
+            axis: (x: 0, y: 1, z: 0),
+            anchor: isFolded ? .leading : .center,
+            perspective: 0.48
+        )
+        .rotation3DEffect(
+            .degrees(hingePitchPulse),
+            axis: (x: 1, y: 0, z: 0),
+            anchor: .center,
+            perspective: 0.50
+        )
+        .scaleEffect(fitScale)
+        .frame(width: canonW * fitScale, height: canonH * fitScale)
+    }
+
+    @ViewBuilder
+    private func duoMorphingHardwareStage(
+        stageSize: CGSize,
+        currentForm: ResolvedDuoFormFactor,
+        metrics: DuoStageMetrics
+    ) -> some View {
+        let availW = metrics.availW
+        let availH = metrics.availH
+        let isFlex = metrics.isFlex
+        let isUnfolded = metrics.isUnfolded
+        let isFolded = metrics.isFolded
+        let canonW = metrics.canonW
+        let canonH = metrics.canonH
+        let shouldPan1to1 = metrics.shouldPan1to1
+        let fitScale = metrics.fitScale
 
         let activeScreenKey: ScreenStageKey = {
             if showLockScreenInsideDuo {
@@ -399,45 +663,33 @@ struct WidgetGalleryView: View {
                 .frame(minHeight: stageSize.height)
             }
         } else {
+            let foldWidthCos = max(0.38, CGFloat(cos(bookFoldAngle * .pi / 180.0)))
             VStack(spacing: 10) {
                 Spacer(minLength: 0)
 
                 ZStack {
-                    // Lightweight radial floor glow (Zero Gaussian blur pass!)
+                    // Lightweight radial floor glow (expands organically as the two leaves open!)
                     Ellipse()
                         .fill(
                             RadialGradient(
-                                colors: [store.theme.accent.primaryColor.opacity(0.22), .clear],
+                                colors: [store.theme.accent.primaryColor.opacity(0.22 + 0.14 * hingeSpineGlow), .clear],
                                 center: .center,
                                 startRadius: 4,
                                 endRadius: max(90, canonW * fitScale * 0.44)
                             )
                         )
-                        .frame(width: max(180, canonW * fitScale * 0.88), height: 54)
+                        .frame(width: max(180, canonW * fitScale * 0.88 * foldWidthCos), height: 54)
                         .offset(y: (canonH * fitScale) * 0.44)
                         .allowsHitTesting(false)
 
-                    unifiedDuoChassis(
+                    foldableChassisStage(
                         canonW: canonW,
                         canonH: canonH,
                         isFolded: isFolded,
                         isFlex: isFlex,
-                        screenKey: activeScreenKey
+                        screenKey: activeScreenKey,
+                        fitScale: fitScale
                     )
-                    .rotation3DEffect(
-                        .degrees(hingeYawPulse),
-                        axis: (x: 0, y: 1, z: 0),
-                        anchor: isFolded ? .leading : .center,
-                        perspective: 0.55
-                    )
-                    .rotation3DEffect(
-                        .degrees(hingePitchPulse),
-                        axis: (x: 1, y: 0, z: 0),
-                        anchor: .center,
-                        perspective: 0.55
-                    )
-                    .scaleEffect(fitScale)
-                    .frame(width: canonW * fitScale, height: canonH * fitScale)
                 }
 
                 if isUnfolded && !showLockScreenInsideDuo && availW < 600 && (availH - canonH * fitScale) > 52 {
@@ -609,6 +861,21 @@ struct WidgetGalleryView: View {
                         removal: .opacity.combined(with: .scale(scale: 1.02))
                     )
                 )
+
+                // Authentic iPhone Duo Front Camera Punch-Hole (Shown ONLY on Folded 5.4" Outer Display;
+                // Hidden on Unfolded Dual-Screen! Diameter 14.0pt matches duoMini5GBadge inner circle 1:1.)
+                if isFolded {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            duoRightCameraPunchHole(diameter: 14.0)
+                                .padding(.top, 11.0)
+                                .padding(.trailing, 12.0)
+                        }
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                }
             }
             .frame(width: screenW, height: screenH)
             .clipShape(innerScreenShape)
@@ -620,20 +887,42 @@ struct WidgetGalleryView: View {
         .frame(width: canonW, height: canonH)
     }
 
+    private func duoRightCameraPunchHole(diameter: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color(red: 0.015, green: 0.018, blue: 0.028))
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.09, green: 0.16, blue: 0.32),
+                            Color(red: 0.03, green: 0.05, blue: 0.11),
+                            Color(red: 0.01, green: 0.015, blue: 0.025)
+                        ],
+                        center: .center,
+                        startRadius: 0.5,
+                        endRadius: diameter * 0.34
+                    )
+                )
+                .frame(width: diameter * 0.56, height: diameter * 0.56)
+            Circle()
+                .fill(Color.white.opacity(0.45))
+                .frame(width: max(1.6, diameter * 0.14), height: max(1.6, diameter * 0.14))
+                .offset(x: -diameter * 0.11, y: -diameter * 0.11)
+            Circle()
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
+        }
+        .frame(width: diameter, height: diameter)
+    }
+
     // MARK: - 1. Folded 5.4" Screen Content
 
     private func foldedScreenWidgetCanvas(screenWidth: CGFloat, screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(Color.black)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6))
-                    Text("iPhone Duo · 5.4″")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.62))
-                }
+                Text("iPhone Duo · 5.4″")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.62))
                 Spacer()
                 TimelineView(.periodic(from: .now, by: 15)) { ctx in
                     HStack(spacing: 6) {
@@ -646,13 +935,14 @@ struct WidgetGalleryView: View {
                         duoMini5GBadge
                     }
                 }
+                .padding(.trailing, 20)
             }
             .padding(.horizontal, 16)
             .padding(.top, 9)
             .padding(.bottom, 6)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     canonicalClockPairRow(smallSize: 150, spacing: 12)
                     canonicalQuotaCardsSection(cardWidth: 312)
                     canonicalDotTextAndBatteryRow(smallSize: 150, spacing: 12)
@@ -707,9 +997,9 @@ struct WidgetGalleryView: View {
     private func unfoldedScreenWidgetCanvas(screenWidth: CGFloat, screenHeight: CGFloat) -> some View {
         ZStack(alignment: .bottom) {
             HStack(alignment: .top, spacing: 0) {
-                // LEFT PAGE (308pt canonical widget column)
+                // LEFT PAGE (308pt canonical widget column — swings from center book spine!)
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 12) {
+                    LazyVStack(spacing: 12) {
                         canonicalQuotaCardsSection(cardWidth: 308)
                         canonicalWorkTimerCard(cardWidth: 308, height: 138)
                         canonicalDotTextAndBatteryRow(smallSize: 148, spacing: 12)
@@ -721,28 +1011,88 @@ struct WidgetGalleryView: View {
                     .padding(.bottom, 30)
                 }
                 .frame(width: 332)
+                .overlay {
+                    if hingeLeafShade > 0.005 {
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.07 * hingeLeafShade), location: 0.0),
+                                .init(color: .clear, location: 0.50),
+                                .init(color: Color.black.opacity(0.32 * hingeLeafShade), location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .allowsHitTesting(false)
+                    }
+                }
+                .rotation3DEffect(
+                    .degrees(bookFoldAngle * 0.50),
+                    axis: (x: 0, y: 1, z: 0),
+                    anchor: .trailing,
+                    perspective: 0.42
+                )
 
                 Spacer().frame(width: 12)
 
-                // RIGHT PAGE (308pt canonical widget column)
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        canonicalClockPairRow(smallSize: 148, spacing: 12)
-                        canonicalLargeFolderCard(cardWidth: 308, height: 294)
-                        canonicalUtilityPairRow(smallSize: 148, spacing: 12)
+                // RIGHT PAGE + FAR-RIGHT VERTICAL RAIL (swings symmetrically from center book spine!)
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 12) {
+                            canonicalClockPairRow(smallSize: 148, spacing: 12)
+                            canonicalLargeFolderCard(cardWidth: 308, height: 294)
+                            canonicalUtilityPairRow(smallSize: 148, spacing: 12)
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 10)
+                        .padding(.top, 16)
+                        .padding(.bottom, 30)
                     }
-                    .padding(.leading, 8)
-                    .padding(.trailing, 10)
-                    .padding(.top, 16)
-                    .padding(.bottom, 30)
-                }
-                .frame(width: 326)
+                    .frame(width: 326)
 
-                // FAR-RIGHT iPhone Duo VERTICAL STATUS & DOCK RAIL (50pt)
-                duoUnfoldedRightVerticalRail(height: screenHeight)
-                    .frame(width: 50)
+                    // FAR-RIGHT iPhone Duo VERTICAL STATUS & DOCK RAIL (50pt)
+                    duoUnfoldedRightVerticalRail(height: screenHeight)
+                        .frame(width: 50)
+                }
+                .overlay {
+                    if hingeLeafShade > 0.005 {
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.black.opacity(0.38 * hingeLeafShade), location: 0.0),
+                                .init(color: Color.black.opacity(0.12 * hingeLeafShade), location: 0.48),
+                                .init(color: Color.white.opacity(0.12 * hingeLeafShade), location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .allowsHitTesting(false)
+                    }
+                }
+                .rotation3DEffect(
+                    .degrees(-bookFoldAngle * 0.50),
+                    axis: (x: 0, y: 1, z: 0),
+                    anchor: .leading,
+                    perspective: 0.42
+                )
             }
             .frame(width: screenWidth, height: screenHeight)
+
+            // Center titanium hinge specular light band catching light as both OLED halves flatten open
+            if hingeSpineGlow > 0.005 {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: Color.black.opacity(0.34 * hingeSpineGlow), location: 0.42),
+                        .init(color: Color.white.opacity(0.46 * hingeSpineGlow), location: 0.50),
+                        .init(color: store.theme.accent.primaryColor.opacity(0.34 * hingeSpineGlow), location: 0.55),
+                        .init(color: Color.black.opacity(0.22 * hingeSpineGlow), location: 0.62),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 44, height: screenHeight)
+                .allowsHitTesting(false)
+            }
 
             VStack(spacing: 5) {
                 HStack(spacing: 6) {
@@ -777,7 +1127,7 @@ struct WidgetGalleryView: View {
                     duoLarge5GRingBadge
                 }
             }
-            .padding(.top, 18)
+            .padding(.top, 22)
 
             Spacer()
 
@@ -864,7 +1214,7 @@ struct WidgetGalleryView: View {
 
     private func flexScreenWidgetCanvas(screenWidth: CGFloat, screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
-            // Upper HUD Half
+            // Upper HUD Half (tilts cleanly along horizontal flex seam)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     canonicalClockPairRow(smallSize: 148, spacing: 12)
@@ -872,21 +1222,28 @@ struct WidgetGalleryView: View {
                     canonicalSystemSingleCard(smallSize: 148)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.top, 22)
+                .padding(.bottom, 10)
             }
-            .frame(height: 182)
+            .frame(height: 184)
+            .rotation3DEffect(
+                .degrees(-flexFoldAngle * 0.48),
+                axis: (x: 1, y: 0, z: 0),
+                anchor: .bottom,
+                perspective: 0.42
+            )
 
             // Subtle non-crease flex posture divider tag
             HStack(spacing: 10) {
                 Rectangle()
-                    .fill(Color.white.opacity(0.10))
+                    .fill(Color.white.opacity(0.10 + 0.35 * hingeSpineGlow))
                     .frame(height: 0.8)
                 Text("90° DESK STAND · UPPER HUD / LOWER DECK")
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.42))
+                    .foregroundStyle(.white.opacity(0.42 + 0.35 * hingeSpineGlow))
                     .fixedSize()
                 Rectangle()
-                    .fill(Color.white.opacity(0.10))
+                    .fill(Color.white.opacity(0.10 + 0.35 * hingeSpineGlow))
                     .frame(height: 0.8)
             }
             .padding(.horizontal, 18)
@@ -894,7 +1251,7 @@ struct WidgetGalleryView: View {
 
             // Lower Touch Deck Half
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     HStack(alignment: .top, spacing: 12) {
                         canonicalWorkTimerCard(cardWidth: 324, height: 148)
                         minimalBatteryCard(side: 148)
@@ -914,6 +1271,12 @@ struct WidgetGalleryView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
+            .rotation3DEffect(
+                .degrees(flexFoldAngle * 0.48),
+                axis: (x: 1, y: 0, z: 0),
+                anchor: .top,
+                perspective: 0.42
+            )
         }
         .frame(width: screenWidth, height: screenHeight)
     }
@@ -989,21 +1352,25 @@ struct WidgetGalleryView: View {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let activeNow = store.workTimer.isActivelyCounting(at: ctx.date)
                     HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Label("工作倒计时 9H", systemImage: "timer")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                Spacer()
-                                Text(activeNow ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "") : "待命")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.68))
+                        VStack(alignment: .leading, spacing: 5) {
+                            if activeNow, let endText = store.workTimer.endClockText {
+                                Text("下班 \(endText)")
+                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                ProgressView(value: store.workTimer.remainingFraction(at: ctx.date))
+                                    .tint(.white)
+                            } else {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.9))
+                                    Text("点击开始 \(store.workTimer.durationLabelShort)")
+                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                }
+                                ProgressView(value: 1.0)
+                                    .tint(.white.opacity(0.45))
                             }
-                            Text(activeNow ? store.workTimer.formattedHMS(at: ctx.date) : "09:00:00")
-                                .font(.system(size: 17, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white)
-                            ProgressView(value: activeNow ? store.workTimer.remainingFraction(at: ctx.date) : 1.0)
-                                .tint(.white)
                         }
                     }
                     .padding(12)
@@ -1063,7 +1430,7 @@ struct WidgetGalleryView: View {
                     HStack(spacing: 6) {
                         Image(systemName: isCounting ? "timer" : "play.fill")
                             .font(.system(size: 13, weight: .bold))
-                        Text(isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "开始 9H")
+                        Text(isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "开始 \(store.workTimer.durationLabelShort)")
                             .font(.system(size: 12, weight: .bold, design: .rounded))
                     }
                     .padding(.horizontal, 14)
@@ -1148,20 +1515,24 @@ struct WidgetGalleryView: View {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let activeNow = store.workTimer.isActivelyCounting(at: ctx.date)
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Label("工作倒计时 9H", systemImage: "timer")
-                                .font(.system(size: 12, weight: .bold))
+                        if activeNow, let endText = store.workTimer.endClockText {
+                            Text("下班 \(endText)")
+                                .font(.system(size: 22, weight: .bold, design: .monospaced))
                                 .foregroundStyle(.white)
-                            Spacer()
-                            Text(activeNow ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "") : "点击下方控件即刻开始")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.7))
+                            ProgressView(value: store.workTimer.remainingFraction(at: ctx.date))
+                                .tint(.white)
+                        } else {
+                            HStack(spacing: 7) {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                Text("点击开始 \(store.workTimer.durationLabelShort)")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                            }
+                            ProgressView(value: 1.0)
+                                .tint(.white.opacity(0.45))
                         }
-                        Text(activeNow ? store.workTimer.formattedHMS(at: ctx.date) : "09:00:00")
-                            .font(.system(size: 22, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                        ProgressView(value: activeNow ? store.workTimer.remainingFraction(at: ctx.date) : 1.0)
-                            .tint(.white)
                     }
                     .padding(16)
                     .frame(width: 296)
@@ -1211,7 +1582,7 @@ struct WidgetGalleryView: View {
                         toggleWorkTimerFromPreview()
                     } label: {
                         Label(
-                            isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "开始 9H 控件",
+                            isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "开始 \(store.workTimer.durationLabelShort) 控件",
                             systemImage: isCounting ? "timer" : "play.fill"
                         )
                         .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -1330,7 +1701,7 @@ struct WidgetGalleryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: side, height: side)
-        .onTapGesture { selectedTab = .tools }
+        .onTapGesture { selectedTab = .studio }
     }
 
     private func canonicalWorkTimerCard(cardWidth: CGFloat, height: CGFloat) -> some View {
@@ -1350,23 +1721,32 @@ struct WidgetGalleryView: View {
 
     @ViewBuilder
     private func canonicalQuotaCardsSection(cardWidth: CGFloat) -> some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            if store.theme.combinePlatformsInOneCard {
-                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-                    MultiPlatformQuotaCardView(accounts: enabledPlatforms, theme: store.theme, size: .large, now: context.date)
-                }
-                .frame(width: cardWidth)
-                .onTapGesture { selectedTab = .quota }
-            } else {
-                VStack(spacing: 12) {
-                    ForEach(enabledPlatforms) { account in
-                        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-                            SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium, now: context.date)
-                                .frame(height: store.theme.showQuotaResetTime ? 98 : 84)
-                        }
-                        .frame(width: cardWidth)
-                        .onTapGesture { selectedTab = .quota }
+        if store.theme.showQuotaResetTime {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                quotaCardsBody(cardWidth: cardWidth, now: context.date)
+            }
+        } else {
+            quotaCardsBody(cardWidth: cardWidth, now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func quotaCardsBody(cardWidth: CGFloat, now: Date) -> some View {
+        if store.theme.combinePlatformsInOneCard {
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                MultiPlatformQuotaCardView(accounts: enabledPlatforms, theme: store.theme, size: .large, now: now)
+            }
+            .frame(width: cardWidth)
+            .onTapGesture { selectedTab = .quota }
+        } else {
+            VStack(spacing: 12) {
+                ForEach(enabledPlatforms) { account in
+                    KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                        SinglePlatformQuotaView(account: account, theme: store.theme, size: .medium, now: now)
+                            .frame(height: store.theme.showQuotaResetTime ? 98 : 84)
                     }
+                    .frame(width: cardWidth)
+                    .onTapGesture { selectedTab = .quota }
                 }
             }
         }
@@ -1405,7 +1785,7 @@ struct WidgetGalleryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: smallSize, height: smallSize)
-        .onTapGesture { selectedTab = .tools }
+        .onTapGesture { selectedTab = .studio }
     }
 
     private func canonicalWeatherSingleCard(smallSize: CGFloat) -> some View {
@@ -1447,14 +1827,15 @@ struct WidgetGalleryView: View {
 
     private func toggleWorkTimerFromPreview() {
         let now = Date()
+        let savedDuration = max(60, store.workTimer.durationSeconds)
         if store.workTimer.isActivelyCounting(at: now) {
-            store.workTimer = WorkTimerState(isRunning: false)
+            store.workTimer = WorkTimerState(isRunning: false, durationSeconds: savedDuration)
         } else {
             store.workTimer = WorkTimerState(
                 isRunning: true,
                 startDate: now,
-                targetEndDate: now.addingTimeInterval(WorkTimerState.defaultNineHours),
-                durationSeconds: WorkTimerState.defaultNineHours
+                targetEndDate: now.addingTimeInterval(savedDuration),
+                durationSeconds: savedDuration
             )
         }
         store.saveAndReloadWidgets()
@@ -1466,14 +1847,10 @@ struct WidgetGalleryView: View {
     }
 
     private func openSystemClockOrTools() {
-        if let url = URL(string: "clock-alarm://") {
-            openURL(url) { accepted in
-                if !accepted {
-                    selectedTab = .tools
-                }
+        KIWILaunchRelayCoordinator.shared.openSystemClock(fallbackToCountdown: false) { accepted in
+            if !accepted {
+                selectedTab = .tools
             }
-        } else {
-            selectedTab = .tools
         }
     }
 
@@ -1482,11 +1859,11 @@ struct WidgetGalleryView: View {
         if let url = URL(string: "calshow:\(secs)") {
             openURL(url) { accepted in
                 if !accepted {
-                    selectedTab = .tools
+                    selectedTab = .studio
                 }
             }
         } else {
-            selectedTab = .tools
+            selectedTab = .studio
         }
     }
 
@@ -1561,53 +1938,92 @@ struct WidgetGalleryView: View {
     @MainActor
     private func performDecoupledSync() async {
         guard !isSyncingNow else { return }
-        isSyncingNow = true
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        withAnimation(.easeInOut(duration: 0.16)) {
+            syncedToast = false
+            isSyncingNow = true
+        }
+
+        // 1. Immediately flush the entire current config (theme, folders, countdowns, work timer, banner)
+        //    to the shared App Group and reload widgets/controls so tapping "同步桌面" works even offline!
+        store.saveAndReloadWidgets()
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
+        #endif
 
         let initialWeather = store.weather
         let initialAccounts = store.quotaAccounts
         let bridgeURL = store.quotaBridgeURL
         let initialEvents = store.calendarEvents
 
-        var telemetry = SystemTelemetryService.shared.sampleNow()
-        telemetry.sampledAt = Date()
-        store.telemetry = telemetry
-        store.applyRefreshedRuntimeData(telemetry: telemetry)
+        // 2. Refresh live sensors & remote APIs with a strict 6-second timeout guard so slow/offline endpoints
+        //    can never freeze the sync button indefinitely!
+        let fetched: (TelemetrySnapshot, [AIQuotaAccount], [CalendarEventSummary], WeatherSnapshot)? =
+            await withTaskGroup(
+                of: (TelemetrySnapshot, [AIQuotaAccount], [CalendarEventSummary], WeatherSnapshot)?.self
+            ) { group in
+                group.addTask(priority: .userInitiated) {
+                    async let telemetryTask = SystemTelemetryService.shared.sampleLiveAsync()
+                    async let quotaTask = QuotaMonitorService.refreshAccounts(
+                        existing: initialAccounts,
+                        bridgeURLString: bridgeURL
+                    )
+                    async let eventsTask = CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
+                    async let weatherTask = WeatherService.fetchWeather(
+                        cityName: initialWeather.cityName,
+                        latitude: initialWeather.latitude,
+                        longitude: initialWeather.longitude,
+                        fallback: initialWeather
+                    )
+                    return await (telemetryTask, quotaTask, eventsTask, weatherTask)
+                }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
 
-        let quotaTask = Task { @MainActor in
-            let quotas = await QuotaMonitorService.refreshAccounts(
-                existing: initialAccounts,
-                bridgeURLString: bridgeURL
-            )
+        if let fetched {
+            var telemetry = fetched.0
+            telemetry.sampledAt = Date()
             store.applyRefreshedRuntimeData(
-                refreshedQuotas: quotas,
-                requestedBridgeURL: bridgeURL
+                telemetry: telemetry,
+                refreshedQuotas: fetched.1,
+                requestedBridgeURL: bridgeURL,
+                weather: fetched.3,
+                weatherRequestedCity: initialWeather.cityName,
+                calendarEvents: fetched.2
             )
-        }
-        let eventsTask = Task { @MainActor in
-            let events = await CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
-            store.applyRefreshedRuntimeData(calendarEvents: events)
-        }
-        let weatherTask = Task { @MainActor in
-            let weather = await WeatherService.fetchWeather(
-                cityName: initialWeather.cityName,
-                latitude: initialWeather.latitude,
-                longitude: initialWeather.longitude,
-                fallback: initialWeather
-            )
-            store.applyRefreshedRuntimeData(
-                weather: weather,
-                weatherRequestedCity: initialWeather.cityName
-            )
+        } else {
+            // Even on timeout, sample fresh local hardware telemetry & push reload cleanly
+            let localTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
+            store.applyRefreshedRuntimeData(telemetry: localTelemetry)
         }
 
-        _ = await quotaTask.value
-        _ = await eventsTask.value
-        _ = await weatherTask.value
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
 
-        isSyncingNow = false
-        withAnimation { syncedToast = true }
-        try? await Task.sleep(nanoseconds: 1_400_000_000)
-        withAnimation { syncedToast = false }
+        withAnimation(.easeInOut(duration: 0.20)) {
+            isSyncingNow = false
+            syncedToast = true
+        }
+        showStatusBanner("已同步桌面小组件")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        withAnimation(.easeInOut(duration: 0.25)) {
+            syncedToast = false
+        }
     }
 }
 

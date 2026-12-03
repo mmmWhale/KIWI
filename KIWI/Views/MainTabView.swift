@@ -33,7 +33,7 @@ enum KIWITab: String, CaseIterable, Identifiable, Hashable {
     case folders = "文件夹"
     case quota = "额度"
     case studio = "风格"
-    case tools = "工具"
+    case tools = "倒计时"
 
     var id: String { rawValue }
 
@@ -43,7 +43,7 @@ enum KIWITab: String, CaseIterable, Identifiable, Hashable {
         case .folders: return "square.grid.3x3.fill"
         case .quota: return "cpu.fill"
         case .studio: return "drop.halffull"
-        case .tools: return "clock.fill"
+        case .tools: return "timer"
         }
     }
 }
@@ -53,6 +53,45 @@ enum ResolvedDuoFormFactor: Equatable {
     case foldedOuter       // 5.4" Compact Outer Display
     case unfoldedBook      // 7.6" Unfolded Dual-Page Inner Canvas
     case tabletopFlex      // Half-Folded Desk Stand Mode (Upper HUD + Lower Touch Deck)
+}
+
+private struct KIWIWideCanvasKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+private struct KIWIContentWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 390
+}
+
+extension EnvironmentValues {
+    /// True when the app is running on an unfolded iPhone Duo inner screen or wide landscape viewport,
+    /// telling card pages to switch to multi-column side-by-side cards instead of stretching a single card.
+    var kiwiIsWideCanvas: Bool {
+        get { self[KIWIWideCanvasKey.self] }
+        set { self[KIWIWideCanvasKey.self] = newValue }
+    }
+
+    /// Exact available horizontal content width (excluding system Vertical Bar / trailing rail)
+    /// so unfolded multi-column masonry cards lock to pixel-identical 50/50 widths even with TextFields.
+    var kiwiContentWidth: CGFloat {
+        get { self[KIWIContentWidthKey.self] }
+        set { self[KIWIContentWidthKey.self] = newValue }
+    }
+}
+
+extension ToolbarContent {
+    @ToolbarContentBuilder
+    func kiwiNoGlassPill() -> some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 // MARK: - Official Apple iPhone Duo / iOS 27 Adaptive Native TabView
@@ -77,25 +116,25 @@ struct MainTabView: View {
             Tab("主页", image: "DuoTabIcon", value: KIWITab.gallery) {
                 tabContent(for: .gallery)
             }
-            Tab("文件夹", systemImage: KIWITab.folders.symbol, value: KIWITab.folders) {
+            Tab("文件夹", image: "FolderTabIcon", value: KIWITab.folders) {
                 tabContent(for: .folders)
             }
-            Tab("额度", systemImage: KIWITab.quota.symbol, value: KIWITab.quota) {
+            Tab("额度", image: "QuotaTabIcon", value: KIWITab.quota) {
                 tabContent(for: .quota)
             }
-            Tab("风格", systemImage: KIWITab.studio.symbol, value: KIWITab.studio) {
+            Tab("风格", image: "StudioTabIcon", value: KIWITab.studio) {
                 tabContent(for: .studio)
             }
-            Tab("工具", systemImage: KIWITab.tools.symbol, value: KIWITab.tools) {
+            Tab("倒计时", image: "CountdownTabIcon", value: KIWITab.tools) {
                 tabContent(for: .tools)
             }
         }
         .tint(store.theme.accent.primaryColor)
-        .onChange(of: store.pendingDeepLinkTab) { _, target in
+        .onChange(of: store.pendingDeepLinkTab, initial: true) { _, target in
             guard let target else { return }
             switch target.lowercased() {
             case "quota": selectedTab = .quota
-            case "tools": selectedTab = .tools
+            case "tools", "countdown", "timer": selectedTab = .tools
             case "folders": selectedTab = .folders
             case "studio": selectedTab = .studio
             default: selectedTab = .gallery
@@ -106,56 +145,53 @@ struct MainTabView: View {
 
     @ViewBuilder
     private func tabContent(for tab: KIWITab) -> some View {
-        GeometryReader { geo in
-            let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
-
-            Group {
-                switch tab {
-                case .gallery:
-                    WidgetGalleryView(
-                        wallpaperIndex: $selectedWallpaperIndex,
-                        selectedTab: $selectedTab,
-                        formFactor: resolveFormFactor(size: geo.size)
-                    )
-                case .folders:
-                    FolderBuilderView()
-                case .quota:
-                    QuotaConfigView()
-                case .studio:
-                    StyleStudioView()
-                case .tools:
-                    CountdownAndToolsView()
-                }
+        switch tab {
+        case .gallery:
+            wrappedNavigationTab {
+                WidgetGalleryView(
+                    wallpaperIndex: $selectedWallpaperIndex,
+                    selectedTab: $selectedTab
+                )
             }
-            .padding(.trailing, trailingRailInset)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            SimulatedHomeWallpaper(
-                presetIndex: selectedWallpaperIndex,
-                accent: store.theme.accent.primaryColor
-            )
-            .ignoresSafeArea()
+        case .folders:
+            wrappedNavigationTab { FolderBuilderView() }
+        case .quota:
+            wrappedNavigationTab { QuotaConfigView() }
+        case .studio:
+            wrappedNavigationTab { StyleStudioView() }
+        case .tools:
+            wrappedNavigationTab { CountdownAndToolsView() }
         }
     }
 
-    private func resolveFormFactor(size: CGSize) -> ResolvedDuoFormFactor {
-        switch store.theme.duoPosture {
-        case .foldedOuter:
-            return .foldedOuter
-        case .unfoldedInner:
-            return .unfoldedBook
-        case .tabletopFlex:
-            return .tabletopFlex
-        case .auto:
-            if verticalSizeClass == .compact && size.width >= 560 && size.height < 460 {
-                return .tabletopFlex
+    /// Hosts every tab inside a direct-child `NavigationStack` so iOS 27's iPhone Duo
+    /// Vertical Bar automatically keeps `.topBarLeading` titles clear of physical screen corners
+    /// and docks `.topBarTrailing` icon buttons directly below the signal bar,
+    /// while the optical wallpaper flows seamlessly edge-to-edge behind transparent navigation chrome.
+    @ViewBuilder
+    private func wrappedNavigationTab<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        NavigationStack {
+            GeometryReader { geo in
+                let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
+                let effectiveContentWidth = max(0, geo.size.width - trailingRailInset)
+                let isWide = effectiveContentWidth >= 560 || (horizontalSizeClass == .regular && geo.size.width >= 600)
+
+                content()
+                    .environment(\.kiwiIsWideCanvas, isWide)
+                    .environment(\.kiwiContentWidth, effectiveContentWidth)
+                    .padding(.trailing, trailingRailInset)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
-            if size.width >= 600 {
-                return .unfoldedBook
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                SimulatedHomeWallpaper(
+                    presetIndex: selectedWallpaperIndex,
+                    accent: store.theme.accent.primaryColor
+                )
+                .ignoresSafeArea()
             }
-            return .foldedOuter
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         }
     }
 }
@@ -181,16 +217,18 @@ struct SimulatedHomeWallpaper: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                Ellipse()
-                    .fill(Color(red: 0.22, green: 0.72, blue: 0.98).opacity(0.46))
-                    .frame(width: 380, height: 260)
-                    .blur(radius: 80)
-                    .offset(x: -95, y: -220)
-                Ellipse()
-                    .fill(Color(red: 0.48, green: 0.36, blue: 0.96).opacity(0.40))
-                    .frame(width: 340, height: 300)
-                    .blur(radius: 90)
-                    .offset(x: 120, y: 120)
+                RadialGradient(
+                    colors: [Color(red: 0.22, green: 0.72, blue: 0.98).opacity(0.36), .clear],
+                    center: UnitPoint(x: 0.22, y: 0.18),
+                    startRadius: 12,
+                    endRadius: 340
+                )
+                RadialGradient(
+                    colors: [Color(red: 0.48, green: 0.36, blue: 0.96).opacity(0.32), .clear],
+                    center: UnitPoint(x: 0.80, y: 0.72),
+                    startRadius: 12,
+                    endRadius: 360
+                )
 
             case 1:
                 LinearGradient(
@@ -202,11 +240,12 @@ struct SimulatedHomeWallpaper: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                Circle()
-                    .fill(Color(red: 0.55, green: 0.90, blue: 1.00).opacity(0.24))
-                    .frame(width: 340, height: 340)
-                    .blur(radius: 85)
-                    .offset(x: -60, y: -200)
+                RadialGradient(
+                    colors: [Color(red: 0.55, green: 0.90, blue: 1.00).opacity(0.24), .clear],
+                    center: UnitPoint(x: 0.36, y: 0.18),
+                    startRadius: 10,
+                    endRadius: 320
+                )
 
             case 2:
                 LinearGradient(
@@ -218,11 +257,12 @@ struct SimulatedHomeWallpaper: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                Circle()
-                    .fill(Color(red: 1.0, green: 0.56, blue: 0.24).opacity(0.34))
-                    .frame(width: 320, height: 320)
-                    .blur(radius: 85)
-                    .offset(x: 60, y: -190)
+                RadialGradient(
+                    colors: [Color(red: 1.0, green: 0.56, blue: 0.24).opacity(0.30), .clear],
+                    center: UnitPoint(x: 0.68, y: 0.20),
+                    startRadius: 10,
+                    endRadius: 320
+                )
 
             default:
                 Color(red: 0.045, green: 0.048, blue: 0.058)

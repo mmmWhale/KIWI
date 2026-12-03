@@ -115,17 +115,14 @@ public enum CalendarService {
     }
 
     public static func monthHeaderTitle(for date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy.MM"
-        return formatter.string(from: date)
+        let comps = Calendar.current.dateComponents([.year, .month], from: date)
+        return String(format: "%04d.%02d", comps.year ?? 2026, comps.month ?? 1)
     }
 
     public static func weekdayShortTitle(for date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE"
-        return formatter.string(from: date).uppercased()
+        let weekdays = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        let idx = max(1, min(7, Calendar.current.component(.weekday, from: date))) - 1
+        return weekdays[idx]
     }
 
     public static func weekdayCNTitle(for date: Date = Date()) -> String {
@@ -135,31 +132,26 @@ public enum CalendarService {
     }
 
     public static func clockTimeString(for date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
     }
 
     public static func clockTimeWithSecondsString(for date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter.string(from: date)
+        let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        return String(format: "%02d:%02d:%02d", comps.hour ?? 0, comps.minute ?? 0, comps.second ?? 0)
     }
 
     public static func secondsOnlyString(for date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = ":ss"
-        return formatter.string(from: date)
+        let sec = Calendar.current.component(.second, from: date)
+        return String(format: ":%02d", sec)
     }
 
     public static func fullDateHeaderTitle(for date: Date = Date(), compact: Bool = false) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = compact ? "MM.dd" : "yyyy.MM.dd"
-        return formatter.string(from: date)
+        let comps = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        if compact {
+            return String(format: "%02d.%02d", comps.month ?? 1, comps.day ?? 1)
+        }
+        return String(format: "%04d.%02d.%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
     }
 
     // MARK: - EventKit Live Schedule & Apple Reminders (To-Do) Sync
