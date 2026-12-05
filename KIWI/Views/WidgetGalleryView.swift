@@ -509,6 +509,25 @@ struct WidgetGalleryView: View {
             }
             .buttonStyle(.plain)
 
+            Button {
+                store.isPresentingDeskHUD = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "display")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("全屏副屏舱")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.18)))
+                .overlay(Capsule().strokeBorder(store.theme.accent.primaryColor.opacity(0.50), lineWidth: 0.8))
+                .foregroundStyle(store.theme.accent.primaryColor)
+            }
+            .buttonStyle(.plain)
+
             if splitWithSpacer {
                 Spacer(minLength: 8)
             }
@@ -955,6 +974,8 @@ struct WidgetGalleryView: View {
                 LazyVStack(spacing: 12) {
                     canonicalClockPairRow(smallSize: 150, spacing: 12)
                     canonicalQuotaCardsSection(cardWidth: 312)
+                    canonicalNowPlayingCard(cardWidth: 312, height: 138)
+                    canonicalAIPricingCard(cardWidth: 312, height: 134)
                     canonicalDotTextAndBatteryRow(smallSize: 150, spacing: 12)
                     canonicalWorkTimerCard(cardWidth: 312, height: 140)
                     canonicalLargeFolderCard(cardWidth: 312, height: 298)
@@ -1013,6 +1034,7 @@ struct WidgetGalleryView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 12) {
                         canonicalQuotaCardsSection(cardWidth: 308)
+                        canonicalAIPricingCard(cardWidth: 308, height: 134)
                         canonicalWorkTimerCard(cardWidth: 308, height: 138)
                         canonicalDotTextAndBatteryRow(smallSize: 148, spacing: 12)
                         canonicalCountdownCalendarRow(smallSize: 148, spacing: 12)
@@ -1052,6 +1074,7 @@ struct WidgetGalleryView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 12) {
                             canonicalClockPairRow(smallSize: 148, spacing: 12)
+                            canonicalNowPlayingCard(cardWidth: 308, height: 138)
                             canonicalLargeFolderCard(cardWidth: 308, height: 294)
                             canonicalUtilityPairRow(smallSize: 148, spacing: 12)
                             canonicalCircularClockAndDayCalendarRow(smallSize: 148, spacing: 12)
@@ -1269,9 +1292,37 @@ struct WidgetGalleryView: View {
             // Lower Touch Deck Half
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 12) {
+                    Button {
+                        store.deskHUD.posture = .tabletopFlex
+                        store.isPresentingDeskHUD = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Color.black.opacity(0.92))
+                            Text("开启全屏沉浸副屏舱 · 支持 90° 悬停 / 帐篷 / 书本模式")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.black.opacity(0.92))
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color.black.opacity(0.75))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9.5)
+                        .frame(width: 484)
+                        .background(Capsule().fill(store.theme.resolvedAccentColor))
+                    }
+                    .buttonStyle(.plain)
+
                     HStack(alignment: .top, spacing: 12) {
                         canonicalWorkTimerCard(cardWidth: 324, height: 148)
                         minimalBatteryCard(side: 148)
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        canonicalNowPlayingCard(cardWidth: 324, height: 142)
+                        canonicalAIPricingSmallCard(side: 148)
                     }
                     HStack(alignment: .top, spacing: 12) {
                         canonicalQuotaCardsSection(cardWidth: 324)
@@ -1781,6 +1832,58 @@ struct WidgetGalleryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(width: cardWidth, height: height)
+        }
+    }
+
+    private func canonicalNowPlayingCard(cardWidth: CGFloat, height: CGFloat) -> some View {
+        let isPlaying = store.nowPlaying.effectiveIsPlaying
+        return TimelineView(.periodic(from: .now, by: isPlaying ? 0.14 : 30.0)) { context in
+            let liveRadians = isPlaying
+                ? (context.date.timeIntervalSinceReferenceDate * 1.65).truncatingRemainder(dividingBy: .pi * 2.0)
+                : Double(store.nowPlaying.reelPhaseStep) * (.pi / 4.0)
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+                NowPlayingMatrixContentView(
+                    nowPlaying: store.nowPlaying,
+                    theme: store.theme,
+                    size: .medium,
+                    liveReelRadiansOverride: liveRadians
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: cardWidth, height: height)
+            .onTapGesture { selectedTab = .tools }
+        }
+    }
+
+    private func canonicalAIPricingCard(cardWidth: CGFloat, height: CGFloat) -> some View {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+            AIPricingMatrixContentView(
+                pricing: store.aiPricing,
+                theme: store.theme,
+                size: .medium
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: cardWidth, height: height)
+        .onTapGesture {
+            store.pendingQuickAction = "pricingMarket"
+            selectedTab = .quota
+        }
+    }
+
+    private func canonicalAIPricingSmallCard(side: CGFloat) -> some View {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
+            AIPricingMatrixContentView(
+                pricing: store.aiPricing,
+                theme: store.theme,
+                size: .small
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: side, height: 142)
+        .onTapGesture {
+            store.pendingQuickAction = "pricingMarket"
+            selectedTab = .quota
         }
     }
 

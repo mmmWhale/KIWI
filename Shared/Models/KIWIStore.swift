@@ -22,6 +22,9 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
     public var todoCompletionOverrides: [String: Bool]
     /// Current interactive page index for the Home Screen TODO widget when items exceed single-page capacity
     public var todoWidgetPage: Int
+    public var nowPlaying: NowPlayingSnapshot
+    public var aiPricing: AIPricingMarketSnapshot
+    public var deskHUD: DuoDeskHUDConfig
 
     public init(
         theme: KIWIThemeConfiguration,
@@ -35,7 +38,10 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         workTimer: WorkTimerState = WorkTimerState(),
         dotBanner: DotTextBannerConfig = DotTextBannerConfig(),
         todoCompletionOverrides: [String: Bool] = [:],
-        todoWidgetPage: Int = 0
+        todoWidgetPage: Int = 0,
+        nowPlaying: NowPlayingSnapshot = NowPlayingSnapshot(),
+        aiPricing: AIPricingMarketSnapshot = AIPricingMarketSnapshot(),
+        deskHUD: DuoDeskHUDConfig = DuoDeskHUDConfig()
     ) {
         self.theme = theme
         self.quotaAccounts = quotaAccounts
@@ -49,29 +55,42 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         self.dotBanner = dotBanner
         self.todoCompletionOverrides = todoCompletionOverrides
         self.todoWidgetPage = max(0, todoWidgetPage)
+        self.nowPlaying = nowPlaying
+        self.aiPricing = aiPricing
+        self.deskHUD = deskHUD
     }
 
     private enum CodingKeys: String, CodingKey {
         case theme, quotaAccounts, quotaBridgeURL, countdowns
         case telemetry, weather, calendarEvents, folders
         case workTimer, dotBanner, todoCompletionOverrides, todoWidgetPage
+        case nowPlaying, aiPricing, deskHUD
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let fallback = KIWIStore.defaultSnapshot()
-        theme = try c.decodeIfPresent(KIWIThemeConfiguration.self, forKey: .theme) ?? fallback.theme
-        quotaAccounts = try c.decodeIfPresent([AIQuotaAccount].self, forKey: .quotaAccounts) ?? fallback.quotaAccounts
+        var lazyFallback: KIWIDashboardSnapshot? = nil
+        func fallback() -> KIWIDashboardSnapshot {
+            if let existing = lazyFallback { return existing }
+            let created = KIWIStore.defaultSnapshot()
+            lazyFallback = created
+            return created
+        }
+        theme = try c.decodeIfPresent(KIWIThemeConfiguration.self, forKey: .theme) ?? fallback().theme
+        quotaAccounts = try c.decodeIfPresent([AIQuotaAccount].self, forKey: .quotaAccounts) ?? fallback().quotaAccounts
         quotaBridgeURL = try c.decodeIfPresent(String.self, forKey: .quotaBridgeURL) ?? ""
-        countdowns = try c.decodeIfPresent([CountdownEvent].self, forKey: .countdowns) ?? fallback.countdowns
-        telemetry = try c.decodeIfPresent(TelemetrySnapshot.self, forKey: .telemetry) ?? fallback.telemetry
-        weather = try c.decodeIfPresent(WeatherSnapshot.self, forKey: .weather) ?? fallback.weather
+        countdowns = try c.decodeIfPresent([CountdownEvent].self, forKey: .countdowns) ?? fallback().countdowns
+        telemetry = try c.decodeIfPresent(TelemetrySnapshot.self, forKey: .telemetry) ?? fallback().telemetry
+        weather = try c.decodeIfPresent(WeatherSnapshot.self, forKey: .weather) ?? fallback().weather
         calendarEvents = try c.decodeIfPresent([CalendarEventSummary].self, forKey: .calendarEvents) ?? []
-        folders = try c.decodeIfPresent([LauncherFolder].self, forKey: .folders) ?? fallback.folders
+        folders = try c.decodeIfPresent([LauncherFolder].self, forKey: .folders) ?? fallback().folders
         workTimer = try c.decodeIfPresent(WorkTimerState.self, forKey: .workTimer) ?? WorkTimerState()
         dotBanner = try c.decodeIfPresent(DotTextBannerConfig.self, forKey: .dotBanner) ?? DotTextBannerConfig()
         todoCompletionOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .todoCompletionOverrides) ?? [:]
         todoWidgetPage = max(0, try c.decodeIfPresent(Int.self, forKey: .todoWidgetPage) ?? 0)
+        nowPlaying = try c.decodeIfPresent(NowPlayingSnapshot.self, forKey: .nowPlaying) ?? NowPlayingSnapshot()
+        aiPricing = try c.decodeIfPresent(AIPricingMarketSnapshot.self, forKey: .aiPricing) ?? AIPricingMarketSnapshot()
+        deskHUD = try c.decodeIfPresent(DuoDeskHUDConfig.self, forKey: .deskHUD) ?? DuoDeskHUDConfig()
     }
 }
 
@@ -94,26 +113,18 @@ public final class KIWIStore: ObservableObject {
                 ? String(bundleID.dropLast(".widgets".count))
                 : bundleID
             candidates.append("group.\(baseID).widgets")
-            candidates.append("group.\(baseID).wigets")
         }
-
         if let configured = Bundle.main.object(forInfoDictionaryKey: "KIWIAppGroupID") as? String,
            !configured.isEmpty,
-           !configured.contains("$(") {
+           !configured.contains("$("),
+           !candidates.contains(configured) {
             candidates.append(configured)
         }
+        if candidates.isEmpty {
+            candidates.append("group.com.eat5kiwis.app.widgets")
+        }
 
-        candidates.append(contentsOf: [
-            "group.com.eat5kiwis.app.widgets",
-            "group.com.eat3kiwis.app.wigets",
-            "group.com.eat3kiwis.app.widgets",
-            "group.com.kiwi.widgets"
-        ])
-
-        var seen = Set<String>()
-        let uniqueCandidates = candidates.filter { seen.insert($0).inserted }
-
-        for candidate in uniqueCandidates {
+        for candidate in candidates {
             if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) {
                 cachedResolvedAppGroupID = candidate
                 cachedResolvedContainerURL = url
@@ -121,7 +132,7 @@ public final class KIWIStore: ObservableObject {
             }
         }
 
-        cachedResolvedAppGroupID = uniqueCandidates.first ?? "group.com.eat5kiwis.app.widgets"
+        cachedResolvedAppGroupID = candidates.first ?? "group.com.eat5kiwis.app.widgets"
         cachedResolvedContainerURL = nil
     }
 
@@ -180,6 +191,10 @@ public final class KIWIStore: ObservableObject {
     @Published public var dotBanner: DotTextBannerConfig
     @Published public var todoCompletionOverrides: [String: Bool]
     @Published public var todoWidgetPage: Int
+    @Published public var nowPlaying: NowPlayingSnapshot
+    @Published public var aiPricing: AIPricingMarketSnapshot
+    @Published public var deskHUD: DuoDeskHUDConfig
+    @Published public var isPresentingDeskHUD: Bool = false
     @Published public var pendingDeepLinkTab: String? = nil
     @Published public var pendingQuickAction: String? = nil
 
@@ -210,9 +225,13 @@ public final class KIWIStore: ObservableObject {
         self.dotBanner = initial.dotBanner
         self.todoCompletionOverrides = initial.todoCompletionOverrides
         self.todoWidgetPage = initial.todoWidgetPage
+        self.nowPlaying = initial.nowPlaying
+        self.aiPricing = initial.aiPricing
+        self.deskHUD = initial.deskHUD
 
-        // Defer Keychain migration and initial snapshot promotion off @MainActor so cold launch never stalls!
-        Self.ioQueue.async {
+        // Defer one-time legacy Keychain migration and initial snapshot promotion well past first-frame render
+        // so cold launch never contends on `securityd` or disk I/O!
+        Self.ioQueue.asyncAfter(deadline: .now() + 2.5) {
             KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
             #if !KIWI_WIDGET_EXTENSION
             if let fileURL = Self.sharedSnapshotFileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
@@ -295,7 +314,10 @@ public final class KIWIStore: ObservableObject {
             workTimer: workTimer,
             dotBanner: dotBanner,
             todoCompletionOverrides: todoCompletionOverrides,
-            todoWidgetPage: todoWidgetPage
+            todoWidgetPage: todoWidgetPage,
+            nowPlaying: nowPlaying,
+            aiPricing: aiPricing,
+            deskHUD: deskHUD
         )
     }
 
@@ -328,6 +350,14 @@ public final class KIWIStore: ObservableObject {
         self.todoCompletionOverrides = inMemory.todoCompletionOverrides
         self.todoWidgetPage = inMemory.todoWidgetPage
         self.workTimer = merged.workTimer
+        self.nowPlaying = merged.nowPlaying
+        if merged.aiPricing.lastSyncedAt > self.aiPricing.lastSyncedAt {
+            self.aiPricing.marketQuotes = merged.aiPricing.marketQuotes
+            self.aiPricing.usdToCnyRate = merged.aiPricing.usdToCnyRate
+            self.aiPricing.fxSourceDate = merged.aiPricing.fxSourceDate
+            self.aiPricing.lastSyncedAt = merged.aiPricing.lastSyncedAt
+            self.aiPricing.lastSyncError = merged.aiPricing.lastSyncError
+        }
     }
 
     private static func telemetryDisplayChanged(_ old: TelemetrySnapshot, _ new: TelemetrySnapshot) -> Bool {
@@ -702,6 +732,50 @@ public final class KIWIStore: ObservableObject {
         withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
             var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
             latest.workTimer = newState
+            if latest.nowPlaying.syncSoundscapeWithWorkTimer {
+                if newState.isRunning {
+                    latest.nowPlaying.isSoundscapePlaying = true
+                } else {
+                    latest.nowPlaying.isSoundscapePlaying = false
+                }
+            }
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
+        }
+    }
+
+    @discardableResult
+    nonisolated public static func updateNowPlaying(
+        _ mutate: (inout NowPlayingSnapshot) -> Void
+    ) -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            mutate(&latest.nowPlaying)
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
+        }
+    }
+
+    @discardableResult
+    nonisolated public static func mergeAIPricingRuntime(
+        quotes: [AITokenMarketQuote]?,
+        usdToCnyRate: Double?,
+        fxSourceDate: String?,
+        errorMessage: String = ""
+    ) -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            if let quotes, !quotes.isEmpty {
+                latest.aiPricing.marketQuotes = quotes
+            }
+            if let usdToCnyRate, usdToCnyRate > 1.0 {
+                latest.aiPricing.usdToCnyRate = usdToCnyRate
+            }
+            if let fxSourceDate, !fxSourceDate.isEmpty {
+                latest.aiPricing.fxSourceDate = fxSourceDate
+            }
+            latest.aiPricing.lastSyncedAt = Date()
+            latest.aiPricing.lastSyncError = errorMessage
             persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
             return latest
         }
@@ -869,6 +943,14 @@ public final class KIWIStore: ObservableObject {
             if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 if let actionVal = comps.queryItems?.first(where: { $0.name == "action" })?.value,
                    !actionVal.isEmpty {
+                    if actionVal == "deskHUD" {
+                        if let modeRaw = comps.queryItems?.first(where: { $0.name == "posture" })?.value,
+                           let parsed = DuoDeskHUDPosture(rawValue: modeRaw) {
+                            deskHUD.posture = parsed
+                        }
+                        isPresentingDeskHUD = true
+                        return
+                    }
                     pendingQuickAction = actionVal
                 }
                 if let tabVal = comps.queryItems?.first(where: { $0.name == "tab" })?.value,
@@ -1090,10 +1172,36 @@ public final class KIWIStore: ObservableObject {
         LauncherAppItem(name: "网易云音乐", urlScheme: "orpheus://", bundleIdentifier: "com.netease.cloudmusic", symbolName: "headphones", tintHex: "#EF4444", category: "影音娱乐"),
         LauncherAppItem(name: "QQ音乐", urlScheme: "qqmusic://", bundleIdentifier: "com.tencent.QQMusic", symbolName: "music.note.list", tintHex: "#22C55E", category: "影音娱乐"),
         LauncherAppItem(name: "酷狗音乐", urlScheme: "kugouURL://", bundleIdentifier: "com.kugou.kugou1002", symbolName: "music.mic", tintHex: "#38BDF8", category: "影音娱乐"),
+        LauncherAppItem(name: "汽水音乐", urlScheme: "luna://", bundleIdentifier: "com.luna.music", symbolName: "music.note", tintHex: "#34D399", category: "影音娱乐"),
         LauncherAppItem(name: "小宇宙", urlScheme: "cosmos://", bundleIdentifier: "app.podcast.cosmos", symbolName: "dot.radiowaves.left.and.right", tintHex: "#818CF8", category: "影音娱乐"),
+        LauncherAppItem(name: "喜马拉雅", urlScheme: "iting://", bundleIdentifier: "com.gemd.iting", symbolName: "waveform", tintHex: "#F97316", category: "影音娱乐"),
+        LauncherAppItem(name: "芒果 TV", urlScheme: "imgotv://", bundleIdentifier: "com.hunantv.imgotv", symbolName: "play.tv.fill", tintHex: "#FB923C", category: "影音娱乐"),
+        LauncherAppItem(name: "腾讯视频", urlScheme: "txvideo://", bundleIdentifier: "com.tencent.live4iphone", symbolName: "play.rectangle.fill", tintHex: "#38BDF8", category: "影音娱乐"),
+        LauncherAppItem(name: "爱奇艺", urlScheme: "qiyi-iphone://", bundleIdentifier: "com.qiyi.iphone", symbolName: "play.circle.fill", tintHex: "#22C55E", category: "影音娱乐"),
+        LauncherAppItem(name: "优酷", urlScheme: "youku://", bundleIdentifier: "com.youku.YouKu", symbolName: "play.fill", tintHex: "#3B82F6", category: "影音娱乐"),
+        LauncherAppItem(name: "快手", urlScheme: "kwai://", bundleIdentifier: "com.jiangjia.gif", symbolName: "video.fill", tintHex: "#FB923C", category: "影音娱乐"),
+        LauncherAppItem(name: "Netflix", urlScheme: "nflx://", bundleIdentifier: "com.netflix.Netflix", symbolName: "film.fill", tintHex: "#EF4444", category: "影音娱乐"),
+        LauncherAppItem(name: "Instagram", urlScheme: "instagram://", bundleIdentifier: "com.burbn.instagram", symbolName: "camera.aperture", tintHex: "#EC4899", category: "社交生活"),
+        LauncherAppItem(name: "TikTok", urlScheme: "snssdk1233://", bundleIdentifier: "com.zhiliaoapp.musically", symbolName: "music.quarternote.3", tintHex: "#F43F5E", category: "影音娱乐"),
+        LauncherAppItem(name: "Moonlight", urlScheme: "moonlight://", bundleIdentifier: "com.limelight.Moonlight", symbolName: "gamecontroller.fill", tintHex: "#60A5FA", category: "影音娱乐"),
+        LauncherAppItem(name: "Movo 视频", urlScheme: "movo://", bundleIdentifier: "com.movo.video", symbolName: "play.square.fill", tintHex: "#38BDF8", category: "影音娱乐"),
         LauncherAppItem(name: "剪映", urlScheme: "lv://", bundleIdentifier: "com.lemon.lv", symbolName: "scissors", tintHex: "#E2E8F0", category: "影音娱乐"),
         LauncherAppItem(name: "Spotify", urlScheme: "spotify://", bundleIdentifier: "com.spotify.client", symbolName: "waveform.circle.fill", tintHex: "#22C55E", category: "影音娱乐"),
         LauncherAppItem(name: "YouTube", urlScheme: "youtube://", bundleIdentifier: "com.google.ios.youtube", symbolName: "play.rectangle.fill", tintHex: "#EF4444", category: "影音娱乐"),
+        LauncherAppItem(name: "豆瓣", urlScheme: "douban://", bundleIdentifier: "com.douban.frodo", symbolName: "book.fill", tintHex: "#22C55E", category: "社交生活"),
+        LauncherAppItem(name: "Discord", urlScheme: "discord://", bundleIdentifier: "com.hammerandchisel.discord", symbolName: "headphones.circle.fill", tintHex: "#818CF8", category: "社交生活"),
+        LauncherAppItem(name: "WhatsApp", urlScheme: "whatsapp://", bundleIdentifier: "net.whatsapp.WhatsApp", symbolName: "phone.bubble.fill", tintHex: "#22C55E", category: "社交生活"),
+        LauncherAppItem(name: "Reddit", urlScheme: "reddit://", bundleIdentifier: "com.reddit.Reddit", symbolName: "bubble.left.fill", tintHex: "#F97316", category: "社交生活"),
+        LauncherAppItem(name: "Obsidian", urlScheme: "obsidian://", bundleIdentifier: "md.obsidian", symbolName: "diamond.fill", tintHex: "#A855F7", category: "效率办公"),
+        LauncherAppItem(name: "阿里云盘", urlScheme: "smartdrive://", bundleIdentifier: "com.alicloud.smartdrive", symbolName: "icloud.fill", tintHex: "#60A5FA", category: "效率办公"),
+        LauncherAppItem(name: "Perplexity", urlScheme: "perplexity://", bundleIdentifier: "ai.perplexity.app", symbolName: "sparkle.magnifyingglass", tintHex: "#38BDF8", category: "AI与开发"),
+        LauncherAppItem(name: "Grok", urlScheme: "grok://", bundleIdentifier: "ai.x.GrokApp", symbolName: "sparkles", tintHex: "#E2E8F0", category: "AI与开发"),
+        LauncherAppItem(name: "Gemini", urlScheme: "googleapp://", bundleIdentifier: "com.google.Gemini", symbolName: "sparkles", tintHex: "#60A5FA", category: "AI与开发"),
+        LauncherAppItem(name: "Tailscale", urlScheme: "tailscale://", bundleIdentifier: "com.tailscale.ipn.ios", symbolName: "circle.grid.3x3.fill", tintHex: "#94A3B8", category: "AI与开发"),
+        LauncherAppItem(name: "1Password", urlScheme: "onepassword://", bundleIdentifier: "com.1password.1password", symbolName: "key.fill", tintHex: "#3B82F6", category: "效率办公"),
+        LauncherAppItem(name: "得物", urlScheme: "dewuapp://", bundleIdentifier: "com.dewu.poison", symbolName: "shoeprints.fill", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "瑞幸咖啡", urlScheme: "luckincoffee://", bundleIdentifier: "com.luckin.coffee", symbolName: "cup.and.saucer.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "Steam", urlScheme: "steam://", bundleIdentifier: "com.valvesoftware.Steam", symbolName: "gamecontroller.fill", tintHex: "#60A5FA", category: "影音娱乐"),
 
         // 系统原生内置应用 (isSystemBuiltIn = true, 不占用 50 项 LSApplicationQueriesSchemes 配额且始终可用!)
         LauncherAppItem(name: "相机", urlScheme: "camera://", bundleIdentifier: "com.apple.camera", symbolName: "camera.fill", tintHex: "#94A3B8", category: "系统原生", isSystemBuiltIn: true),
@@ -1154,6 +1262,14 @@ public enum KIWIInstalledWidgetsCache {
         "KIWIMonthCalendarWidget",
         "KIWIDayCalendarWidget",
         "KIWITodoWidget"
+    ]
+
+    public static let nowPlayingKinds: [String] = [
+        "KIWINowPlayingMatrixWidget"
+    ]
+
+    public static let aiPricingKinds: [String] = [
+        "KIWIAIPricingMatrixWidget"
     ]
 
     private static func readCachedKindsIfFresh(now: Date) -> Set<String>? {

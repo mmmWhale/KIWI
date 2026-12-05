@@ -11,12 +11,19 @@ struct QuotaConfigView: View {
     @Environment(\.kiwiContentWidth) private var contentWidth
     private enum QuotaSubTab: String, CaseIterable, Identifiable {
         case accounts = "账号配置"
-        case relayAndOverview = "中继与总览"
+        case relayAndOverview = "中继总览"
+        case pricingMarket = "价格行情"
 
         var id: String { rawValue }
     }
 
     @State private var activeSubTab: QuotaSubTab = .accounts
+    @State private var isRefreshingMarket = false
+    @State private var showAddCustomSubSheet = false
+    @State private var customSubName: String = ""
+    @State private var customSubPrice: String = "20"
+    @State private var customSubCurrency: String = "USD"
+    @State private var customSubPlatform: AIQuotaPlatform = .openRouter
     @State private var expandedAdvancedAccountIDs: Set<UUID> = []
     @State private var isSyncingAll = false
     @State private var isTestingRelay = false
@@ -31,6 +38,9 @@ struct QuotaConfigView: View {
     @State private var autoSyncTasks: [UUID: Task<Void, Never>] = [:]
     @State private var relayTokenDraft: String = ""
     @State private var relayE2EKeyDraft: String = ""
+    @State private var loadedSecretAccountIDs: Set<UUID> = []
+    @State private var didLoadSecretsOnce = false
+    @State private var isLoadingSecrets = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -50,7 +60,25 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                if activeSubTab == .relayAndOverview {
+                if activeSubTab == .pricingMarket {
+                    if isWideCanvas {
+                        let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                aiPricingPreviewAndControlsCard
+                                liveTokenMarketCard
+                            }
+                            .frame(width: colWidth, alignment: .top)
+
+                            subscriptionTiersLedgerCard
+                                .frame(width: colWidth, alignment: .top)
+                        }
+                    } else {
+                        aiPricingPreviewAndControlsCard
+                        liveTokenMarketCard
+                        subscriptionTiersLedgerCard
+                    }
+                } else if activeSubTab == .relayAndOverview {
                     if isWideCanvas {
                         let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
                         HStack(alignment: .top, spacing: 14) {
@@ -163,16 +191,30 @@ struct QuotaConfigView: View {
         .sheet(isPresented: $showAddPlatformSheet) {
             addPlatformSheetContent
         }
+        .sheet(isPresented: $showAddCustomSubSheet) {
+            addCustomSubscriptionSheet
+        }
+        .onChange(of: store.pendingQuickAction, initial: true) { _, action in
+            if action == "pricingMarket" {
+                activeSubTab = .pricingMarket
+                store.pendingQuickAction = nil
+                Task { @MainActor in
+                    await refreshMarketDataNow()
+                }
+            }
+        }
         .refreshable {
             await syncAllQuotasNow()
         }
         .onAppear {
-            loadExistingSecrets()
+            preloadExistingSecretsIfNeeded()
             let hasBridge = !store.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || store.quotaAccounts.contains(where: { !$0.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             let latestSync = store.quotaAccounts.map(\.lastSyncedAt).max() ?? .distantPast
-            if hasBridge && Date().timeIntervalSince(latestSync) > 5 {
+            if hasBridge && Date().timeIntervalSince(latestSync) > 20 {
                 Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled else { return }
                     await syncAllQuotasNow()
                 }
             }
@@ -211,6 +253,7 @@ struct QuotaConfigView: View {
         customTokenDrafts.removeValue(forKey: removedID)
         relayE2EDrafts.removeValue(forKey: removedID)
         customEndpointHosts.removeValue(forKey: removedID)
+        loadedSecretAccountIDs.remove(removedID)
         KeychainVault.saveToken("", for: removedID)
         KeychainVault.saveCustomEndpointToken("", for: removedID)
         KeychainVault.saveRelayE2EKey("", for: removedID)
@@ -237,47 +280,125 @@ struct QuotaConfigView: View {
         )
     }
 
-    private func loadExistingSecrets() {
-        var map: [UUID: String] = [:]
-        var customMap: [UUID: String] = [:]
-        var e2eMap: [UUID: String] = [:]
-        var hostMap: [UUID: String] = [:]
-        for acc in store.quotaAccounts {
-            let rawToken = KeychainVault.loadToken(for: acc.id)
-            map[acc.id] = QuotaMonitorService.normalizeCredentialInput(rawToken, for: acc.platform)
-            customMap[acc.id] = KeychainVault.loadCustomEndpointToken(for: acc.id)
-            e2eMap[acc.id] = KeychainVault.loadRelayE2EKey(for: acc.id)
-            hostMap[acc.id] = URL(string: acc.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() ?? ""
+    private struct PreloadedSecretsSnapshot: Sendable {
+        let accountIDs: Set<UUID>
+        let tokens: [UUID: String]
+        let customTokens: [UUID: String]
+        let e2eKeys: [UUID: String]
+        let endpointHosts: [UUID: String]
+        let relayToken: String
+        let relayE2EKey: String
+    }
+
+    private func preloadExistingSecretsIfNeeded() {
+        let currentAccounts = store.quotaAccounts
+        let currentIDs = Set(currentAccounts.map(\.id))
+        guard !didLoadSecretsOnce || currentIDs != loadedSecretAccountIDs else { return }
+        guard !isLoadingSecrets else { return }
+        isLoadingSecrets = true
+
+        // Populate pure in-memory URL host hints immediately without touching Keychain IPC
+        for acc in currentAccounts where customEndpointHosts[acc.id] == nil {
+            customEndpointHosts[acc.id] = URL(string: acc.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() ?? ""
         }
-        tokenDrafts = map
-        customTokenDrafts = customMap
-        relayE2EDrafts = e2eMap
-        customEndpointHosts = hostMap
-        relayTokenDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayTokenKey)
-        relayE2EKeyDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
+
+        let accountDescriptors: [(id: UUID, platform: AIQuotaPlatform, endpointURL: String)] = currentAccounts.map {
+            (id: $0.id, platform: $0.platform, endpointURL: $0.endpointURL)
+        }
+
+        Task.detached(priority: .userInitiated) {
+            var map: [UUID: String] = [:]
+            var customMap: [UUID: String] = [:]
+            var e2eMap: [UUID: String] = [:]
+            var hostMap: [UUID: String] = [:]
+            for desc in accountDescriptors {
+                let rawToken = KeychainVault.loadToken(for: desc.id)
+                map[desc.id] = QuotaMonitorService.normalizeCredentialInput(rawToken, for: desc.platform)
+                customMap[desc.id] = KeychainVault.loadCustomEndpointToken(for: desc.id)
+                e2eMap[desc.id] = KeychainVault.loadRelayE2EKey(for: desc.id)
+                hostMap[desc.id] = URL(string: desc.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() ?? ""
+            }
+            let relayToken = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayTokenKey)
+            let relayE2E = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
+            let snapshot = PreloadedSecretsSnapshot(
+                accountIDs: Set(accountDescriptors.map(\.id)),
+                tokens: map,
+                customTokens: customMap,
+                e2eKeys: e2eMap,
+                endpointHosts: hostMap,
+                relayToken: relayToken,
+                relayE2EKey: relayE2E
+            )
+
+            await MainActor.run {
+                for (id, val) in snapshot.tokens where (tokenDrafts[id]?.isEmpty ?? true) {
+                    tokenDrafts[id] = val
+                }
+                for (id, val) in snapshot.customTokens where (customTokenDrafts[id]?.isEmpty ?? true) {
+                    customTokenDrafts[id] = val
+                }
+                for (id, val) in snapshot.e2eKeys where (relayE2EDrafts[id]?.isEmpty ?? true) {
+                    relayE2EDrafts[id] = val
+                }
+                for (id, val) in snapshot.endpointHosts where (customEndpointHosts[id]?.isEmpty ?? true) {
+                    customEndpointHosts[id] = val
+                }
+                if relayTokenDraft.isEmpty {
+                    relayTokenDraft = snapshot.relayToken
+                }
+                if relayE2EKeyDraft.isEmpty {
+                    relayE2EKeyDraft = snapshot.relayE2EKey
+                }
+                loadedSecretAccountIDs = snapshot.accountIDs
+                didLoadSecretsOnce = true
+                isLoadingSecrets = false
+            }
+        }
     }
 
     private var quotaSegmentedHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             ForEach(QuotaSubTab.allCases) { tab in
                 let active = (activeSubTab == tab)
-                let badge: String = tab == .accounts
-                    ? "\(store.quotaAccounts.count)"
-                    : (store.quotaBridgeURL.isEmpty ? "未配" : "已连")
+                let badge: String = {
+                    switch tab {
+                    case .accounts:
+                        return "\(store.quotaAccounts.count)"
+                    case .relayAndOverview:
+                        return store.quotaBridgeURL.isEmpty ? "未配" : "已连"
+                    case .pricingMarket:
+                        let subCount = store.aiPricing.subscribedItems.count
+                        return subCount > 0 ? "\(subCount)订" : (store.aiPricing.hasLiveFX ? "LIVE" : "行情")
+                    }
+                }()
+                let iconName: String = {
+                    switch tab {
+                    case .accounts: return "person.crop.rectangle.stack.fill"
+                    case .relayAndOverview: return "lock.shield.fill"
+                    case .pricingMarket: return "chart.bar.xaxis"
+                    }
+                }()
                 Button {
                     KIWIKeyboard.dismiss()
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
                         activeSubTab = tab
                     }
+                    if tab == .pricingMarket && (!store.aiPricing.hasLiveFX || store.aiPricing.marketQuotes.isEmpty) {
+                        Task { @MainActor in
+                            await refreshMarketDataNow()
+                        }
+                    }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: tab == .accounts ? "person.crop.rectangle.stack.fill" : "lock.shield.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Image(systemName: iconName)
+                            .font(.system(size: 11, weight: .semibold))
                         Text(tab.rawValue)
-                            .font(.system(size: 12.5, weight: active ? .bold : .medium, design: .rounded))
+                            .font(.system(size: 12, weight: active ? .bold : .medium, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Text(badge)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .padding(.horizontal, 6)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 5.5)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(active ? Color.black.opacity(0.14) : Color.white.opacity(0.10)))
                     }
@@ -1258,16 +1379,16 @@ struct QuotaConfigView: View {
                     let existingCount = store.quotaAccounts.filter { $0.platform == platform }.count
                     Button {
                         let nextNum = existingCount + 1
-                        store.quotaAccounts.append(
-                            AIQuotaAccount(
-                                platform: platform,
-                                planLabel: "Gist / API",
-                                connectionMode: (platform == .antigravity || existingCount >= 1) ? .lanBridge : .directAPI,
-                                syncState: .unconfigured,
-                                lastSyncMessage: existingCount >= 1 ? "请填写该卡片专属的独立 Gist 地址或 API 凭证" : "待配置凭证或中继",
-                                accountAlias: existingCount >= 1 ? "账号 \(nextNum)" : ""
-                            )
+                        let newAccount = AIQuotaAccount(
+                            platform: platform,
+                            planLabel: "Gist / API",
+                            connectionMode: (platform == .antigravity || existingCount >= 1) ? .lanBridge : .directAPI,
+                            syncState: .unconfigured,
+                            lastSyncMessage: existingCount >= 1 ? "请填写该卡片专属的独立 Gist 地址或 API 凭证" : "待配置凭证或中继",
+                            accountAlias: existingCount >= 1 ? "账号 \(nextNum)" : ""
                         )
+                        loadedSecretAccountIDs.insert(newAccount.id)
+                        store.quotaAccounts.append(newAccount)
                         store.saveAndReloadWidgets()
                         showAddPlatformSheet = false
                     } label: {
@@ -1294,6 +1415,308 @@ struct QuotaConfigView: View {
                 }
             }
             .navigationTitle("新增 AI 平台 / 多 Gist 账号")
+            .preferredColorScheme(.dark)
+        }
+        .presentationDetents([.medium])
+    }
+
+    // MARK: - AI Subscription Pricing Ledger & Live Global Token Market Studio
+
+    @MainActor
+    private func refreshMarketDataNow() async {
+        guard !isRefreshingMarket else { return }
+        isRefreshingMarket = true
+        defer { isRefreshingMarket = false }
+        let live = await AIPricingMarketService.fetchLiveMarketData(existing: store.aiPricing)
+        let merged = KIWIStore.mergeAIPricingRuntime(
+            quotes: live.quotes,
+            usdToCnyRate: live.usdToCnyRate,
+            fxSourceDate: live.fxDate,
+            errorMessage: live.errorMessage
+        )
+        store.aiPricing.marketQuotes = merged.aiPricing.marketQuotes
+        store.aiPricing.usdToCnyRate = merged.aiPricing.usdToCnyRate
+        store.aiPricing.fxSourceDate = merged.aiPricing.fxSourceDate
+        store.aiPricing.lastSyncedAt = merged.aiPricing.lastSyncedAt
+        store.aiPricing.lastSyncError = merged.aiPricing.lastSyncError
+        store.saveAndReloadWidgets()
+    }
+
+    private var aiPricingPreviewAndControlsCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(accent)
+                    Text("AI 订阅价格行情 · 桌面小组件预览")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.92))
+                    Spacer()
+                    Button {
+                        Task { @MainActor in
+                            await refreshMarketDataNow()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10, weight: .bold))
+                                .symbolEffect(.rotate, options: .repeating, isActive: isRefreshingMarket)
+                            Text("刷新行情")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(accent.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isRefreshingMarket)
+                }
+
+                AIPricingMatrixContentView(
+                    pricing: store.aiPricing,
+                    theme: store.theme,
+                    size: .medium
+                )
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(Color.white.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+                        )
+                )
+
+                // 3-Mode Switcher
+                HStack(spacing: 6) {
+                    ForEach(AIPricingDisplayMode.allCases) { mode in
+                        let selected = (store.aiPricing.displayMode == mode)
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                store.aiPricing.displayMode = mode
+                            }
+                            store.saveAndReloadWidgets()
+                        } label: {
+                            Text(mode.shortLabel)
+                                .font(.system(size: 11.5, weight: selected ? .bold : .medium, design: .rounded))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(selected ? accent : Color.white.opacity(0.08)))
+                                .foregroundStyle(selected ? Color.black.opacity(0.92) : .white.opacity(0.84))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack {
+                    if let fx = store.aiPricing.usdToCnyRate, fx > 1.0 {
+                        Text(String(format: "实时汇率 1 USD = %.4f CNY", fx))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.68))
+                    } else if !store.aiPricing.lastSyncError.isEmpty {
+                        Text(store.aiPricing.lastSyncError)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange.opacity(0.88))
+                    } else {
+                        Text("点击右上角拉取实时汇率与 OpenRouter 官方模型单价")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+
+                    Spacer()
+
+                    Button {
+                        store.aiPricing.preferCNYDisplay.toggle()
+                        store.saveAndReloadWidgets()
+                        if store.aiPricing.preferCNYDisplay && !store.aiPricing.hasLiveFX {
+                            Task { @MainActor in await refreshMarketDataNow() }
+                        }
+                    } label: {
+                        Text(store.aiPricing.preferCNYDisplay ? "折算 ¥ CNY" : "原币 $ USD")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var liveTokenMarketCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack {
+                    Label("全球旗舰模型实时 API 单价 ($ / 1M Tokens)", systemImage: "globe.americas.fill")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.92))
+                    Spacer()
+                    Text("OpenRouter Live")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(accent)
+                }
+
+                if store.aiPricing.marketQuotes.isEmpty {
+                    Text("尚未拉取实时模型单价。点击上方「刷新行情」即可免 Key 直连公开目录获取最新输入/输出百万 Token 价格。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.58))
+                        .padding(.vertical, 6)
+                } else {
+                    ForEach(store.aiPricing.marketQuotes) { quote in
+                        HStack(spacing: 8) {
+                            Text(quote.providerCode)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.black.opacity(0.9))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(accent))
+
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(quote.shortName)
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                Text(quote.contextLengthK > 0 ? "上下文 \(quote.contextLengthK)K · \(quote.id)" : quote.id)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.48))
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            VStack(alignment: .trailing, spacing: 1.5) {
+                                Text(quote.formattedPairUSD)
+                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(accent)
+                                Text("输入 / 输出")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.white.opacity(0.46))
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+    }
+
+    private var subscriptionTiersLedgerCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("主流 AI 编程订阅行情 & 我的月度账本")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                        Text("勾选你正在付费的套餐，自动精算月供与日均摊销：\(store.aiPricing.formattedMonthlyBurnHeadline)/月（\(store.aiPricing.formattedDailyAmortizedText)）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.58))
+                    }
+                    Spacer(minLength: 6)
+                    Button {
+                        showAddCustomSubSheet = true
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(store.aiPricing.subscriptionTiers) { item in
+                    HStack(spacing: 10) {
+                        Button {
+                            if let idx = store.aiPricing.subscriptionTiers.firstIndex(where: { $0.id == item.id }) {
+                                store.aiPricing.subscriptionTiers[idx].isSubscribed.toggle()
+                                if store.aiPricing.subscribedItems.count == 1 && store.aiPricing.subscriptionTiers[idx].isSubscribed {
+                                    store.aiPricing.displayMode = .mySubscriptions
+                                }
+                                store.saveAndReloadWidgets()
+                            }
+                        } label: {
+                            Image(systemName: item.isSubscribed ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(item.isSubscribed ? accent : .white.opacity(0.35))
+                        }
+                        .buttonStyle(.plain)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(item.tierName)
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                Text(item.platform.shortCode)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(item.platform.brandColor)
+                            }
+                            Text(item.quotaSummary)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.50))
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Text("\(item.formattedPrice(preferCNY: store.aiPricing.preferCNYDisplay, usdToCny: store.aiPricing.usdToCnyRate))/月")
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(item.isSubscribed ? accent : .white.opacity(0.86))
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private var addCustomSubscriptionSheet: some View {
+        NavigationStack {
+            Form {
+                Section("自定义 AI 订阅或 API 月预算") {
+                    Picker("所属平台", selection: $customSubPlatform) {
+                        ForEach(AIQuotaPlatform.allCases) { p in
+                            Text(p.displayName).tag(p)
+                        }
+                    }
+                    TextField("套餐名称（如 DeepSeek API 月预算）", text: $customSubName)
+                    TextField("月费金额", text: $customSubPrice)
+                        .keyboardType(.decimalPad)
+                    Picker("计价币种", selection: $customSubCurrency) {
+                        Text("美元 ($ USD)").tag("USD")
+                        Text("人民币 (¥ CNY)").tag("CNY")
+                    }
+                }
+            }
+            .navigationTitle("添加自定义订阅项")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showAddCustomSubSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") {
+                        let name = customSubName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let val = Double(customSubPrice.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                        guard !name.isEmpty, val > 0 else { return }
+                        let created = AISubscriptionTierItem(
+                            platform: customSubPlatform,
+                            tierName: name,
+                            monthlyPrice: val,
+                            currency: customSubCurrency,
+                            quotaSummary: "自定义订阅/预算项",
+                            isSubscribed: true
+                        )
+                        store.aiPricing.subscriptionTiers.insert(created, at: 0)
+                        store.aiPricing.displayMode = .mySubscriptions
+                        store.saveAndReloadWidgets()
+                        customSubName = ""
+                        showAddCustomSubSheet = false
+                    }
+                }
+            }
             .preferredColorScheme(.dark)
         }
         .presentationDetents([.medium])

@@ -91,6 +91,8 @@ enum WidgetRefreshScope: Sendable {
     case weather     // Weather widget — fetches weather only (instant if main app updated < 45s ago)
     case quota       // AI Quota widgets — supports multi-account & per-widget independent Gist override
     case calendar    // Calendar & To-Do widget — EventKit Events + Apple Reminders
+    case nowPlaying  // Dot-Matrix Cassette & Focus Soundscape widget — Apple Music + built-in soundscapes
+    case aiPricing   // AI Subscription & Live Token Market Pricing widget — FX + OpenRouter live catalog
 }
 
 struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTimelineProvider {
@@ -285,6 +287,34 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
             snap = KIWIStore.mergeAndPersistRuntimeData(
                 calendarEvents: events
             )
+
+        case .nowPlaying:
+            let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: snap.nowPlaying)
+            if sampled != snap.nowPlaying {
+                snap = KIWIStore.updateNowPlaying { state in
+                    state.trackTitle = sampled.trackTitle
+                    state.artistName = sampled.artistName
+                    state.albumTitle = sampled.albumTitle
+                    state.isSystemPlaying = sampled.isSystemPlaying
+                    state.elapsedSeconds = sampled.elapsedSeconds
+                    state.durationSeconds = sampled.durationSeconds
+                    state.sampledAt = sampled.sampledAt
+                }
+            }
+            nextReloadSeconds = snap.nowPlaying.effectiveIsPlaying ? 180 : 15 * 60
+
+        case .aiPricing:
+            let marketAge = now.timeIntervalSince(snap.aiPricing.lastSyncedAt)
+            if snap.aiPricing.marketQuotes.isEmpty || !snap.aiPricing.hasLiveFX || marketAge > 30 * 60 {
+                let live = await AIPricingMarketService.fetchLiveMarketData(existing: snap.aiPricing)
+                snap = KIWIStore.mergeAIPricingRuntime(
+                    quotes: live.quotes,
+                    usdToCnyRate: live.usdToCnyRate,
+                    fxSourceDate: live.fxDate,
+                    errorMessage: live.errorMessage
+                )
+            }
+            nextReloadSeconds = 30 * 60
         }
 
         let refreshedNow = Date()
@@ -331,7 +361,7 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
             }
             return Timeline(entries: quotaEntries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
 
-        case .weather, .telemetry:
+        case .weather, .telemetry, .nowPlaying, .aiPricing:
             let entry = KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
             return Timeline(entries: [entry], policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
 
@@ -1370,7 +1400,10 @@ struct KIWILargeFolderWidgetEntryView: View {
 
     var body: some View {
         let layout = entry.resolvedFolder.gridLayout
-        let pad: CGFloat = layout == .grid1x1 ? 0 : (layout == .grid1x2 ? 6 : 14)
+        let isTextOnly = entry.resolvedFolder.styleSettings.textOnlyDotMatrix
+        let pad: CGFloat = (layout == .grid1x1 && !isTextOnly)
+            ? 0
+            : (layout == .grid1x2 ? 6 : (isTextOnly || layout == .grid4x2 ? 10 : 14))
         LargeFolderContentView(
             folder: entry.resolvedFolder,
             theme: entry.resolvedFolderTheme,
@@ -1598,6 +1631,140 @@ struct KIWICircularClockWidget: Widget {
     }
 }
 
+// MARK: - 11. Teenage Engineering / Braun Dot-Matrix Cassette & Focus Soundscape Widget
+
+struct KIWINowPlayingMatrixWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let np = entry.snapshot.nowPlaying
+        switch family {
+        case .accessoryInline:
+            Text("♫ \(np.displayTitle)")
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Image(systemName: np.effectiveShowsSoundscape ? "recordingtape" : "music.note")
+                    Text(np.displayTitle)
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                    Spacer()
+                    Text(np.formattedTimeBadge)
+                        .font(.caption2.monospacedDigit())
+                }
+                Text(np.displaySubtitle)
+                    .font(.caption2)
+                    .lineLimit(1)
+                ProgressView(value: np.progressFraction)
+            }
+
+        default:
+            NowPlayingMatrixContentView(
+                nowPlaying: np,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                deckStyleOverride: entry.configuration.nowPlayingDeckOverride.toDeckStyle
+            )
+        }
+    }
+}
+
+struct KIWINowPlayingMatrixWidget: Widget {
+    let kind: String = "KIWINowPlayingMatrixWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWINowPlayingWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWINowPlayingWidgetIntent>(scope: .nowPlaying)
+        ) { entry in
+            KIWINowPlayingMatrixWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("点阵磁带与专注声景")
+        .description("Teenage Engineering / Braun 机械美学双转轮点阵磁带与频谱柱，支持控制音乐及内置专注声景。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+// MARK: - 12. AI Subscription Pricing Ledger & Global Token Market Widget
+
+struct KIWIAIPricingMatrixWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let pricing = entry.snapshot.aiPricing
+        let mode = entry.configuration.aiPricingModeOverride.toPricingMode ?? pricing.displayMode
+        switch family {
+        case .accessoryInline:
+            if mode == .mySubscriptions {
+                Text("AI订阅 \(pricing.formattedMonthlyBurnHeadline)/月")
+            } else if let fx = pricing.usdToCnyRate, fx > 1.0 {
+                Text(String(format: "AI行情 · USD/CNY %.2f", fx))
+            } else {
+                Text("AI行情 · PRO $20 / MAX $200")
+            }
+
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(mode.shortLabel)
+                        .font(.caption.bold())
+                    Spacer()
+                    if let fx = pricing.usdToCnyRate, fx > 1.0 {
+                        Text(String(format: "汇率 %.2f", fx))
+                            .font(.caption2.monospacedDigit())
+                    }
+                }
+                if mode == .mySubscriptions {
+                    Text("\(pricing.formattedMonthlyBurnHeadline)/月 · \(pricing.formattedDailyAmortizedText)")
+                        .font(.caption2.monospacedDigit())
+                        .lineLimit(1)
+                } else if let topQuote = pricing.marketQuotes.first, mode == .tokenMarket {
+                    Text("\(topQuote.shortName) \(topQuote.formattedPairUSD)")
+                        .font(.caption2.monospacedDigit())
+                        .lineLimit(1)
+                } else {
+                    Text("Claude/Codex Pro $20 · Max $200")
+                        .font(.caption2.monospacedDigit())
+                        .lineLimit(1)
+                }
+            }
+
+        default:
+            AIPricingMatrixContentView(
+                pricing: pricing,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                modeOverride: entry.configuration.aiPricingModeOverride.toPricingMode
+            )
+        }
+    }
+}
+
+struct KIWIAIPricingMatrixWidget: Widget {
+    let kind: String = "KIWIAIPricingMatrixWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAIPricingWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAIPricingWidgetIntent>(scope: .aiPricing)
+        ) { entry in
+            KIWIAIPricingMatrixWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://open?tab=quota&action=pricingMarket"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("AI 订阅价格行情")
+        .description("实时追踪主流 AI 编程订阅档位、USD/CNY 实时汇率、全球模型 API 单价与个人月度总账本。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
+    }
+}
+
 // MARK: - Widget Bundle Entry Point (Home Screen + Lock Screen + iOS 18 Control Center / Lock Screen Control)
 
 @main
@@ -1623,5 +1790,7 @@ struct KIWIWidgetBundle: WidgetBundle {
         KIWIMonthCalendarWidget()
         KIWIDayCalendarWidget()
         KIWITodoWidget()
+        KIWINowPlayingMatrixWidget()
+        KIWIAIPricingMatrixWidget()
     }
 }

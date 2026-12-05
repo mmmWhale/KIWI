@@ -867,6 +867,7 @@ public enum FolderGridLayout: String, Codable, CaseIterable, Identifiable, Senda
     case grid1x1 = "1x1"
     case grid1x2 = "1x2"
     case grid2x2 = "2x2"
+    case grid4x2 = "4x2"
     case grid2x4 = "2x4"
     case grid2x8 = "2x8"
     case grid3x3 = "3x3"
@@ -880,6 +881,7 @@ public enum FolderGridLayout: String, Codable, CaseIterable, Identifiable, Senda
         case .grid1x1: return "1×1"
         case .grid1x2: return "1×2"
         case .grid2x2: return "2×2"
+        case .grid4x2: return "4×2"
         case .grid2x4: return "2×4"
         case .grid2x8: return "2×8"
         case .grid3x3: return "3×3"
@@ -893,6 +895,7 @@ public enum FolderGridLayout: String, Codable, CaseIterable, Identifiable, Senda
         case .grid1x1: return "1×1 满屏无框单图 (1 应用)"
         case .grid1x2: return "1×2 上下满幅双联 (2 应用)"
         case .grid2x2: return "2×2 极简四宫格 (4 应用)"
+        case .grid4x2: return "4×2 快捷指令八联卡 (8 应用)"
         case .grid2x4: return "2×4 宽幅八宫格 (8 应用)"
         case .grid2x8: return "2×8 宽屏十六连排 (16 应用)"
         case .grid3x3: return "3×3 经典九宫格 (9 应用)"
@@ -906,14 +909,14 @@ public enum FolderGridLayout: String, Codable, CaseIterable, Identifiable, Senda
         case .grid1x1: return 1
         case .grid1x2, .grid2x2, .grid2x4, .grid2x8: return 2
         case .grid3x3, .grid3x4: return 3
-        case .grid4x4: return 4
+        case .grid4x2, .grid4x4: return 4
         }
     }
 
     public var columns: Int {
         switch self {
         case .grid1x1, .grid1x2: return 1
-        case .grid2x2: return 2
+        case .grid2x2, .grid4x2: return 2
         case .grid3x3: return 3
         case .grid2x4, .grid3x4, .grid4x4: return 4
         case .grid2x8: return 8
@@ -1033,6 +1036,8 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
     public var showFolderHeader: Bool
     public var coloredGlyphs: Bool
     public var useDotMatrixFont: Bool
+    /// When true, hides app icons and renders Shortcuts-style glass tiles with glowing dot-matrix app names only!
+    public var textOnlyDotMatrix: Bool
     public var styleSchemaVersion: Int
 
     public init(
@@ -1044,6 +1049,7 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         showFolderHeader: Bool = true,
         coloredGlyphs: Bool = false,
         useDotMatrixFont: Bool = true,
+        textOnlyDotMatrix: Bool = false,
         styleSchemaVersion: Int = FolderStyleSettings.currentStyleSchemaVersion
     ) {
         self.useIndependentStyle = useIndependentStyle
@@ -1054,12 +1060,13 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         self.showFolderHeader = showFolderHeader
         self.coloredGlyphs = coloredGlyphs
         self.useDotMatrixFont = useDotMatrixFont
+        self.textOnlyDotMatrix = textOnlyDotMatrix
         self.styleSchemaVersion = styleSchemaVersion
     }
 
     private enum CodingKeys: String, CodingKey {
         case useIndependentStyle, customStyle, customAccent, backgroundOpacity
-        case iconCornerRatio, showFolderHeader, coloredGlyphs, useDotMatrixFont, styleSchemaVersion
+        case iconCornerRatio, showFolderHeader, coloredGlyphs, useDotMatrixFont, textOnlyDotMatrix, styleSchemaVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -1070,6 +1077,7 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         backgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.03
         iconCornerRatio = try c.decodeIfPresent(Double.self, forKey: .iconCornerRatio) ?? 0.24
         showFolderHeader = try c.decodeIfPresent(Bool.self, forKey: .showFolderHeader) ?? true
+        textOnlyDotMatrix = try c.decodeIfPresent(Bool.self, forKey: .textOnlyDotMatrix) ?? false
         let decodedSchema = try c.decodeIfPresent(Int.self, forKey: .styleSchemaVersion) ?? 1
         if decodedSchema < Self.currentStyleSchemaVersion {
             // One-time upgrade from legacy schema v1: adopt default Dot-Matrix Style + theme-synced icons!
@@ -1294,6 +1302,614 @@ public struct DotTextBannerConfig: Codable, Equatable, Hashable, Sendable {
     public init(text: String = "KIWI", subtitle: String = "STAY FOCUSED") {
         self.text = text
         self.subtitle = subtitle
+    }
+}
+
+// MARK: - 8. Teenage Engineering / Braun Dot-Matrix Cassette & Focus Soundscape Models
+
+public enum NowPlayingAudioSourceMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case systemMusic = "systemMusic"
+    case focusSoundscape = "focusSoundscape"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .systemMusic: return "系统音乐 (Apple Music)"
+        case .focusSoundscape: return "内置专注声景"
+        }
+    }
+
+    public var shortCode: String {
+        switch self {
+        case .systemMusic: return "MUSIC"
+        case .focusSoundscape: return "FOCUS"
+        }
+    }
+}
+
+public enum NowPlayingDeckStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case dualReelCassette = "dualReelCassette"
+    case spectrumColumns = "spectrumColumns"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .dualReelCassette: return "双转轮点阵磁带"
+        case .spectrumColumns: return "7行频谱柱矩阵"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .dualReelCassette: return "recordingtape"
+        case .spectrumColumns: return "waveform.badge.magnifyingglass"
+        }
+    }
+}
+
+public enum FocusSoundscapePreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case mechKeycaps = "mechKeycaps"
+    case rainOnGlass = "rainOnGlass"
+    case tapeWarmth = "tapeWarmth"
+    case deepBrownNoise = "deepBrownNoise"
+    case binauralGamma = "binauralGamma"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .mechKeycaps: return "机械键盘轴体音"
+        case .rainOnGlass: return "极夜雨落玻璃"
+        case .tapeWarmth: return "复古磁带暖底噪"
+        case .deepBrownNoise: return "深空柔和棕噪"
+        case .binauralGamma: return "40Hz 专注律动波"
+        }
+    }
+
+    public var tapeCode: String {
+        switch self {
+        case .mechKeycaps: return "TAPE-01 · KEYCAPS"
+        case .rainOnGlass: return "TAPE-02 · RAINFALL"
+        case .tapeWarmth: return "TAPE-03 · CR-O2 90"
+        case .deepBrownNoise: return "TAPE-04 · BROWNIAN"
+        case .binauralGamma: return "TAPE-05 · 40HZ LAB"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .mechKeycaps: return "keyboard.fill"
+        case .rainOnGlass: return "cloud.rain.fill"
+        case .tapeWarmth: return "recordingtape"
+        case .deepBrownNoise: return "waveform.path"
+        case .binauralGamma: return "headphones"
+        }
+    }
+
+    /// Deterministic 12-band visual equalizer profile (1...7 rows) for 7-row dot-matrix spectrum rendering
+    public var spectrumProfile: [Int] {
+        switch self {
+        case .mechKeycaps:    return [2, 5, 7, 4, 6, 7, 3, 6, 5, 4, 6, 2]
+        case .rainOnGlass:    return [3, 4, 5, 6, 5, 7, 6, 5, 6, 4, 5, 3]
+        case .tapeWarmth:     return [5, 6, 5, 4, 5, 4, 3, 4, 3, 2, 3, 2]
+        case .deepBrownNoise: return [7, 7, 6, 5, 5, 4, 3, 3, 2, 2, 1, 1]
+        case .binauralGamma:  return [2, 4, 6, 7, 6, 4, 4, 6, 7, 6, 4, 2]
+        }
+    }
+}
+
+public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
+    public var sourceMode: NowPlayingAudioSourceMode
+    public var deckStyle: NowPlayingDeckStyle
+    public var trackTitle: String
+    public var artistName: String
+    public var albumTitle: String
+    public var isSystemPlaying: Bool
+    public var elapsedSeconds: Double
+    public var durationSeconds: Double
+    public var selectedSoundscape: FocusSoundscapePreset
+    public var isSoundscapePlaying: Bool
+    public var soundscapeVolume: Double
+    public var syncSoundscapeWithWorkTimer: Bool
+    public var reelPhaseStep: Int
+    public var sampledAt: Date
+
+    public init(
+        sourceMode: NowPlayingAudioSourceMode = .systemMusic,
+        deckStyle: NowPlayingDeckStyle = .dualReelCassette,
+        trackTitle: String = "",
+        artistName: String = "",
+        albumTitle: String = "",
+        isSystemPlaying: Bool = false,
+        elapsedSeconds: Double = 0,
+        durationSeconds: Double = 0,
+        selectedSoundscape: FocusSoundscapePreset = .mechKeycaps,
+        isSoundscapePlaying: Bool = false,
+        soundscapeVolume: Double = 0.58,
+        syncSoundscapeWithWorkTimer: Bool = true,
+        reelPhaseStep: Int = 0,
+        sampledAt: Date = .distantPast
+    ) {
+        self.sourceMode = sourceMode
+        self.deckStyle = deckStyle
+        self.trackTitle = trackTitle
+        self.artistName = artistName
+        self.albumTitle = albumTitle
+        self.isSystemPlaying = isSystemPlaying
+        self.elapsedSeconds = max(0, elapsedSeconds)
+        self.durationSeconds = max(0, durationSeconds)
+        self.selectedSoundscape = selectedSoundscape
+        self.isSoundscapePlaying = isSoundscapePlaying
+        self.soundscapeVolume = min(max(soundscapeVolume, 0.05), 1.0)
+        self.syncSoundscapeWithWorkTimer = syncSoundscapeWithWorkTimer
+        self.reelPhaseStep = reelPhaseStep
+        self.sampledAt = sampledAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sourceMode, deckStyle, trackTitle, artistName, albumTitle
+        case isSystemPlaying, elapsedSeconds, durationSeconds
+        case selectedSoundscape, isSoundscapePlaying, soundscapeVolume
+        case syncSoundscapeWithWorkTimer, reelPhaseStep, sampledAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sourceMode = try c.decodeIfPresent(NowPlayingAudioSourceMode.self, forKey: .sourceMode) ?? .systemMusic
+        deckStyle = try c.decodeIfPresent(NowPlayingDeckStyle.self, forKey: .deckStyle) ?? .dualReelCassette
+        trackTitle = try c.decodeIfPresent(String.self, forKey: .trackTitle) ?? ""
+        artistName = try c.decodeIfPresent(String.self, forKey: .artistName) ?? ""
+        albumTitle = try c.decodeIfPresent(String.self, forKey: .albumTitle) ?? ""
+        isSystemPlaying = try c.decodeIfPresent(Bool.self, forKey: .isSystemPlaying) ?? false
+        elapsedSeconds = max(0, try c.decodeIfPresent(Double.self, forKey: .elapsedSeconds) ?? 0)
+        durationSeconds = max(0, try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 0)
+        selectedSoundscape = try c.decodeIfPresent(FocusSoundscapePreset.self, forKey: .selectedSoundscape) ?? .mechKeycaps
+        isSoundscapePlaying = try c.decodeIfPresent(Bool.self, forKey: .isSoundscapePlaying) ?? false
+        soundscapeVolume = min(max(try c.decodeIfPresent(Double.self, forKey: .soundscapeVolume) ?? 0.58, 0.05), 1.0)
+        syncSoundscapeWithWorkTimer = try c.decodeIfPresent(Bool.self, forKey: .syncSoundscapeWithWorkTimer) ?? true
+        reelPhaseStep = try c.decodeIfPresent(Int.self, forKey: .reelPhaseStep) ?? 0
+        sampledAt = try c.decodeIfPresent(Date.self, forKey: .sampledAt) ?? .distantPast
+    }
+
+    public var hasSystemTrack: Bool {
+        !trackTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var effectiveIsPlaying: Bool {
+        switch sourceMode {
+        case .focusSoundscape:
+            return isSoundscapePlaying
+        case .systemMusic:
+            return isSystemPlaying || (!hasSystemTrack && isSoundscapePlaying)
+        }
+    }
+
+    public var effectiveShowsSoundscape: Bool {
+        sourceMode == .focusSoundscape || (!hasSystemTrack && isSoundscapePlaying)
+    }
+
+    public var displayTitle: String {
+        if effectiveShowsSoundscape {
+            return selectedSoundscape.displayName
+        }
+        return hasSystemTrack ? trackTitle : "未在播放音乐"
+    }
+
+    public var displaySubtitle: String {
+        if effectiveShowsSoundscape {
+            return isSoundscapePlaying ? "\(selectedSoundscape.tapeCode) · 专注播放中" : "\(selectedSoundscape.tapeCode) · 待机"
+        }
+        if hasSystemTrack {
+            let trimmedArtist = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmedArtist.isEmpty ? "SYSTEM AUDIO" : trimmedArtist
+        }
+        return "点按 ▶ 播放音乐或切换专注声景"
+    }
+
+    public var progressFraction: Double {
+        if effectiveShowsSoundscape {
+            return isSoundscapePlaying ? 0.62 : 0.35
+        }
+        guard durationSeconds > 1 else { return hasSystemTrack ? 0.35 : 0.0 }
+        return min(max(elapsedSeconds / durationSeconds, 0.0), 1.0)
+    }
+
+    public var formattedTimeBadge: String {
+        if effectiveShowsSoundscape {
+            return isSoundscapePlaying ? "LIVE" : "IDLE"
+        }
+        guard durationSeconds > 1 else { return hasSystemTrack ? "PLAY" : "IDLE" }
+        let cur = max(0, Int(elapsedSeconds.rounded()))
+        return String(format: "%02d:%02d", cur / 60, cur % 60)
+    }
+}
+
+// MARK: - 9. AI Subscription Pricing Ledger & Live Global Token Market Models
+
+public enum AIPricingDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case officialTiers = "officialTiers"
+    case tokenMarket = "tokenMarket"
+    case mySubscriptions = "mySubscriptions"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .officialTiers: return "主流 AI 订阅官方行情"
+        case .tokenMarket: return "全球模型 API 实时单价"
+        case .mySubscriptions: return "我的 AI 月度订阅账本"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .officialTiers: return "订阅行情"
+        case .tokenMarket: return "API单价"
+        case .mySubscriptions: return "我的月供"
+        }
+    }
+}
+
+public enum SubscriptionBillingCycle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case monthly = "monthly"
+    case yearly = "yearly"
+
+    public var id: String { rawValue }
+
+    public var labelCN: String {
+        switch self {
+        case .monthly: return "按月"
+        case .yearly: return "包年折算"
+        }
+    }
+}
+
+public struct AISubscriptionTierItem: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: UUID
+    public var platform: AIQuotaPlatform
+    public var tierName: String
+    /// Price per month in `currency` (`"USD"` or `"CNY"`)
+    public var monthlyPrice: Double
+    public var currency: String
+    public var quotaSummary: String
+    public var isSubscribed: Bool
+    public var billingCycle: SubscriptionBillingCycle
+
+    public init(
+        id: UUID = UUID(),
+        platform: AIQuotaPlatform,
+        tierName: String,
+        monthlyPrice: Double,
+        currency: String = "USD",
+        quotaSummary: String,
+        isSubscribed: Bool = false,
+        billingCycle: SubscriptionBillingCycle = .monthly
+    ) {
+        self.id = id
+        self.platform = platform
+        self.tierName = tierName
+        self.monthlyPrice = max(0, monthlyPrice)
+        self.currency = currency.uppercased() == "CNY" ? "CNY" : "USD"
+        self.quotaSummary = quotaSummary
+        self.isSubscribed = isSubscribed
+        self.billingCycle = billingCycle
+    }
+
+    public func priceInUSD(usdToCny: Double?) -> Double {
+        if currency == "USD" { return monthlyPrice }
+        let fx = (usdToCny ?? 0) > 1.0 ? (usdToCny ?? 7.2) : 7.2
+        return monthlyPrice / fx
+    }
+
+    public func formattedPrice(preferCNY: Bool, usdToCny: Double?) -> String {
+        if currency == "CNY" {
+            if !preferCNY, let fx = usdToCny, fx > 1.0 {
+                return AIQuotaAccount.formatMonetaryValue(monthlyPrice / fx, symbol: "$", compactCap: true)
+            }
+            return AIQuotaAccount.formatMonetaryValue(monthlyPrice, symbol: "¥", compactCap: true)
+        }
+        if preferCNY, let fx = usdToCny, fx > 1.0 {
+            return AIQuotaAccount.formatMonetaryValue(monthlyPrice * fx, symbol: "¥", compactCap: true)
+        }
+        return AIQuotaAccount.formatMonetaryValue(monthlyPrice, symbol: "$", compactCap: true)
+    }
+}
+
+public struct AITokenMarketQuote: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var shortName: String
+    public var providerCode: String
+    /// Real upstream USD price per 1,000,000 input tokens
+    public var inputPerMillionUSD: Double
+    /// Real upstream USD price per 1,000,000 output tokens
+    public var outputPerMillionUSD: Double
+    public var contextLengthK: Int
+
+    public init(
+        id: String,
+        shortName: String,
+        providerCode: String,
+        inputPerMillionUSD: Double,
+        outputPerMillionUSD: Double,
+        contextLengthK: Int
+    ) {
+        self.id = id
+        self.shortName = shortName
+        self.providerCode = providerCode
+        self.inputPerMillionUSD = max(0, inputPerMillionUSD)
+        self.outputPerMillionUSD = max(0, outputPerMillionUSD)
+        self.contextLengthK = max(0, contextLengthK)
+    }
+
+    public var formattedPairUSD: String {
+        let inStr = Self.compactRate(inputPerMillionUSD)
+        let outStr = Self.compactRate(outputPerMillionUSD)
+        return "$\(inStr)/$\(outStr)"
+    }
+
+    public static func compactRate(_ v: Double) -> String {
+        if v <= 0.001 { return "0" }
+        if v < 1.0 { return String(format: "%.2f", v) }
+        if abs(v.rounded() - v) < 0.01 { return String(format: "%.0f", v.rounded()) }
+        return String(format: "%.2g", v)
+    }
+}
+
+public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
+    public var displayMode: AIPricingDisplayMode
+    public var preferCNYDisplay: Bool
+    public var subscriptionTiers: [AISubscriptionTierItem]
+    public var marketQuotes: [AITokenMarketQuote]
+    public var usdToCnyRate: Double?
+    public var fxSourceDate: String
+    public var lastSyncedAt: Date
+    public var lastSyncError: String
+
+    public init(
+        displayMode: AIPricingDisplayMode = .officialTiers,
+        preferCNYDisplay: Bool = false,
+        subscriptionTiers: [AISubscriptionTierItem] = Self.defaultOfficialSubscriptionTiers(),
+        marketQuotes: [AITokenMarketQuote] = [],
+        usdToCnyRate: Double? = nil,
+        fxSourceDate: String = "",
+        lastSyncedAt: Date = .distantPast,
+        lastSyncError: String = ""
+    ) {
+        self.displayMode = displayMode
+        self.preferCNYDisplay = preferCNYDisplay
+        self.subscriptionTiers = subscriptionTiers
+        self.marketQuotes = marketQuotes
+        self.usdToCnyRate = usdToCnyRate
+        self.fxSourceDate = fxSourceDate
+        self.lastSyncedAt = lastSyncedAt
+        self.lastSyncError = lastSyncError
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case displayMode, preferCNYDisplay, subscriptionTiers, marketQuotes
+        case usdToCnyRate, fxSourceDate, lastSyncedAt, lastSyncError
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        displayMode = try c.decodeIfPresent(AIPricingDisplayMode.self, forKey: .displayMode) ?? .officialTiers
+        preferCNYDisplay = try c.decodeIfPresent(Bool.self, forKey: .preferCNYDisplay) ?? false
+        subscriptionTiers = try c.decodeIfPresent([AISubscriptionTierItem].self, forKey: .subscriptionTiers) ?? Self.defaultOfficialSubscriptionTiers()
+        marketQuotes = try c.decodeIfPresent([AITokenMarketQuote].self, forKey: .marketQuotes) ?? []
+        usdToCnyRate = try c.decodeIfPresent(Double.self, forKey: .usdToCnyRate)
+        fxSourceDate = try c.decodeIfPresent(String.self, forKey: .fxSourceDate) ?? ""
+        lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? .distantPast
+        lastSyncError = try c.decodeIfPresent(String.self, forKey: .lastSyncError) ?? ""
+    }
+
+    public var hasLiveFX: Bool {
+        if let r = usdToCnyRate, r > 1.0 { return true }
+        return false
+    }
+
+    public var hasLiveQuotes: Bool {
+        !marketQuotes.isEmpty
+    }
+
+    public var subscribedItems: [AISubscriptionTierItem] {
+        subscriptionTiers.filter(\.isSubscribed)
+    }
+
+    /// Total monthly spend across user-checked subscriptions in USD (when FX available or USD-only)
+    public var totalSubscribedMonthlyUSD: Double {
+        subscribedItems.reduce(0.0) { $0 + $1.priceInUSD(usdToCny: usdToCnyRate) }
+    }
+
+    public var formattedMonthlyBurnHeadline: String {
+        guard !subscribedItems.isEmpty else {
+            return preferCNYDisplay ? "¥0" : "$0"
+        }
+        if preferCNYDisplay, let fx = usdToCnyRate, fx > 1.0 {
+            let totalCNY = subscribedItems.reduce(0.0) { acc, item in
+                acc + (item.currency == "CNY" ? item.monthlyPrice : item.monthlyPrice * fx)
+            }
+            return AIQuotaAccount.formatMonetaryValue(totalCNY, symbol: "¥", compactCap: true)
+        }
+        return AIQuotaAccount.formatMonetaryValue(totalSubscribedMonthlyUSD, symbol: "$", compactCap: true)
+    }
+
+    public var formattedDailyAmortizedText: String {
+        guard !subscribedItems.isEmpty else { return "未勾选已订套餐" }
+        if preferCNYDisplay, let fx = usdToCnyRate, fx > 1.0 {
+            let dailyCNY = subscribedItems.reduce(0.0) { acc, item in
+                acc + (item.currency == "CNY" ? item.monthlyPrice : item.monthlyPrice * fx)
+            } / 30.0
+            return String(format: "日均 ¥%.1f", dailyCNY)
+        }
+        return String(format: "日均 $%.2f", totalSubscribedMonthlyUSD / 30.0)
+    }
+
+    /// Official published AI developer plan pricing tiers (user can toggle `isSubscribed` or edit prices)
+    public static func defaultOfficialSubscriptionTiers() -> [AISubscriptionTierItem] {
+        [
+            AISubscriptionTierItem(
+                platform: .claudeCode,
+                tierName: "Claude Max 20x",
+                monthlyPrice: 200,
+                currency: "USD",
+                quotaSummary: "Claude Code 重度 5H+7D 池"
+            ),
+            AISubscriptionTierItem(
+                platform: .claudeCode,
+                tierName: "Claude Max 5x",
+                monthlyPrice: 100,
+                currency: "USD",
+                quotaSummary: "Claude Code 5倍扩容池"
+            ),
+            AISubscriptionTierItem(
+                platform: .claudeCode,
+                tierName: "Claude Pro",
+                monthlyPrice: 20,
+                currency: "USD",
+                quotaSummary: "标准 5H 滚动窗口"
+            ),
+            AISubscriptionTierItem(
+                platform: .codex,
+                tierName: "ChatGPT Pro",
+                monthlyPrice: 200,
+                currency: "USD",
+                quotaSummary: "Codex 高频工程配额"
+            ),
+            AISubscriptionTierItem(
+                platform: .codex,
+                tierName: "ChatGPT Plus",
+                monthlyPrice: 20,
+                currency: "USD",
+                quotaSummary: "Codex CLI 基础窗口"
+            ),
+            AISubscriptionTierItem(
+                platform: .cursor,
+                tierName: "Cursor Ultra",
+                monthlyPrice: 200,
+                currency: "USD",
+                quotaSummary: "20x 旗舰模型请求池"
+            ),
+            AISubscriptionTierItem(
+                platform: .cursor,
+                tierName: "Cursor Pro",
+                monthlyPrice: 20,
+                currency: "USD",
+                quotaSummary: "每月快速请求配额"
+            ),
+            AISubscriptionTierItem(
+                platform: .antigravity,
+                tierName: "Google AI Pro",
+                monthlyPrice: 19.99,
+                currency: "USD",
+                quotaSummary: "Gemini & AGY 标准订阅"
+            ),
+            AISubscriptionTierItem(
+                platform: .antigravity,
+                tierName: "Google AI Ultra",
+                monthlyPrice: 249.99,
+                currency: "USD",
+                quotaSummary: "最高阶 Agent 配额池"
+            )
+        ]
+    }
+}
+
+// MARK: - 10. iPhone Duo Full-Screen Desk HUD Cockpit Configuration (Flex / Tent / Book)
+
+public enum DuoDeskHUDPosture: String, Codable, CaseIterable, Identifiable, Sendable {
+    case tabletopFlex = "tabletopFlex"   // 90° L-Stand: Upper HUD + Lower Touch Macro Deck
+    case tentMode = "tentMode"           // ∧ Tent Stand: Far-field Giant Readout + 180° Flip Option
+    case bookMode = "bookMode"           // 📖 Open Book Stand: Left Time/Audio Leaf | Right AI/Market Leaf
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .tabletopFlex: return "90° 悬停模式"
+        case .tentMode: return "帐篷模式"
+        case .bookMode: return "书本模式"
+        }
+    }
+
+    public var badgeCode: String {
+        switch self {
+        case .tabletopFlex: return "90° FLEX"
+        case .tentMode: return "∧ TENT"
+        case .bookMode: return "📖 BOOK"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .tabletopFlex: return "laptopcomputer"
+        case .tentMode: return "triangle.tophalf.filled"
+        case .bookMode: return "book.pages.fill"
+        }
+    }
+}
+
+public enum DuoDeskHUDScene: String, Codable, CaseIterable, Identifiable, Sendable {
+    case clockAndQuota = "clockAndQuota"
+    case cassetteAndFocus = "cassetteAndFocus"
+    case aiPricingTicker = "aiPricingTicker"
+    case telemetryAndSchedule = "telemetryAndSchedule"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .clockAndQuota: return "时钟 & AI 额度"
+        case .cassetteAndFocus: return "磁带 & 专注声景"
+        case .aiPricingTicker: return "AI 订阅行情"
+        case .telemetryAndSchedule: return "性能 & 日程"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .clockAndQuota: return "cpu.fill"
+        case .cassetteAndFocus: return "recordingtape"
+        case .aiPricingTicker: return "chart.bar.xaxis"
+        case .telemetryAndSchedule: return "gauge.with.dots.needle.67percent"
+        }
+    }
+}
+
+public struct DuoDeskHUDConfig: Codable, Equatable, Hashable, Sendable {
+    public var posture: DuoDeskHUDPosture
+    public var activeScene: DuoDeskHUDScene
+    /// In Tent Mode (`∧`), allows flipping the screen 180° when the charging cable exits upward
+    public var isTentInverted: Bool
+    /// One-tap Braun / Nixie warm amber night-vision filter
+    public var nightAmberMode: Bool
+    /// Subtle ±2pt slow drift every minute to protect iPhone Duo OLED panels
+    public var oledPixelShift: Bool
+    public var statusSignText: String
+
+    public static let statusSignPresets: [String] = [
+        "DEEP WORK",
+        "VIBE CODING",
+        "IN MEETING",
+        "COFFEE BREAK",
+        "SHIP IT"
+    ]
+
+    public init(
+        posture: DuoDeskHUDPosture = .tabletopFlex,
+        activeScene: DuoDeskHUDScene = .clockAndQuota,
+        isTentInverted: Bool = false,
+        nightAmberMode: Bool = false,
+        oledPixelShift: Bool = true,
+        statusSignText: String = "DEEP WORK"
+    ) {
+        self.posture = posture
+        self.activeScene = activeScene
+        self.isTentInverted = isTentInverted
+        self.nightAmberMode = nightAmberMode
+        self.oledPixelShift = oledPixelShift
+        self.statusSignText = statusSignText
     }
 }
 

@@ -42,7 +42,6 @@ struct FolderBuilderView: View {
     @State private var showEditAppSheet: Bool = false
     @State private var editingAppIndex: Int? = nil
     @State private var draftApp: LauncherAppItem = LauncherAppItem(name: "", urlScheme: "")
-    @State private var selectedPhotoItem: PhotosPickerItem? = nil
 
     var body: some View {
         let safeIdx = min(max(0, selectedFolderIndex), max(0, store.folders.count - 1))
@@ -158,8 +157,15 @@ struct FolderBuilderView: View {
         }
         .onAppear {
             syncTitleDraft(index: safeIdx)
-            installedSchemes = LocalAppDiscoveryService.scanInstalledPresetSchemes()
-            hasScannedDevice = true
+        }
+        .onChange(of: activeSubPanel) { _, newPanel in
+            guard newPanel == .add, !hasScannedDevice else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard !hasScannedDevice else { return }
+                installedSchemes = LocalAppDiscoveryService.scanInstalledPresetSchemes()
+                hasScannedDevice = true
+            }
         }
         .onChange(of: selectedFolderIndex) { _, newIdx in
             syncTitleDraft(index: newIdx)
@@ -301,8 +307,10 @@ struct FolderBuilderView: View {
         let previewW: CGFloat = isCompactSingle ? min(availableWidth, 184) : availableWidth
         let previewH: CGFloat = isStripAspect
             ? round(previewW / 2.08)
-            : (isCompactSingle ? previewW : min(availableWidth, 290))
-        let previewPad: CGFloat = layout == .grid1x1 ? 0 : (layout == .grid1x2 ? 6 : 16)
+            : (isCompactSingle ? previewW : min(availableWidth, 316))
+        let previewPad: CGFloat = (layout == .grid1x1 && !currentFolder.styleSettings.textOnlyDotMatrix)
+            ? 0
+            : (layout == .grid1x2 ? 6 : (currentFolder.styleSettings.textOnlyDotMatrix || layout == .grid4x2 ? 12 : 16))
 
         return VStack(spacing: 12) {
             // 1. True-Proportion Shortcuts-Style Borderless Preview Stage (Wrapped in flush-top card when wide so left/right cards align!)
@@ -395,16 +403,43 @@ struct FolderBuilderView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "circle.grid.3x3.fill")
                                         .font(.system(size: 10, weight: .bold))
-                                    Text("点阵风格")
-                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                    Text("点阵图标")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
                                 }
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 8.5)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10)
-                                        .fill(dotOn ? store.theme.accent.primaryColor : Color.white.opacity(0.08))
+                                        .fill(dotOn && !currentFolder.styleSettings.textOnlyDotMatrix ? store.theme.accent.primaryColor : Color.white.opacity(0.08))
                                 )
-                                .foregroundStyle(dotOn ? Color.black : Color.white.opacity(0.85))
+                                .foregroundStyle(dotOn && !currentFolder.styleSettings.textOnlyDotMatrix ? Color.black : Color.white.opacity(0.85))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                guard safeIdx < store.folders.count else { return }
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    store.folders[safeIdx].styleSettings.textOnlyDotMatrix.toggle()
+                                    if store.folders[safeIdx].styleSettings.textOnlyDotMatrix {
+                                        store.folders[safeIdx].styleSettings.useDotMatrixFont = true
+                                    }
+                                }
+                                store.saveAndReloadWidgets()
+                            } label: {
+                                let textOnlyOn = currentFolder.styleSettings.textOnlyDotMatrix
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 10, weight: .bold))
+                                    Text("纯点阵名")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 8.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(textOnlyOn ? store.theme.accent.primaryColor : Color.white.opacity(0.08))
+                                )
+                                .foregroundStyle(textOnlyOn ? Color.black : Color.white.opacity(0.85))
                             }
                             .buttonStyle(.plain)
                         }
@@ -780,7 +815,7 @@ struct FolderBuilderView: View {
                     }
                     Spacer(minLength: 6)
                     Button {
-                        installedSchemes = LocalAppDiscoveryService.scanInstalledPresetSchemes()
+                        installedSchemes = LocalAppDiscoveryService.scanInstalledPresetSchemes(forceRefresh: true)
                         hasScannedDevice = true
                     } label: {
                         Label("重扫", systemImage: "iphone.radiowaves.left.and.right")
@@ -858,6 +893,27 @@ struct FolderBuilderView: View {
     private func independentAppearanceBody(safeIdx: Int, currentFolder: LauncherFolder) -> some View {
         VStack(alignment: .leading, spacing: 14) {
                 Toggle(isOn: Binding(
+                    get: { safeIdx < store.folders.count ? store.folders[safeIdx].styleSettings.textOnlyDotMatrix : false },
+                    set: { newVal in
+                        guard safeIdx < store.folders.count else { return }
+                        store.folders[safeIdx].styleSettings.textOnlyDotMatrix = newVal
+                        if newVal {
+                            store.folders[safeIdx].styleSettings.useDotMatrixFont = true
+                        }
+                        store.saveAndReloadWidgets()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("仅显示点阵字体应用名（快捷指令极简风）")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("隐藏软件图标，以极透毛玻璃卡片 + ↗ 箭头与发光点阵应用名呈现（搭配 4×2 比例最佳）")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.52))
+                    }
+                }
+                .tint(store.theme.accent.primaryColor)
+
+                Toggle(isOn: Binding(
                     get: { safeIdx < store.folders.count ? store.folders[safeIdx].styleSettings.useDotMatrixFont : true },
                     set: { newVal in
                         guard safeIdx < store.folders.count else { return }
@@ -866,9 +922,9 @@ struct FolderBuilderView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("点阵风格（默认开启）")
+                        Text("点阵图标风格（默认开启）")
                             .font(.system(size: 13, weight: .semibold))
-                        Text("自动将内置及搜索添加的应用图标绘制为 11×11 发光点阵风格，并同步主题配色")
+                        Text("自动将内置及搜索添加的应用图标绘制为 11×11 发光点阵图标，并同步主题配色")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.52))
                     }
@@ -1026,18 +1082,7 @@ struct FolderBuilderView: View {
                     TextField("SF Symbol 符号名 (如: app.fill / house.fill)", text: $draftApp.symbolName)
                         .textInputAutocapitalization(.never)
 
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Label("从手机相册选择自定义图标", systemImage: "photo.badge.plus")
-                    }
-                    .onChange(of: selectedPhotoItem) { _, newItem in
-                        guard let newItem else { return }
-                        Task { @MainActor in
-                            if let raw = try? await newItem.loadTransferable(type: Data.self),
-                               let compressed = LocalAppDiscoveryService.downscaleImageData(raw) {
-                                draftApp.customIconData = compressed
-                            }
-                        }
-                    }
+                    FolderPhotoIconPickerRow(customIconData: $draftApp.customIconData)
 
                     if draftApp.customIconData != nil {
                         Button("清除图片图标，改用无边框符号/点阵图标", role: .destructive) {
@@ -1070,5 +1115,25 @@ struct FolderBuilderView: View {
             .preferredColorScheme(.dark)
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+private struct FolderPhotoIconPickerRow: View {
+    @Binding var customIconData: Data?
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+
+    var body: some View {
+        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+            Label("从手机相册选择自定义图标", systemImage: "photo.badge.plus")
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task { @MainActor in
+                if let raw = try? await newItem.loadTransferable(type: Data.self),
+                   let compressed = LocalAppDiscoveryService.downscaleImageData(raw) {
+                    customIconData = compressed
+                }
+            }
+        }
     }
 }

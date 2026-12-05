@@ -123,6 +123,11 @@ public enum LocalAppDiscoveryService {
         ("com.reddit.Reddit", "reddit://"),
         ("tv.twitch", "twitch://"),
         ("com.netflix.Netflix", "nflx://"),
+        ("com.zhiliaoapp.musically", "snssdk1233://"),
+        ("com.limelight.Moonlight", "moonlight://"),
+        ("com.movo.video", "movo://"),
+        ("com.valvesoftware.Steam", "steam://"),
+        ("com.google.Gemini", "googleapp://"),
         ("com.duolingo.DuolingoMobile", "duolingo://"),
         ("com.strava.stravaride", "strava://"),
         ("com.tailscale.ipn.ios", "tailscale://"),
@@ -154,15 +159,22 @@ public enum LocalAppDiscoveryService {
         return Dictionary(pairs, uniquingKeysWith: { first, _ in first })
     }()
 
+    @MainActor
+    private static var cachedInstalledSchemes: Set<String>?
+
     /// Scans `KIWIStore.presetAppLibrary` on the physical iPhone:
     /// - Built-in Apple system apps (`isSystemBuiltIn == true`) are marked available immediately without consuming
     ///   any of iOS's 50 `LSApplicationQueriesSchemes` slots.
     /// - All 50 high-frequency third-party app schemes in `KIWI/Info.plist` are probed cleanly via `canOpenURL`.
     @available(iOSApplicationExtension, unavailable)
     @MainActor
-    public static func scanInstalledPresetSchemes() -> Set<String> {
+    public static func scanInstalledPresetSchemes(forceRefresh: Bool = false) -> Set<String> {
+        if !forceRefresh, let cached = cachedInstalledSchemes {
+            return cached
+        }
         var installed: Set<String> = []
         #if canImport(UIKit) && !KIWI_WIDGET_EXTENSION
+        var probeResults: [String: Bool] = [:]
         for item in KIWIStore.presetAppLibrary {
             if item.isSystemBuiltIn {
                 installed.insert(item.urlScheme)
@@ -172,11 +184,22 @@ public enum LocalAppDiscoveryService {
             let probeString = item.urlScheme.lowercased().hasPrefix("alipayqr:")
                 ? "alipay://"
                 : item.urlScheme
-            if let probeURL = URL(string: probeString), UIApplication.shared.canOpenURL(probeURL) {
+            let canOpen: Bool
+            if let existing = probeResults[probeString] {
+                canOpen = existing
+            } else if let probeURL = URL(string: probeString) {
+                let result = UIApplication.shared.canOpenURL(probeURL)
+                probeResults[probeString] = result
+                canOpen = result
+            } else {
+                canOpen = false
+            }
+            if canOpen {
                 installed.insert(item.urlScheme)
             }
         }
         #endif
+        cachedInstalledSchemes = installed
         return installed
     }
 

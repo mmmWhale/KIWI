@@ -27,6 +27,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>用于在 KIWI 点阵磁带小组件上读取并控制当前正在播放的系统音乐。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>用于在 KIWI 点阵日历小组件上展示您的近期日程安排。</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

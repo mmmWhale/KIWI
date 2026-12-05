@@ -1,4 +1,10 @@
 import SwiftUI
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+#if canImport(MediaPlayer)
+import MediaPlayer
+#endif
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
@@ -55,9 +61,13 @@ struct CountdownAndToolsView: View {
                     if activeModeTab == .workTimer {
                         let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
                         HStack(alignment: .top, spacing: 14) {
-                            workTimerClockHeroCard(showInlinePreviewToggle: false)
-                                .frame(width: colWidth, alignment: .top)
-                            workTimerSidePreviewCard
+                            VStack(spacing: 14) {
+                                workTimerClockHeroCard(showInlinePreviewToggle: false)
+                                workTimerSidePreviewCard
+                            }
+                            .frame(width: colWidth, alignment: .top)
+
+                            focusSoundscapeTapeDeckCard
                                 .frame(width: colWidth, alignment: .top)
                         }
                     } else {
@@ -66,6 +76,7 @@ struct CountdownAndToolsView: View {
                 } else {
                     if activeModeTab == .workTimer {
                         workTimerClockHeroCard(showInlinePreviewToggle: true)
+                        focusSoundscapeTapeDeckCard
                     } else {
                         countdownCardsSection
                     }
@@ -82,7 +93,14 @@ struct CountdownAndToolsView: View {
             }
             .kiwiNoGlassPill()
 
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    store.isPresentingDeskHUD = true
+                } label: {
+                    Image(systemName: "laptopcomputer")
+                }
+                .accessibilityLabel("进入 Duo 全屏副屏舱")
+
                 Button {
                     showCreateSheet = true
                 } label: {
@@ -739,6 +757,13 @@ struct CountdownAndToolsView: View {
             targetEndDate: now.addingTimeInterval(duration),
             durationSeconds: duration
         )
+        if store.nowPlaying.syncSoundscapeWithWorkTimer {
+            store.nowPlaying.sourceMode = .focusSoundscape
+            store.nowPlaying.isSoundscapePlaying = true
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+            #endif
+        }
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)
         if #available(iOS 18.0, *) {
@@ -755,12 +780,245 @@ struct CountdownAndToolsView: View {
             targetEndDate: nil,
             durationSeconds: duration
         )
+        if store.nowPlaying.syncSoundscapeWithWorkTimer {
+            store.nowPlaying.isSoundscapePlaying = false
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+            #endif
+        }
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadAllControls()
         }
         #endif
+    }
+
+    // MARK: - 3. Teenage Engineering / Braun Focus Soundscape & Now Playing Tape Deck Studio
+
+    private var focusSoundscapeTapeDeckCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        let isPlaying = store.nowPlaying.effectiveIsPlaying
+        let tick: TimeInterval = isPlaying ? 0.12 : 30.0
+
+        return TimelineView(.periodic(from: .now, by: tick)) { context in
+            let liveRadians = isPlaying
+                ? (context.date.timeIntervalSinceReferenceDate * 1.65).truncatingRemainder(dividingBy: .pi * 2.0)
+                : Double(store.nowPlaying.reelPhaseStep) * (.pi / 4.0)
+
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 28, padding: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Circle()
+                            .fill(isPlaying ? accent : Color.white.opacity(0.32))
+                            .frame(width: 7, height: 7)
+                            .shadow(color: isPlaying ? accent.opacity(0.75) : .clear, radius: 4)
+
+                        Text("点阵磁带机 · 专注声景与音乐")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            let nextStyle: NowPlayingDeckStyle = store.nowPlaying.deckStyle == .dualReelCassette
+                                ? .spectrumColumns
+                                : .dualReelCassette
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                store.nowPlaying.deckStyle = nextStyle
+                            }
+                            store.saveAndReloadWidgets()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: store.nowPlaying.deckStyle.symbolName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(store.nowPlaying.deckStyle == .dualReelCassette ? "双转轮磁带" : "7行频谱柱")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.white.opacity(0.86))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Live Interactive Braun / Teenage Engineering Tape Deck Widget Preview
+                    NowPlayingMatrixContentView(
+                        nowPlaying: store.nowPlaying,
+                        theme: store.theme,
+                        size: .medium,
+                        liveReelRadiansOverride: liveRadians
+                    )
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+                            )
+                    )
+
+                    // Audio Source Segmented Switcher (Apple Music vs Built-In Focus Soundscape)
+                    HStack(spacing: 8) {
+                        ForEach(NowPlayingAudioSourceMode.allCases) { mode in
+                            let selected = (store.nowPlaying.sourceMode == mode)
+                            Button {
+                                switchAudioSourceInApp(to: mode)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: mode == .systemMusic ? "music.note" : "waveform")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(mode.displayName)
+                                        .font(.system(size: 11.5, weight: selected ? .bold : .medium, design: .rounded))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7.5)
+                                .background(Capsule().fill(selected ? accent : Color.white.opacity(0.08)))
+                                .foregroundStyle(selected ? Color.black.opacity(0.92) : .white.opacity(0.84))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // 5 Teenage Engineering Soundscape Tape Cartridges
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("内置专注声景磁带")
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.76))
+                            Spacer()
+                            Button {
+                                toggleFocusSoundscapeInApp()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: store.nowPlaying.isSoundscapePlaying ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                    Text(store.nowPlaying.isSoundscapePlaying ? "停止试听" : "播放声景")
+                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                }
+                                .foregroundStyle(store.nowPlaying.isSoundscapePlaying ? Color.black : accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(Capsule().fill(store.nowPlaying.isSoundscapePlaying ? accent : accent.opacity(0.16)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                ForEach(FocusSoundscapePreset.allCases) { preset in
+                                    let active = (store.nowPlaying.selectedSoundscape == preset)
+                                    Button {
+                                        selectSoundscapePresetInApp(preset)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: preset.symbolName)
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                            Text(preset.displayName)
+                                                .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
+                                        }
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .background(
+                                            Capsule().fill(active ? Color.white : Color.white.opacity(0.08))
+                                        )
+                                        .foregroundStyle(active ? Color.black : .white.opacity(0.86))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    // Volume & Work-Timer Auto-Sync Controls
+                    VStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.62))
+                            Slider(
+                                value: Binding(
+                                    get: { store.nowPlaying.soundscapeVolume },
+                                    set: { newVol in
+                                        store.nowPlaying.soundscapeVolume = newVol
+                                        #if canImport(AVFoundation)
+                                        KIWIFocusSoundEngine.shared.setVolume(newVol)
+                                        #endif
+                                        store.saveHostPreferencesAsync()
+                                    }
+                                ),
+                                in: 0.08...1.0
+                            )
+                            .tint(accent)
+                            Text("\(Int((store.nowPlaying.soundscapeVolume * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .frame(width: 36, alignment: .trailing)
+                        }
+
+                        Toggle(
+                            isOn: Binding(
+                                get: { store.nowPlaying.syncSoundscapeWithWorkTimer },
+                                set: { enabled in
+                                    store.nowPlaying.syncSoundscapeWithWorkTimer = enabled
+                                    store.saveAndReloadWidgets()
+                                }
+                            )
+                        ) {
+                            Text("开启/重置工作计时器时自动启停专注声景")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.84))
+                        }
+                        .tint(accent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func switchAudioSourceInApp(to mode: NowPlayingAudioSourceMode) {
+        Task { @MainActor in
+            if mode == .systemMusic {
+                #if canImport(MediaPlayer)
+                _ = await NowPlayingAndSoundService.shared.requestMediaLibraryPermissionIfNeeded()
+                #endif
+                store.nowPlaying.isSoundscapePlaying = false
+                #if canImport(AVFoundation)
+                KIWIFocusSoundEngine.shared.stop()
+                #endif
+                var copy = store.nowPlaying
+                copy.sourceMode = .systemMusic
+                store.nowPlaying = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: copy)
+            } else {
+                store.nowPlaying.sourceMode = .focusSoundscape
+            }
+            store.saveAndReloadWidgets()
+        }
+    }
+
+    private func toggleFocusSoundscapeInApp() {
+        store.nowPlaying.sourceMode = .focusSoundscape
+        store.nowPlaying.isSoundscapePlaying.toggle()
+        store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 1) % 8
+        #if canImport(AVFoundation)
+        KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+        #endif
+        store.saveAndReloadWidgets()
+    }
+
+    private func selectSoundscapePresetInApp(_ preset: FocusSoundscapePreset) {
+        store.nowPlaying.sourceMode = .focusSoundscape
+        store.nowPlaying.selectedSoundscape = preset
+        store.nowPlaying.isSoundscapePlaying = true
+        store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 1) % 8
+        #if canImport(AVFoundation)
+        KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+        #endif
+        store.saveAndReloadWidgets()
     }
 }
 

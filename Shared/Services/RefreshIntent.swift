@@ -1,5 +1,8 @@
 import AppIntents
 import Foundation
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
@@ -186,11 +189,16 @@ public struct StartWorkTimerIntent: AppIntent {
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
             KIWIStore.shared.workTimer = merged.workTimer
+            KIWIStore.shared.nowPlaying = merged.nowPlaying
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
+            #endif
         }
         #endif
 
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWIWorkTimerWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadAllControls()
         }
@@ -218,11 +226,16 @@ public struct ResetWorkTimerIntent: AppIntent {
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
             KIWIStore.shared.workTimer = merged.workTimer
+            KIWIStore.shared.nowPlaying = merged.nowPlaying
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
+            #endif
         }
         #endif
 
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWIWorkTimerWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadAllControls()
         }
@@ -269,11 +282,16 @@ public struct ToggleWorkTimerControlIntent: SetValueIntent {
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
             KIWIStore.shared.workTimer = merged.workTimer
+            KIWIStore.shared.nowPlaying = merged.nowPlaying
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
+            #endif
         }
         #endif
 
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWIWorkTimerWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         ControlCenter.shared.reloadAllControls()
         #endif
         return .result()

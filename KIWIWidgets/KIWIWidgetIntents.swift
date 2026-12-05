@@ -169,6 +169,53 @@ public enum WidgetQuotaValueOverride: String, AppEnum {
     ]
 }
 
+public enum WidgetNowPlayingDeckOverride: String, AppEnum {
+    case followApp = "followApp"
+    case dualReelCassette = "dualReelCassette"
+    case spectrumColumns = "spectrumColumns"
+
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "磁带机视觉样式")
+
+    public static let caseDisplayRepresentations: [WidgetNowPlayingDeckOverride: DisplayRepresentation] = [
+        .followApp: "跟随 KIWI 主应用",
+        .dualReelCassette: "双转轮点阵磁带",
+        .spectrumColumns: "7 行频谱柱矩阵"
+    ]
+
+    public var toDeckStyle: NowPlayingDeckStyle? {
+        switch self {
+        case .followApp: return nil
+        case .dualReelCassette: return .dualReelCassette
+        case .spectrumColumns: return .spectrumColumns
+        }
+    }
+}
+
+public enum WidgetAIPricingModeOverride: String, AppEnum {
+    case followApp = "followApp"
+    case officialTiers = "officialTiers"
+    case tokenMarket = "tokenMarket"
+    case mySubscriptions = "mySubscriptions"
+
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "价格行情模式")
+
+    public static let caseDisplayRepresentations: [WidgetAIPricingModeOverride: DisplayRepresentation] = [
+        .followApp: "跟随 KIWI 主应用",
+        .officialTiers: "主流 AI 订阅官方行情",
+        .tokenMarket: "全球模型 API 实时单价",
+        .mySubscriptions: "我的 AI 月度订阅账本"
+    ]
+
+    public var toPricingMode: AIPricingDisplayMode? {
+        switch self {
+        case .followApp: return nil
+        case .officialTiers: return .officialTiers
+        case .tokenMarket: return .tokenMarket
+        case .mySubscriptions: return .mySubscriptions
+        }
+    }
+}
+
 // MARK: - Unified Resolved Configuration Bridge (Shared by All Focused Widget Intents)
 
 public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
@@ -185,6 +232,8 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
     public var resetTimeOverride: WidgetResetTimeOverride = .followApp
     public var chartOverride: WidgetChartOverride = .followApp
     public var slotIndex: Int = 1
+    public var nowPlayingDeckOverride: WidgetNowPlayingDeckOverride = .followApp
+    public var aiPricingModeOverride: WidgetAIPricingModeOverride = .followApp
 
     public init(
         styleOverride: WidgetStyleOverride = .followApp,
@@ -199,7 +248,9 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         gistOverrideURL: String = "",
         resetTimeOverride: WidgetResetTimeOverride = .followApp,
         chartOverride: WidgetChartOverride = .followApp,
-        slotIndex: Int = 1
+        slotIndex: Int = 1,
+        nowPlayingDeckOverride: WidgetNowPlayingDeckOverride = .followApp,
+        aiPricingModeOverride: WidgetAIPricingModeOverride = .followApp
     ) {
         self.styleOverride = styleOverride
         self.dotColorOverride = dotColorOverride
@@ -214,6 +265,8 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         self.resetTimeOverride = resetTimeOverride
         self.chartOverride = chartOverride
         self.slotIndex = max(1, min(6, slotIndex))
+        self.nowPlayingDeckOverride = nowPlayingDeckOverride
+        self.aiPricingModeOverride = aiPricingModeOverride
     }
 
     public func resolvedTheme(from base: KIWIThemeConfiguration) -> KIWIThemeConfiguration {
@@ -579,6 +632,58 @@ public struct KIWIFlexQuotaWidgetIntent: KIWIWidgetConfigurableIntent {
             resetTimeOverride: resetTimeOverride,
             chartOverride: chartOverride,
             slotIndex: slotIndex
+        )
+    }
+}
+
+// MARK: - 10. Now Playing & Focus Soundscape Tape Deck Widget Intent
+
+public struct KIWINowPlayingWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "点阵磁带与专注声景设置"
+    public static let description = IntentDescription("切换双转轮点阵磁带或 7 行频谱柱，自定义 UI 风格与点阵颜色")
+
+    @Parameter(title: "磁带机样式", default: .followApp)
+    public var deckOverride: WidgetNowPlayingDeckOverride
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            nowPlayingDeckOverride: deckOverride
+        )
+    }
+}
+
+// MARK: - 11. AI Subscription & Live Token Market Pricing Widget Intent
+
+public struct KIWIAIPricingWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "AI 订阅价格行情设置"
+    public static let description = IntentDescription("选择主流订阅行情、全球模型 API 单价或个人月供账本，自定义 UI 风格与点阵颜色")
+
+    @Parameter(title: "行情模式", default: .followApp)
+    public var pricingModeOverride: WidgetAIPricingModeOverride
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride,
+            aiPricingModeOverride: pricingModeOverride
         )
     }
 }

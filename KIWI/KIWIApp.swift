@@ -1,5 +1,8 @@
 import SwiftUI
 import Combine
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -237,9 +240,18 @@ struct KIWIApp: App {
                     .ignoresSafeArea()
 
                 if !relayCoordinator.isRelaying {
-                    MainTabView()
-                        .environmentObject(store)
-                        .transition(.opacity)
+                    MainTabView(
+                        accentPreset: store.theme.accent,
+                        pendingDeepLinkTab: store.pendingDeepLinkTab
+                    ) {
+                        store.pendingDeepLinkTab = nil
+                    }
+                    .environmentObject(store)
+                    .fullScreenCover(isPresented: $store.isPresentingDeskHUD) {
+                        DuoDeskHUDView()
+                            .environmentObject(store)
+                    }
+                    .transition(.opacity)
                 }
             }
             .preferredColorScheme(.dark)

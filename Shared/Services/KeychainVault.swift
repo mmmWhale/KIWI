@@ -19,9 +19,46 @@ public enum KeychainVault {
     private static let legacyFallbackPrefix = "kiwi.vault.fallback."
 
     private static let resolvedGroupLock = NSLock()
-    private static var hasResolvedSharedGroup = false
-    private static var cachedSharedAccessGroup: String?
-    private static var cachedTeamPrefix: String?
+    nonisolated(unsafe) private static var hasResolvedSharedGroup = false
+    nonisolated(unsafe) private static var cachedSharedAccessGroup: String?
+    nonisolated(unsafe) private static var cachedTeamPrefix: String?
+    nonisolated(unsafe) private static var unentitledAccessGroups: Set<String> = []
+
+    private static let secretCacheLock = NSLock()
+    nonisolated(unsafe) private static var secretMemoryCache: [String: (value: String, cachedAt: Date)] = [:]
+
+    private static func cachedSecretIfValid(forKey key: String) -> String? {
+        secretCacheLock.lock()
+        defer { secretCacheLock.unlock() }
+        guard let entry = secretMemoryCache[key] else { return nil }
+        #if KIWI_WIDGET_EXTENSION
+        // Short TTL in widget extension so credentials saved in the main app are picked up on next reload
+        if Date().timeIntervalSince(entry.cachedAt) > 8.0 {
+            return nil
+        }
+        #endif
+        return entry.value
+    }
+
+    private static func updateSecretCache(_ value: String, forKey key: String) {
+        secretCacheLock.lock()
+        secretMemoryCache[key] = (value, Date())
+        secretCacheLock.unlock()
+    }
+
+    private static func isGroupKnownUnentitled(_ group: String?) -> Bool {
+        guard let group, !group.isEmpty else { return false }
+        resolvedGroupLock.lock()
+        defer { resolvedGroupLock.unlock() }
+        return unentitledAccessGroups.contains(group)
+    }
+
+    private static func markGroupUnentitled(_ group: String?) {
+        guard let group, !group.isEmpty else { return }
+        resolvedGroupLock.lock()
+        unentitledAccessGroups.insert(group)
+        resolvedGroupLock.unlock()
+    }
 
     // Reserved global secret slot keys for Secure Non-LAN Remote Relay
     public static let remoteRelayTokenKey = "kiwi.global.remote_relay_token"
@@ -143,16 +180,9 @@ public enum KeychainVault {
         #else
         guard let prefix = appIdentifierPrefix else { return [] }
         let shared = sharedAccessGroup
-        var groups: [String] = [
-            "\(prefix)\(baseAppBundleID)",
-            "\(prefix)com.eat3kiwis.app",
-            "\(prefix)com.kiwi.app"
-        ]
-        var seen = Set<String>()
-        groups = groups.filter { g in
-            g != shared && seen.insert(g).inserted
-        }
-        return groups
+        let ownPrivate = "\(prefix)\(baseAppBundleID)"
+        guard ownPrivate != shared, !isGroupKnownUnentitled(ownPrivate) else { return [] }
+        return [ownPrivate]
         #endif
     }
 
@@ -215,6 +245,7 @@ public enum KeychainVault {
                 deleteKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false)
             }
             purgeLegacyFallbackValue(forKey: key)
+            updateSecretCache("", forKey: key)
             return true
         }
 
@@ -226,6 +257,7 @@ public enum KeychainVault {
             allowUnscopedFallback: true
         )
         if result.saved {
+            updateSecretCache(trimmed, forKey: key)
             // Only remove legacy private Keychain item if the new value is VERIFIED inside the
             // explicit shared access group (NOT an unscoped fallback that might map to the same group!),
             // and NEVER drop `kSecAttrAccessGroup` when deleting the legacy group.
@@ -240,12 +272,16 @@ public enum KeychainVault {
     }
 
     public static func loadSecret(forKey key: String) -> String {
+        if let cached = cachedSecretIfValid(forKey: key) {
+            return cached
+        }
         if !didRunLegacyMigrationInProcess && !UserDefaults.standard.bool(forKey: legacyMigrationDoneKey) {
             migrateLegacyValueIfNeeded(forKey: key)
         }
         if let data = readKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: true),
            let str = String(data: data, encoding: .utf8),
            !str.isEmpty {
+            updateSecretCache(str, forKey: key)
             return str
         }
         // If migration from a legacy private group temporarily failed, still allow read-only fallback
@@ -254,9 +290,11 @@ public enum KeychainVault {
             if let legacyData = readKeychainItem(account: key, accessGroup: legacyGroup, allowUnscopedFallback: false),
                let str = String(data: legacyData, encoding: .utf8),
                !str.isEmpty {
+                updateSecretCache(str, forKey: key)
                 return str
             }
         }
+        updateSecretCache("", forKey: key)
         return ""
     }
 
@@ -476,20 +514,28 @@ public enum KeychainVault {
         accessGroup: String?,
         allowUnscopedFallback: Bool
     ) -> Data? {
+        if isGroupKnownUnentitled(accessGroup) {
+            return allowUnscopedFallback ? readKeychainItem(account: account, accessGroup: nil, allowUnscopedFallback: false) : nil
+        }
         var query = baseQuery(account: account, accessGroup: accessGroup)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if allowUnscopedFallback && status == errSecMissingEntitlement && accessGroup != nil {
-            return readKeychainItem(account: account, accessGroup: nil, allowUnscopedFallback: false)
+        if status == errSecMissingEntitlement, let accessGroup, !accessGroup.isEmpty {
+            markGroupUnentitled(accessGroup)
+            if allowUnscopedFallback {
+                return readKeychainItem(account: account, accessGroup: nil, allowUnscopedFallback: false)
+            }
+            return nil
         }
         guard status == errSecSuccess else { return nil }
         return result as? Data
     }
 
     private static func listAccounts(inAccessGroup accessGroup: String) -> [String] {
+        guard !isGroupKnownUnentitled(accessGroup) else { return [] }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -499,6 +545,10 @@ public enum KeychainVault {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecMissingEntitlement {
+            markGroupUnentitled(accessGroup)
+            return []
+        }
         guard status == errSecSuccess, let rows = result as? [[String: Any]] else { return [] }
         return rows.compactMap { row in
             guard let acct = row[kSecAttrAccount as String] as? String,

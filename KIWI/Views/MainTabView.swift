@@ -115,92 +115,121 @@ extension ToolbarContent {
 //   seamlessly behind the vertical rail & status bar while content respects asymmetric safe areas automatically.
 
 struct MainTabView: View {
-    @EnvironmentObject private var store: KIWIStore
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    let accentPreset: KIWIAccentPreset
+    let pendingDeepLinkTab: String?
+    let onConsumeDeepLink: () -> Void
 
     @State private var selectedTab: KIWITab = .gallery
+    @State private var visitedTabs: Set<KIWITab> = [.gallery]
     @State private var selectedWallpaperIndex: Int = 0
+
+    private func isTabMounted(_ tab: KIWITab) -> Bool {
+        selectedTab == tab || visitedTabs.contains(tab)
+    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("主页", image: "DuoTabIcon", value: KIWITab.gallery) {
-                tabContent(for: .gallery)
+                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                    WidgetGalleryView(
+                        wallpaperIndex: $selectedWallpaperIndex,
+                        selectedTab: $selectedTab
+                    )
+                }
             }
             Tab("文件夹", image: "FolderTabIcon", value: KIWITab.folders) {
-                tabContent(for: .folders)
+                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                    if isTabMounted(.folders) {
+                        FolderBuilderView()
+                    } else {
+                        Color.clear
+                    }
+                }
             }
             Tab("额度", image: "QuotaTabIcon", value: KIWITab.quota) {
-                tabContent(for: .quota)
+                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                    if isTabMounted(.quota) {
+                        QuotaConfigView()
+                    } else {
+                        Color.clear
+                    }
+                }
             }
             Tab("设置", image: "StudioTabIcon", value: KIWITab.studio) {
-                tabContent(for: .studio)
+                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                    if isTabMounted(.studio) {
+                        StyleStudioView()
+                    } else {
+                        Color.clear
+                    }
+                }
             }
             Tab("倒计时", image: "CountdownTabIcon", value: KIWITab.tools) {
-                tabContent(for: .tools)
+                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                    if isTabMounted(.tools) {
+                        CountdownAndToolsView()
+                    } else {
+                        Color.clear
+                    }
+                }
             }
         }
-        .tint(store.theme.accent.primaryColor)
-        .onChange(of: store.pendingDeepLinkTab, initial: true) { _, target in
-            guard let target else { return }
-            switch target.lowercased() {
-            case "quota": selectedTab = .quota
-            case "tools", "countdown", "timer": selectedTab = .tools
-            case "folders": selectedTab = .folders
-            case "studio": selectedTab = .studio
-            default: selectedTab = .gallery
+        .tint(accentPreset.primaryColor)
+        .onChange(of: selectedTab) { _, newTab in
+            if !visitedTabs.contains(newTab) {
+                visitedTabs.insert(newTab)
             }
-            store.pendingDeepLinkTab = nil
+        }
+        .onChange(of: pendingDeepLinkTab, initial: true) { _, target in
+            guard let target else { return }
+            let resolved: KIWITab
+            switch target.lowercased() {
+            case "quota": resolved = .quota
+            case "tools", "countdown", "timer": resolved = .tools
+            case "folders": resolved = .folders
+            case "studio": resolved = .studio
+            default: resolved = .gallery
+            }
+            visitedTabs.insert(resolved)
+            selectedTab = resolved
+            onConsumeDeepLink()
         }
         #if DEBUG
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
             if let idx = args.firstIndex(of: "-kiwiTab"), idx + 1 < args.count {
+                let resolved: KIWITab
                 switch args[idx + 1].lowercased() {
-                case "folders": selectedTab = .folders
-                case "quota": selectedTab = .quota
-                case "studio": selectedTab = .studio
-                case "tools": selectedTab = .tools
-                default: selectedTab = .gallery
+                case "folders": resolved = .folders
+                case "quota": resolved = .quota
+                case "studio": resolved = .studio
+                case "tools": resolved = .tools
+                default: resolved = .gallery
                 }
+                visitedTabs.insert(resolved)
+                selectedTab = resolved
             }
             if let idx = args.firstIndex(of: "-kiwiFolderLayout"),
                idx + 1 < args.count,
                let layout = FolderGridLayout(rawValue: args[idx + 1]),
-               !store.folders.isEmpty {
-                store.folders[0].gridLayout = layout
+               !KIWIStore.shared.folders.isEmpty {
+                KIWIStore.shared.folders[0].gridLayout = layout
             }
         }
         #endif
     }
+}
 
-    @ViewBuilder
-    private func tabContent(for tab: KIWITab) -> some View {
-        switch tab {
-        case .gallery:
-            wrappedNavigationTab {
-                WidgetGalleryView(
-                    wallpaperIndex: $selectedWallpaperIndex,
-                    selectedTab: $selectedTab
-                )
-            }
-        case .folders:
-            wrappedNavigationTab { FolderBuilderView() }
-        case .quota:
-            wrappedNavigationTab { QuotaConfigView() }
-        case .studio:
-            wrappedNavigationTab { StyleStudioView() }
-        case .tools:
-            wrappedNavigationTab { CountdownAndToolsView() }
-        }
-    }
+/// Hosts each tab inside a direct-child `NavigationStack` so iOS 27's iPhone Duo Vertical Bar
+/// keeps `.topBarLeading` titles clear of physical screen corners and docks `.topBarTrailing`
+/// buttons directly below the signal bar, while isolating concrete tab types from 5×5 generic blowup.
+private struct KIWINavigationTabHost<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let wallpaperIndex: Int
+    let accentPreset: KIWIAccentPreset
+    @ViewBuilder let content: () -> Content
 
-    /// Hosts every tab inside a direct-child `NavigationStack` so iOS 27's iPhone Duo
-    /// Vertical Bar automatically keeps `.topBarLeading` titles clear of physical screen corners
-    /// and docks `.topBarTrailing` icon buttons directly below the signal bar,
-    /// while the optical wallpaper flows seamlessly edge-to-edge behind transparent navigation chrome.
-    @ViewBuilder
-    private func wrappedNavigationTab<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+    var body: some View {
         NavigationStack {
             GeometryReader { geo in
                 let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
@@ -217,9 +246,10 @@ struct MainTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 SimulatedHomeWallpaper(
-                    presetIndex: selectedWallpaperIndex,
-                    accent: store.theme.accent.primaryColor
+                    presetIndex: wallpaperIndex,
+                    accentPreset: accentPreset
                 )
+                .equatable()
                 .ignoresSafeArea()
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -230,9 +260,9 @@ struct MainTabView: View {
 
 // MARK: - Optical Wallpapers Tuned for Crystal-Clear Liquid Glass Refraction
 
-struct SimulatedHomeWallpaper: View {
+struct SimulatedHomeWallpaper: View, Equatable {
     var presetIndex: Int
-    var accent: Color
+    var accentPreset: KIWIAccentPreset = .cyberCyan
 
     static let presetNames = ["极光丝绸", "冰川折射", "落日熔金", "极夜星尘"]
 

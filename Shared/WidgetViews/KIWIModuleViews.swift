@@ -9,7 +9,7 @@ import WidgetKit
 
 // MARK: - Clear/Tinted Full-Color Helpers for WidgetKit
 
-private struct KIWIWidgetStatusIndicator: View {
+struct KIWIWidgetStatusIndicator: View {
     #if KIWI_WIDGET_EXTENSION
     @Environment(\.widgetRenderingMode) private var widgetRenderingMode
     #endif
@@ -60,7 +60,7 @@ private struct KIWIWidgetStatusIndicator: View {
     }
 }
 
-private struct KIWIWidgetCapsuleBar: View {
+struct KIWIWidgetCapsuleBar: View {
     #if KIWI_WIDGET_EXTENSION
     @Environment(\.widgetRenderingMode) private var widgetRenderingMode
     #endif
@@ -1887,7 +1887,7 @@ public struct MinimalBatteryContentView: View {
 
 // MARK: - Clear / Tinted Mode Safe Colored Action Capsule Pill (Never Bleaches to White!)
 
-private struct KIWIWidgetActionCapsule: View {
+struct KIWIWidgetActionCapsule: View {
     #if KIWI_WIDGET_EXTENSION
     @Environment(\.widgetRenderingMode) private var widgetRenderingMode
     #endif
@@ -2756,9 +2756,13 @@ public struct LargeFolderContentView: View {
         let fTheme = effectiveTheme
         let items = Array(folder.apps.prefix(effectiveMaxItems))
         let useDotStyle = folder.styleSettings.useDotMatrixFont
+        let textOnlyDot = folder.styleSettings.textOnlyDotMatrix
         let themeColor = syncedFolderThemeColor(for: fTheme)
 
-        if folder.gridLayout == .grid1x1 {
+        if textOnlyDot {
+            // Shortcuts-Style Ultra-Clean Translucent Tiles Showing Glowing Dot-Matrix App Names Only!
+            shortcutsTextOnlyDotMatrixLayout(items: items, fTheme: fTheme, themeColor: themeColor)
+        } else if folder.gridLayout == .grid1x1 {
             // Item #5: 1×1 — Zero icon border, icon fills the entire widget edge-to-edge!
             fullBleedSingleLayout(item: items.first, fTheme: fTheme, themeColor: themeColor, useDotStyle: useDotStyle)
         } else if folder.gridLayout == .grid1x2 {
@@ -2832,6 +2836,164 @@ public struct LargeFolderContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+    }
+
+    // MARK: - Shortcuts-Style Text-Only Glowing Dot-Matrix App Name Tiles (Zero App Icon!)
+
+    @ViewBuilder
+    private func shortcutsTextOnlyDotMatrixLayout(
+        items: [LauncherAppItem],
+        fTheme: KIWIThemeConfiguration,
+        themeColor: Color
+    ) -> some View {
+        GeometryReader { geo in
+            let cols = max(1, effectiveCols)
+            let rows = max(1, effectiveRows)
+            let showHeader = folder.styleSettings.showFolderHeader && rows <= 3 && folder.gridLayout != .grid4x2 && folder.gridLayout != .grid1x1
+            let headerH: CGFloat = showHeader ? 17 : 0
+            let headerGap: CGFloat = showHeader ? 6 : 0
+            let colGap: CGFloat = cols == 1 ? 0 : (cols >= 4 ? 6 : 9)
+            let rowGap: CGFloat = rows == 1 ? 0 : (rows >= 4 ? 8 : 9)
+
+            let availH = max(32, geo.size.height - headerH - headerGap)
+            let tileW = max(24, (geo.size.width - CGFloat(cols - 1) * colGap) / CGFloat(cols))
+            let tileH = max(22, (availH - CGFloat(rows - 1) * rowGap) / CGFloat(rows))
+            let tileRadius = min(20, min(tileW, tileH) * 0.28)
+            let showLaunchArrow = (tileH >= 48 && tileW >= 74)
+            let horizPad: CGFloat = tileW >= 100 ? 13 : (tileW >= 68 ? 9 : 5)
+            let vertPad: CGFloat = tileH >= 58 ? 11 : (tileH >= 42 ? 8 : 5)
+            let nameTargetH: CGFloat = {
+                if folder.gridLayout == .grid1x1 {
+                    return min(26, tileH * 0.24)
+                }
+                if tileH >= 64 {
+                    return 16.5
+                }
+                if tileH >= 46 {
+                    return 14.5
+                }
+                return max(10.5, tileH * 0.36)
+            }()
+
+            VStack(alignment: .leading, spacing: headerGap) {
+                if showHeader {
+                    folderHeaderView(fTheme: fTheme, themeColor: themeColor, useDotStyle: true)
+                }
+
+                VStack(spacing: rowGap) {
+                    ForEach(0..<rows, id: \.self) { r in
+                        HStack(spacing: colGap) {
+                            ForEach(0..<cols, id: \.self) { c in
+                                let idx = r * cols + c
+                                if idx < items.count {
+                                    let app = items[idx]
+                                    let appTint = Color(kiwiHex: app.tintHex)
+                                    let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
+                                        ? appTint
+                                        : themeColor
+                                    let tileFill: Color = {
+                                        switch fTheme.style {
+                                        case .liquidGlass:
+                                            return Color.white.opacity(0.085)
+                                        case .frostedBlur:
+                                            return Color.white.opacity(0.115)
+                                        case .materialYou:
+                                            return fTheme.resolvedMD3Secondary.opacity(0.66)
+                                        case .dotMatrixPure:
+                                            return Color.white.opacity(0.055)
+                                        }
+                                    }()
+                                    let tileStroke: Color = {
+                                        switch fTheme.style {
+                                        case .liquidGlass: return Color.white.opacity(0.16)
+                                        case .frostedBlur: return Color.white.opacity(0.20)
+                                        case .materialYou: return glyphColor.opacity(0.28)
+                                        case .dotMatrixPure: return Color.white.opacity(0.14)
+                                        }
+                                    }()
+
+                                    Link(destination: fitContainer ? app.widgetRelayLaunchURL : app.launchURL) {
+                                        Group {
+                                            if showLaunchArrow {
+                                                VStack(alignment: .leading, spacing: 0) {
+                                                    #if canImport(UIKit)
+                                                    KIWIDotMatrixLaunchArrowView(
+                                                        side: min(15.5, max(11.5, tileH * 0.23)),
+                                                        color: glyphColor.opacity(0.92),
+                                                        glowIntensity: fTheme.resolvedGlowMultiplier * 0.72
+                                                    )
+                                                    #else
+                                                    Image(systemName: "arrow.up.right")
+                                                        .font(.system(size: 13, weight: .bold))
+                                                        .foregroundStyle(glyphColor)
+                                                    #endif
+
+                                                    Spacer(minLength: 4)
+
+                                                    #if canImport(UIKit)
+                                                    KIWIDotMatrixAppNameView(
+                                                        app.name,
+                                                        targetHeight: nameTargetH,
+                                                        maxWidth: max(24, tileW - horizPad * 2),
+                                                        color: glyphColor,
+                                                        glowColor: fTheme.resolvedDotGlowColor,
+                                                        glowIntensity: fTheme.resolvedGlowMultiplier
+                                                    )
+                                                    #else
+                                                    Text(app.name)
+                                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                                        .foregroundStyle(glyphColor)
+                                                        .lineLimit(1)
+                                                    #endif
+                                                }
+                                                .padding(.horizontal, horizPad)
+                                                .padding(.vertical, vertPad)
+                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                            } else {
+                                                ZStack {
+                                                    #if canImport(UIKit)
+                                                    KIWIDotMatrixAppNameView(
+                                                        app.name,
+                                                        targetHeight: nameTargetH,
+                                                        maxWidth: max(20, tileW - horizPad * 2),
+                                                        color: glyphColor,
+                                                        glowColor: fTheme.resolvedDotGlowColor,
+                                                        glowIntensity: fTheme.resolvedGlowMultiplier
+                                                    )
+                                                    #else
+                                                    Text(app.name)
+                                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                                        .foregroundStyle(glyphColor)
+                                                        .lineLimit(1)
+                                                    #endif
+                                                }
+                                                .padding(.horizontal, horizPad)
+                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                                            }
+                                        }
+                                        .frame(width: tileW, height: tileH)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+                                                .fill(tileFill)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+                                                        .strokeBorder(tileStroke, lineWidth: 0.75)
+                                                )
+                                        )
+                                        .contentShape(RoundedRectangle(cornerRadius: tileRadius, style: .continuous))
+                                    }
+                                } else {
+                                    RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
+                                        .fill(Color.white.opacity(0.035))
+                                        .frame(width: tileW, height: tileH)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
     }
 
@@ -3323,6 +3485,621 @@ private struct DotMatrixFolderSymbolGlyph: View {
                 ".#....#....",
                 ".##..##....",
                 "..####.....",
+                "..........."
+            ]
+        } else if n.contains("芒果") || n.contains("imgotv") || n.contains("mango") {
+            // Iconic Mango TV rounded ribbon "M" / Mango leaf silhouette
+            return [
+                "......###..",
+                ".....##....",
+                "...#####...",
+                "..#######..",
+                ".####+####.",
+                ".###+#+###.",
+                ".###...###.",
+                "..#######..",
+                "...#####...",
+                "....###....",
+                "..........."
+            ]
+        } else if n.contains("netflix") || n.contains("nflx") {
+            // Iconic Netflix ribbon "N"
+            return [
+                ".##.....##.",
+                ".###....##.",
+                ".####...##.",
+                ".##.##..##.",
+                ".##..##.##.",
+                ".##...####.",
+                ".##....###.",
+                ".##.....##.",
+                ".##.....##.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("instagram") || n == "ins" {
+            // Iconic Instagram rounded camera frame + lens ring + top-right dot
+            return [
+                "..#######..",
+                ".#.......#.",
+                "#.......#.#",
+                "#...###...#",
+                "#..#...#..#",
+                "#..#...#..#",
+                "#...###...#",
+                "#.........#",
+                ".#.......#.",
+                "..#######..",
+                "..........."
+            ]
+        } else if n.contains("moonlight") || n.contains("steam") || s.contains("gamecontroller") {
+            // Crisp Game Streaming / Controller silhouette
+            return [
+                "...........",
+                "..#######..",
+                ".#########.",
+                "##.#...#.##",
+                "#.###.#.#.#",
+                "##.#...#.##",
+                "###########",
+                "###.....###",
+                ".##.....##.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("腾讯视频") || n.contains("txvideo") {
+            // Iconic Tencent Video overlapping play triangles
+            return [
+                "..##.......",
+                "..####.....",
+                "..##+##....",
+                "..##..##...",
+                "..##...##..",
+                "..##....##.",
+                "..##...##..",
+                "..##..##...",
+                "..##+##....",
+                "..####.....",
+                "..##......."
+            ]
+        } else if n.contains("爱奇艺") || n.contains("iqiyi") {
+            // Iconic iQIYI rounded "Q" with center play triangle
+            return [
+                "..#######..",
+                ".##.....##.",
+                "##..##...##",
+                "##..###..##",
+                "##..####.##",
+                "##..###..##",
+                "##..##...##",
+                ".##.....##.",
+                "..#######..",
+                "........##.",
+                "..........."
+            ]
+        } else if n.contains("优酷") || n.contains("youku") || n.contains("movo") {
+            // Crisp Cinema Play Circle emblem
+            return [
+                "...#####...",
+                ".##.....##.",
+                "##..#....##",
+                "#...###...#",
+                "#...####..#",
+                "#...###...#",
+                "##..#....##",
+                ".##.....##.",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("快手") || n.contains("kwai") {
+            // Iconic Kuaishou twin-reel cine camera
+            return [
+                ".###..###..",
+                ".#.#..#.#..",
+                ".###..###..",
+                ".#######...",
+                ".#######.#.",
+                ".########..",
+                ".#######.#.",
+                ".#######...",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("qq音乐") || n.contains("qqmusic") {
+            // Iconic QQ Music circled eighth-note
+            return [
+                "...#####...",
+                ".##..###.##",
+                "##...#..###",
+                "#....#....#",
+                "#...##....#",
+                "#..###....#",
+                "##..##...##",
+                ".##.....##.",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("网易云") || n.contains("cloudmusic") {
+            // Iconic NetEase Cloud Music vinyl swirl
+            return [
+                ".....###...",
+                "....#...#..",
+                "..###.#....",
+                ".#..#.#..#.",
+                "#..#..#...#",
+                "#..#.###..#",
+                "#..#...#..#",
+                ".#..###..#.",
+                "..#######..",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("酷狗") || n.contains("kugou") {
+            // Iconic KuGou bold "K" inside sound badge
+            return [
+                "..#######..",
+                ".#.......#.",
+                "#..#...#..#",
+                "#..#..#...#",
+                "#..###....#",
+                "#..#..#...#",
+                "#..#...#..#",
+                ".#.......#.",
+                "..#######..",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("小宇宙") || n.contains("cosmos") || n.contains("播客") {
+            // Iconic Xiaoyuzhou ringed Saturn planet
+            return [
+                "........##.",
+                "...###.##..",
+                "..#####....",
+                ".######....",
+                "#######.#..",
+                "###.####...",
+                "..#####....",
+                ".##.###....",
+                "##.........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("喜马拉雅") || n.contains("iting") {
+            // Iconic Ximalaya mountain peak wave
+            return [
+                ".....#.....",
+                "....###....",
+                "....###....",
+                "..#.###.#..",
+                "..#######..",
+                ".#########.",
+                "###########",
+                "##..###..##",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n == "qq" || n.contains("腾讯qq") {
+            // Iconic QQ Penguin silhouette
+            return [
+                "....###....",
+                "...#####...",
+                "...#+#+#...",
+                "...#####...",
+                "..#######..",
+                ".###+++###.",
+                ".##+++++##.",
+                "..#######..",
+                "..##...##..",
+                ".###...###.",
+                "..........."
+            ]
+        } else if n.contains("微博") || n.contains("weibo") {
+            // Iconic Weibo eye + broadcast signal arcs
+            return [
+                ".......###.",
+                "......#..##",
+                "...###..#.#",
+                "..#####....",
+                ".##...##...",
+                "##..#..##..",
+                "##.###.##..",
+                ".##...##...",
+                "..#####....",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("知乎") || n.contains("zhihu") {
+            // Iconic Zhihu "?" / knowledge emblem
+            return [
+                "..#######..",
+                ".#.......#.",
+                "#...###...#",
+                "#..#...#..#",
+                "#.....##..#",
+                "#....##...#",
+                "#.........#",
+                "#....#....#",
+                ".#.......#.",
+                "..#######..",
+                "..........."
+            ]
+        } else if n.contains("豆瓣") || n.contains("douban") {
+            // Iconic Douban "豆" emblem
+            return [
+                ".#########.",
+                "...........",
+                "..#######..",
+                "..#.....#..",
+                "..#.....#..",
+                "..#######..",
+                "...#...#...",
+                "...#...#...",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("饿了么") || n.contains("eleme") {
+            // Iconic Ele.me stylized "e"
+            return [
+                "...#####...",
+                ".##.....##.",
+                "##.......##",
+                "##..#####.#",
+                "##.######..",
+                "##.........",
+                "##......##.",
+                ".##....##..",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("大众点评") || n.contains("dianping") {
+            // Iconic 5-point star badge
+            return [
+                ".....#.....",
+                "....###....",
+                "....###....",
+                ".#########.",
+                "..#######..",
+                "...#####...",
+                "..###.###..",
+                ".##.....##.",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("美团") || n.contains("meituan") {
+            // Iconic Meituan kangaroo ears & smile
+            return [
+                ".##.....##.",
+                ".###...###.",
+                ".#########.",
+                "#.........#",
+                "#..#...#..#",
+                "#.........#",
+                "#..#####..#",
+                ".#.......#.",
+                "..#######..",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("京东") || n.contains("jd") {
+            // Iconic JD Joy dog ears & nose
+            return [
+                ".##.....##.",
+                "####...####",
+                "###########",
+                ".#.......#.",
+                ".#.##.##.#.",
+                ".#...#...#.",
+                ".#..###..#.",
+                "..#######..",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("得物") || n.contains("dewu") {
+            // Iconic Dewu sneaker / crest
+            return [
+                "...........",
+                "..##.......",
+                "..###......",
+                "..####..##.",
+                "..########.",
+                ".##########",
+                "###########",
+                "###########",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("瑞幸") || n.contains("星巴克") || s.contains("cup.and.saucer") {
+            // Crisp Coffee Cup + steam silhouette
+            return [
+                "...#...#...",
+                "....#...#..",
+                "...........",
+                ".#######...",
+                ".#.....###.",
+                ".#.....#.#.",
+                ".#.....###.",
+                "..#####....",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("高德") || n.contains("百度地图") || n.contains("地图") {
+            // Crisp Navigation Paper-Dart Arrow
+            return [
+                ".....#.....",
+                "....###....",
+                "...#####...",
+                "...#####...",
+                "..#######..",
+                ".####.####.",
+                ".###...###.",
+                "##.......##",
+                "#.........#",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("滴滴") || n.contains("didi") {
+            // Iconic DiDi open "D" steering curve
+            return [
+                ".#######...",
+                ".########..",
+                ".##....###.",
+                ".##.....##.",
+                "........##.",
+                ".##.....##.",
+                ".##....###.",
+                ".########..",
+                ".#######...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("12306") || s.contains("tram") {
+            // Crisp High-Speed Bullet Train front
+            return [
+                "...#####...",
+                "..#######..",
+                ".##.....##.",
+                ".#..###..#.",
+                ".#########.",
+                ".#.#...#.#.",
+                ".#########.",
+                "..#.....#..",
+                ".##.....##.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("gemini") || n.contains("antigravity") {
+            // Iconic 4-point Gemini / Antigravity star
+            return [
+                ".....#.....",
+                ".....#.....",
+                "....###....",
+                "...#####...",
+                "..#######..",
+                "###########",
+                "..#######..",
+                "...#####...",
+                "....###....",
+                ".....#.....",
+                ".....#....."
+            ]
+        } else if n.contains("perplexity") {
+            // Iconic Perplexity geometric prism star
+            return [
+                ".#...#...#.",
+                "..#..#..#..",
+                ".#########.",
+                "..#..#..#..",
+                "#.#..#..#.#",
+                ".#########.",
+                "..#..#..#..",
+                ".#...#...#.",
+                ".....#.....",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("grok") {
+            // Iconic Grok slashed black-hole orbit ring
+            return [
+                "........##.",
+                "...#####...",
+                "..#....##..",
+                ".#....##.#.",
+                ".#...##..#.",
+                ".#..##...#.",
+                ".#.##....#.",
+                "..##....#..",
+                ".##.####...",
+                "##.........",
+                "..........."
+            ]
+        } else if n.contains("豆包") || n.contains("doubao") {
+            // Friendly AI orb face
+            return [
+                "...#####...",
+                ".#########.",
+                "##.......##",
+                "#..##.##..#",
+                "#..##.##..#",
+                "#.........#",
+                "#...###...#",
+                "##.......##",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("notion") {
+            // Iconic Notion "N" cube
+            return [
+                "..#######..",
+                ".#########.",
+                ".#.......#.",
+                ".#.##..#.#.",
+                ".#.###.#.#.",
+                ".#.#.###.#.",
+                ".#.#..##.#.",
+                ".#.......#.",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("obsidian") || s.contains("diamond") {
+            // Iconic Obsidian crystal gem
+            return [
+                ".....#.....",
+                "....###....",
+                "...#####...",
+                "..##+#+##..",
+                ".###+++###.",
+                ".##+++++##.",
+                "..#######..",
+                "...#####...",
+                "....###....",
+                ".....#.....",
+                "..........."
+            ]
+        } else if n.contains("wps") {
+            // Iconic WPS ribbon "W"
+            return [
+                "...........",
+                "#.........#",
+                "##.......##",
+                "##...#...##",
+                ".##.###.##.",
+                ".###.#.###.",
+                "..##...##..",
+                "..##...##..",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("网盘") || n.contains("云盘") || n.contains("icloud") {
+            // Crisp Cloud Drive icon
+            return [
+                "...........",
+                "....###....",
+                "..#######..",
+                ".#########.",
+                "###########",
+                "###########",
+                ".#########.",
+                "...........",
+                "....###....",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("chrome") {
+            // Iconic Chrome concentric tri-ring
+            return [
+                "...#####...",
+                ".##.....##.",
+                "##..###..##",
+                "#..#####..#",
+                "#..#####..#",
+                "#..#####..#",
+                "##..###..##",
+                ".##.....##.",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("safari") || n.contains("夸克") {
+            // Iconic Compass dial
+            return [
+                "...#####...",
+                ".##.....##.",
+                "##.....#.##",
+                "#....###..#",
+                "#...###...#",
+                "#..###....#",
+                "##.#.....##",
+                ".##.....##.",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("discord") {
+            // Iconic Discord Clyde visor
+            return [
+                "...........",
+                "..##...##..",
+                ".#########.",
+                "###########",
+                "##.##.##.##",
+                "##.##.##.##",
+                "###########",
+                ".##.###.##.",
+                "..#.....#..",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("reddit") {
+            // Iconic Reddit Snoo antenna head
+            return [
+                ".....###...",
+                ".....#..#..",
+                "...#####...",
+                ".#########.",
+                "##.##.##.##",
+                "###########",
+                "##..###..##",
+                ".#########.",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("whatsapp") {
+            // WhatsApp ring + receiver
+            return [
+                "...#####...",
+                ".##.....##.",
+                "##.##....##",
+                "#..##.....#",
+                "#...###...#",
+                "#.....##..#",
+                "##....##.##",
+                ".##.....##.",
+                ".#########.",
+                "##.........",
+                "..........."
+            ]
+        } else if n.contains("tailscale") {
+            // Iconic Tailscale 3×3 mesh dots
+            return [
+                "...........",
+                ".##..##.##.",
+                ".##..##.##.",
+                "...........",
+                ".##..##.##.",
+                ".##..##.##.",
+                "...........",
+                ".....##....",
+                ".....##....",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("1password") || n.contains("bitwarden") || s.contains("key") {
+            // Keyhole / Vault emblem
+            return [
+                "...#####...",
+                "..##...##..",
+                ".##..#..##.",
+                ".##.###.##.",
+                ".##.###.##.",
+                ".##..#..##.",
+                "..##.#.##..",
+                "...#####...",
+                "...........",
+                "...........",
                 "..........."
             ]
         } else if n.contains("哔哩") || n.contains("bilibili") || s.contains("play.tv") {
@@ -3934,11 +4711,15 @@ private struct DotMatrixFolderSymbolGlyph: View {
                 context.fill(softPath, with: .color(color.opacity(0.62)))
             }
             if !strongPath.isEmpty {
-                // Single drawLayer(.shadow) pass complying with AGENTS.md
-                context.drawLayer { glowCtx in
-                    glowCtx.addFilter(.shadow(color: color.opacity(min(0.70, 0.48 * glowIntensity)), radius: max(1.6, dotD * 1.15)))
-                    glowCtx.fill(strongPath, with: .color(color))
+                // Zero-offscreen-buffer stroke halo complying with AGENTS.md multi-Canvas shadow budget
+                if glowIntensity > 0.05 {
+                    context.stroke(
+                        strongPath,
+                        with: .color(color.opacity(min(0.42, 0.30 * glowIntensity))),
+                        lineWidth: max(1.1, dotD * 0.48)
+                    )
                 }
+                context.fill(strongPath, with: .color(color))
             }
         }
         .frame(width: side, height: side)

@@ -1554,6 +1554,442 @@ public enum KIWIWidgetBitmapRenderer {
         }
         return (img, totalSize, pad)
     }
+
+    public static func renderColumnSpectrumMatrix(
+        heights: [Int],
+        availWidth: CGFloat,
+        dotSize: CGFloat,
+        dotSpacing: CGFloat,
+        activeColor: Color,
+        accentColor: Color,
+        glowIntensity: Double,
+        inactiveOpacity: Double
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let rows = KIWIDesignTokens.matrixRows
+        let exactHeight = CGFloat(rows) * dotSize + CGFloat(rows - 1) * dotSpacing
+        let pitch = dotSize + dotSpacing
+        let bleedPad: CGFloat = glowIntensity > 0.02 ? max(6.0, dotSize * 1.9) : 0
+        let cols = max(4, Int((availWidth + dotSpacing) / pitch))
+        let totalSize = CGSize(
+            width: snapToPixel(availWidth + bleedPad * 2),
+            height: snapToPixel(exactHeight + bleedPad * 2)
+        )
+
+        let activeCG = resolvedCGColor(activeColor)
+        let accentCG = resolvedCGColor(accentColor)
+        let safeHeights = heights.isEmpty ? [3, 5, 4, 6, 3, 5] : heights
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            let dimPath = CGMutablePath()
+            let bodyPath = CGMutablePath()
+            let peakPath = CGMutablePath()
+
+            for c in 0..<cols {
+                let rawH = safeHeights[c % safeHeights.count]
+                let litCount = min(rows, max(0, rawH))
+                for r in 0..<rows {
+                    let fromBottom = (rows - 1) - r
+                    let rect = CGRect(
+                        x: bleedPad + CGFloat(c) * pitch,
+                        y: bleedPad + CGFloat(r) * pitch,
+                        width: dotSize,
+                        height: dotSize
+                    )
+                    if litCount > 0 && fromBottom == litCount - 1 {
+                        peakPath.addEllipse(in: rect)
+                    } else if fromBottom < litCount {
+                        bodyPath.addEllipse(in: rect)
+                    } else if inactiveOpacity > 0.005 {
+                        dimPath.addEllipse(in: rect)
+                    }
+                }
+            }
+
+            if !dimPath.isEmpty {
+                cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(inactiveOpacity)).cgColor)
+                cg.addPath(dimPath)
+                cg.fillPath()
+            }
+            if !bodyPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: bodyPath,
+                    activeColor: activeCG,
+                    glowColor: accentCG,
+                    glowIntensity: glowIntensity * 0.85,
+                    dotSize: dotSize
+                )
+            }
+            if !peakPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: peakPath,
+                    activeColor: accentCG,
+                    glowColor: accentCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotSize
+                )
+            }
+        }
+        return (img, totalSize, bleedPad)
+    }
+
+    public static func renderDualReelCassette(
+        width: CGFloat,
+        height: CGFloat,
+        progress: Double,
+        reelPhaseRadians: Double,
+        isPlaying: Bool,
+        primaryColor: Color,
+        accentColor: Color,
+        glowIntensity: Double
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let pad: CGFloat = 6
+        let coreW = max(64, width)
+        let coreH = max(32, height)
+        let totalSize = CGSize(width: snapToPixel(coreW + pad * 2), height: snapToPixel(coreH + pad * 2))
+        let primaryCG = resolvedCGColor(primaryColor)
+        let accentCG = resolvedCGColor(accentColor)
+        let clampedProg = min(max(progress, 0.0), 1.0)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+
+            let windowRect = CGRect(x: pad, y: pad, width: coreW, height: coreH)
+            let windowPath = UIBezierPath(roundedRect: windowRect, cornerRadius: min(14, coreH * 0.36))
+            cg.setFillColor(UIColor(white: 1.0, alpha: 0.045).cgColor)
+            cg.addPath(windowPath.cgPath)
+            cg.fillPath()
+            cg.setStrokeColor(UIColor(white: 1.0, alpha: 0.20).cgColor)
+            cg.setLineWidth(1.0)
+            cg.addPath(windowPath.cgPath)
+            cg.strokePath()
+
+            let reelRadius = min(coreH * 0.39, coreW * 0.19)
+            let hubRadius = max(4.0, reelRadius * 0.44)
+            let leftCenter = CGPoint(x: pad + reelRadius + 7, y: pad + coreH * 0.5)
+            let rightCenter = CGPoint(x: pad + coreW - reelRadius - 7, y: pad + coreH * 0.5)
+
+            let leftPackR = hubRadius + (reelRadius - hubRadius) * CGFloat(0.95 - 0.55 * clampedProg)
+            let rightPackR = hubRadius + (reelRadius - hubRadius) * CGFloat(0.40 + 0.55 * clampedProg)
+
+            for (center, packR) in [(leftCenter, leftPackR), (rightCenter, rightPackR)] {
+                // Tape pack ring
+                cg.setStrokeColor(primaryCG.copy(alpha: 0.22) ?? primaryCG)
+                cg.setLineWidth(max(1.5, packR - hubRadius))
+                let midR = (packR + hubRadius) * 0.5
+                cg.addEllipse(in: CGRect(x: center.x - midR, y: center.y - midR, width: midR * 2, height: midR * 2))
+                cg.strokePath()
+
+                // Outer precision dot ring (12 Braun/TE index dots)
+                let ringDots = CGMutablePath()
+                let dotD: CGFloat = 2.1
+                for i in 0..<12 {
+                    let ang = reelPhaseRadians + Double(i) * (.pi * 2.0 / 12.0)
+                    let px = center.x + CGFloat(cos(ang)) * reelRadius - dotD * 0.5
+                    let py = center.y + CGFloat(sin(ang)) * reelRadius - dotD * 0.5
+                    ringDots.addEllipse(in: CGRect(x: px, y: py, width: dotD, height: dotD))
+                }
+                drawPhosphorPath(
+                    in: cg,
+                    path: ringDots,
+                    activeColor: isPlaying ? accentCG : primaryCG,
+                    glowColor: accentCG,
+                    glowIntensity: isPlaying ? glowIntensity : glowIntensity * 0.35,
+                    dotSize: dotD
+                )
+
+                // Inner mechanical hub + 3 radial spokes
+                cg.setStrokeColor(primaryCG.copy(alpha: 0.86) ?? primaryCG)
+                cg.setLineWidth(1.3)
+                cg.addEllipse(in: CGRect(x: center.x - hubRadius, y: center.y - hubRadius, width: hubRadius * 2, height: hubRadius * 2))
+                cg.strokePath()
+
+                for s in 0..<3 {
+                    let sAng = reelPhaseRadians + Double(s) * (.pi * 2.0 / 3.0)
+                    cg.move(to: CGPoint(x: center.x + CGFloat(cos(sAng)) * 2.0, y: center.y + CGFloat(sin(sAng)) * 2.0))
+                    cg.addLine(to: CGPoint(x: center.x + CGFloat(cos(sAng)) * hubRadius, y: center.y + CGFloat(sin(sAng)) * hubRadius))
+                    cg.strokePath()
+                }
+            }
+
+            // Center magnetic tape transport dot bridge
+            let bridgeLeft = leftCenter.x + reelRadius + 5
+            let bridgeRight = rightCenter.x - reelRadius - 5
+            if bridgeRight - bridgeLeft >= 10 {
+                let dotD: CGFloat = 2.5
+                let step: CGFloat = 4.5
+                let cols = max(2, Int((bridgeRight - bridgeLeft) / step))
+                let litCols = max(1, Int((Double(cols) * clampedProg).rounded()))
+                let litDots = CGMutablePath()
+                let dimDots = CGMutablePath()
+                for c in 0..<cols {
+                    let x = bridgeLeft + CGFloat(c) * step
+                    for r in [-1, 0, 1] {
+                        let y = pad + coreH * 0.5 + CGFloat(r) * 4.4 - dotD * 0.5
+                        let rect = CGRect(x: x, y: y, width: dotD, height: dotD)
+                        if c < litCols {
+                            litDots.addEllipse(in: rect)
+                        } else {
+                            dimDots.addEllipse(in: rect)
+                        }
+                    }
+                }
+                if !dimDots.isEmpty {
+                    cg.setFillColor(UIColor(white: 1.0, alpha: 0.14).cgColor)
+                    cg.addPath(dimDots)
+                    cg.fillPath()
+                }
+                if !litDots.isEmpty {
+                    drawPhosphorPath(
+                        in: cg,
+                        path: litDots,
+                        activeColor: accentCG,
+                        glowColor: accentCG,
+                        glowIntensity: glowIntensity,
+                        dotSize: dotD
+                    )
+                }
+            }
+        }
+        return (img, totalSize, pad)
+    }
+
+    private static let dotTextGridCache: NSCache<NSString, NSArray> = {
+        let c = NSCache<NSString, NSArray>()
+        c.countLimit = 256
+        return c
+    }()
+
+    /// Rasterizes ANY Unicode/Chinese/Mixed string into a crisp `gridRows`-tall binary dot matrix
+    /// (13 rows by default for razor-sharp 1-bead CJK stroke separation), cached for 120fps scrolling.
+    private static func rasterizeTextToDotGrid(_ text: String, gridRows: Int = 13) -> (cols: Int, bits: [UInt8]) {
+        let cacheKey = "\(text)#\(gridRows)" as NSString
+        if let cached = dotTextGridCache.object(forKey: cacheKey),
+           cached.count == 2,
+           let colsNum = cached[0] as? NSNumber,
+           let data = cached[1] as? Data {
+            return (colsNum.intValue, [UInt8](data))
+        }
+
+        let fontSize = CGFloat(gridRows) - 1.35
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .regular)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: UIColor.white
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let bounds = attrStr.boundingRect(
+            with: CGSize(width: 480, height: CGFloat(gridRows) * 2.0),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        let rawCols = max(6, min(160, Int(ceil(bounds.width)) + 2))
+        var gray = [UInt8](repeating: 0, count: rawCols * gridRows)
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        guard let ctx = CGContext(
+            data: &gray,
+            width: rawCols,
+            height: gridRows,
+            bitsPerComponent: 8,
+            bytesPerRow: rawCols,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else {
+            return (rawCols, gray)
+        }
+
+        ctx.setFillColor(gray: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: rawCols, height: gridRows))
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+
+        // Flip to UIKit top-left coordinates to draw NSAttributedString cleanly
+        UIGraphicsPushContext(ctx)
+        ctx.translateBy(x: 0, y: CGFloat(gridRows))
+        ctx.scaleBy(x: 1, y: -1)
+        let drawY = (CGFloat(gridRows) - bounds.height) * 0.5 - bounds.minY
+        let drawX = 1.0 - bounds.minX
+        attrStr.draw(at: CGPoint(x: drawX, y: drawY))
+        UIGraphicsPopContext()
+
+        // Trim empty left/right columns and binarize with adaptive threshold so CJK strokes stay crisp 1-bead wide
+        var minC = rawCols
+        var maxC = -1
+        for r in 0..<gridRows {
+            for c in 0..<rawCols {
+                if gray[r * rawCols + c] >= 88 {
+                    if c < minC { minC = c }
+                    if c > maxC { maxC = c }
+                }
+            }
+        }
+        guard maxC >= minC else {
+            return (1, [0])
+        }
+
+        let trimmedCols = max(1, maxC - minC + 1)
+        var bits = [UInt8](repeating: 0, count: trimmedCols * gridRows)
+        for r in 0..<gridRows {
+            for c in 0..<trimmedCols {
+                let v = gray[r * rawCols + (minC + c)]
+                if v >= 132 {
+                    bits[r * trimmedCols + c] = 2 // Strong core bead
+                } else if v >= 84 {
+                    bits[r * trimmedCols + c] = 1 // Subtle secondary bead for diagonal/curved strokes
+                }
+            }
+        }
+
+        let packed: NSArray = [NSNumber(value: trimmedCols), Data(bits)]
+        dotTextGridCache.setObject(packed, forKey: cacheKey)
+        return (trimmedCols, bits)
+    }
+
+    /// Renders ANY Chinese, English, or mixed app name into a crisp `@3x` Retina phosphor dot-matrix bitmap
+    /// fitted strictly within `maxWidth × targetHeight` (1:1 Clear/Tinted safe!).
+    public static func renderDotMatrixAppName(
+        _ text: String,
+        targetHeight: CGFloat,
+        maxWidth: CGFloat,
+        color: Color,
+        glowColor: Color,
+        glowIntensity: Double
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeText = trimmed.isEmpty ? "APP" : trimmed
+        let isPureASCII = safeText.unicodeScalars.allSatisfy { $0.isASCII }
+
+        if isPureASCII {
+            // Crisp 5×7 LED matrix for pure English / ASCII names (e.g., Netflix, YouTube, TikTok, Moonlight)
+            let chars = Array(safeText)
+            let baseDot = max(1.3, min(2.4, targetHeight / 9.2))
+            let baseGap = max(0.45, baseDot * 0.34)
+            let rawCharGap = baseDot * 1.15
+            let rawW: CGFloat = chars.enumerated().reduce(0) { acc, item in
+                let cols = CGFloat(columns(for: item.element))
+                let w = cols * baseDot + max(0, cols - 1) * baseGap
+                return acc + w + (item.offset < chars.count - 1 ? rawCharGap : 0)
+            }
+            let fitScale = rawW > max(8, maxWidth) ? max(0.42, maxWidth / rawW) : 1.0
+            let dot = max(1.0, baseDot * fitScale)
+            let gap = max(0.32, baseGap * fitScale)
+            return renderDotMatrixText(
+                safeText,
+                dotSize: dot,
+                dotSpacing: gap,
+                activeColor: color,
+                accentPunctuationColor: nil,
+                glowColor: glowColor,
+                glowIntensity: glowIntensity,
+                inactiveOpacity: 0.0,
+                glow: glowIntensity > 0.04
+            )
+        }
+
+        // Crisp 13-row LED matrix for Chinese & Mixed CJK+ASCII names (e.g., 芒果 TV, 哔哩哔哩, Movo 视频)
+        let rows = 13
+        let (cols, bits) = rasterizeTextToDotGrid(safeText, gridRows: rows)
+        let idealPitchH = max(1.15, targetHeight / CGFloat(rows))
+        let idealPitchW = max(0.95, max(12, maxWidth) / CGFloat(max(1, cols)))
+        let pitch = min(idealPitchH, idealPitchW)
+        let dotD = max(0.85, pitch * 0.78)
+        let coreW = max(4, CGFloat(cols) * pitch)
+        let coreH = max(4, CGFloat(rows) * pitch)
+        let pad: CGFloat = glowIntensity > 0.04 ? max(3.5, dotD * 2.1) : 1.5
+        let totalSize = CGSize(
+            width: snapToPixel(coreW + pad * 2),
+            height: snapToPixel(coreH + pad * 2)
+        )
+
+        let activeCG = resolvedCGColor(color)
+        let softCG = activeCG.copy(alpha: 0.52) ?? activeCG
+        let glowCG = resolvedCGColor(glowColor)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+
+            let strongPath = CGMutablePath()
+            let softPath = CGMutablePath()
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let level = bits[r * cols + c]
+                    guard level > 0 else { continue }
+                    let rect = CGRect(
+                        x: pad + CGFloat(c) * pitch,
+                        y: pad + CGFloat(r) * pitch,
+                        width: dotD,
+                        height: dotD
+                    )
+                    if level >= 2 {
+                        strongPath.addEllipse(in: rect)
+                    } else {
+                        softPath.addEllipse(in: rect)
+                    }
+                }
+            }
+
+            if !softPath.isEmpty {
+                cg.setFillColor(softCG)
+                cg.addPath(softPath)
+                cg.fillPath()
+            }
+            if !strongPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: strongPath,
+                    activeColor: activeCG,
+                    glowColor: glowCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotD
+                )
+            }
+        }
+        return (img, totalSize, pad)
+    }
+
+    /// Renders a crisp 7×7 LED dot-matrix `↗` launch arrow for Shortcuts-style text-only tiles.
+    public static func renderDotMatrixLaunchArrow(
+        side: CGFloat,
+        color: Color,
+        glowIntensity: Double
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let pattern: [String] = [
+            "..#####",
+            ".....##",
+            "....#.#",
+            "...#..#",
+            "..#...#",
+            ".#.....",
+            "#......"
+        ]
+        let g = 7
+        var weights = [Float](repeating: 0, count: g * g)
+        for r in 0..<g {
+            let chars = Array(pattern[r])
+            for c in 0..<g where chars[c] == "#" {
+                weights[r * g + c] = 1.0
+            }
+        }
+        return renderSquareDotMatrix(
+            weights: weights,
+            grid: g,
+            side: max(10, side),
+            color: color,
+            glowIntensity: glowIntensity,
+            showDimBackdrop: false
+        )
+    }
 }
 
 // MARK: - Hand-Crafted 13x13 Chinese + 5x7 ASCII Vector LED Page Title (Unified Phosphor Glow)
@@ -2144,6 +2580,86 @@ public struct KIWIWidgetTintedText: View {
         } else {
             base
         }
+    }
+}
+
+// MARK: - Universal Dot-Matrix App Name View (Crisp 5×7 ASCII & 13-Row CJK LED Matrix · Clear/Tinted Safe!)
+
+public struct KIWIDotMatrixAppNameView: View {
+    public var text: String
+    public var targetHeight: CGFloat
+    public var maxWidth: CGFloat
+    public var color: Color
+    public var glowColor: Color
+    public var glowIntensity: Double
+
+    public init(
+        _ text: String,
+        targetHeight: CGFloat = 15,
+        maxWidth: CGFloat = 120,
+        color: Color = .white,
+        glowColor: Color? = nil,
+        glowIntensity: Double = 0.72
+    ) {
+        self.text = text
+        self.targetHeight = max(10, targetHeight)
+        self.maxWidth = max(20, maxWidth)
+        self.color = color
+        self.glowColor = glowColor ?? color
+        self.glowIntensity = glowIntensity
+    }
+
+    public var body: some View {
+        let rendered = KIWIWidgetBitmapRenderer.renderDotMatrixAppName(
+            text,
+            targetHeight: targetHeight,
+            maxWidth: maxWidth,
+            color: color,
+            glowColor: glowColor,
+            glowIntensity: glowIntensity
+        )
+        #if KIWI_WIDGET_EXTENSION
+        Image(uiImage: rendered.image)
+            .widgetAccentedRenderingMode(.fullColor)
+            .frame(width: rendered.size.width, height: rendered.size.height)
+            .padding(-rendered.pad)
+            .accessibilityLabel(text)
+        #else
+        Image(uiImage: rendered.image)
+            .frame(width: rendered.size.width, height: rendered.size.height)
+            .padding(-rendered.pad)
+            .accessibilityLabel(text)
+        #endif
+    }
+}
+
+public struct KIWIDotMatrixLaunchArrowView: View {
+    public var side: CGFloat
+    public var color: Color
+    public var glowIntensity: Double
+
+    public init(side: CGFloat = 14, color: Color = .white, glowIntensity: Double = 0.65) {
+        self.side = max(10, side)
+        self.color = color
+        self.glowIntensity = glowIntensity
+    }
+
+    public var body: some View {
+        let rendered = KIWIWidgetBitmapRenderer.renderDotMatrixLaunchArrow(
+            side: side,
+            color: color,
+            glowIntensity: glowIntensity
+        )
+        #if KIWI_WIDGET_EXTENSION
+        Image(uiImage: rendered.image)
+            .widgetAccentedRenderingMode(.fullColor)
+            .frame(width: rendered.size.width, height: rendered.size.height)
+            .padding(-rendered.pad)
+        #else
+        Image(uiImage: rendered.image)
+            .frame(width: rendered.size.width, height: rendered.size.height)
+            .padding(-rendered.pad)
+        #endif
     }
 }
 #endif
