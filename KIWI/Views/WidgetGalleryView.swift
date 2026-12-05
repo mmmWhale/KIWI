@@ -11,12 +11,13 @@ import WidgetKit
 struct WidgetGalleryView: View {
     @EnvironmentObject private var store: KIWIStore
     @Environment(\.openURL) private var openURL
+    @Environment(\.kiwiContentSize) private var envContentSize
     @Binding var wallpaperIndex: Int
     @Binding var selectedTab: KIWITab
     var formFactor: ResolvedDuoFormFactor = .foldedOuter
 
     // Local fast-animating stage state (decoupled from TabView & disk I/O for instant 120fps response)
-    @State private var localPosture: iPhoneDuoPosture = KIWIStore.shared.theme.duoPosture
+    @State private var localPosture: iPhoneDuoPosture = .auto
     @State private var didSyncInitialPosture: Bool = false
     @State private var hasSettledInitialLayout: Bool = false
     @State private var lastObservedForm: ResolvedDuoFormFactor? = nil
@@ -35,9 +36,10 @@ struct WidgetGalleryView: View {
     @State private var isSyncingNow: Bool = false
     @State private var statusBannerMessage: String? = nil
     @State private var statusBannerTask: Task<Void, Never>? = nil
-    @State private var stageContentLeadingX: CGFloat = 0
-    @State private var toolbarLeadingAnchorX: CGFloat = 0
-    @State private var isUnfoldedWideLayout: Bool = false
+
+    private var effectivePosture: iPhoneDuoPosture {
+        didSyncInitialPosture ? localPosture : store.theme.duoPosture
+    }
 
     private struct DuoStageMetrics {
         let availW: CGFloat
@@ -110,7 +112,7 @@ struct WidgetGalleryView: View {
     }
 
     private func resolvedFormFactor(for viewportSize: CGSize) -> ResolvedDuoFormFactor {
-        switch localPosture {
+        switch effectivePosture {
         case .foldedOuter:
             return .foldedOuter
         case .unfoldedInner:
@@ -128,10 +130,38 @@ struct WidgetGalleryView: View {
         }
     }
 
+    private func computeTitleLeadingDelta(
+        viewportWidth: CGFloat,
+        alignedStripWidth: CGFloat,
+        isUnfoldedWide: Bool
+    ) -> CGFloat {
+        guard isUnfoldedWide, viewportWidth > 1 else { return 0 }
+        let stripLeadingX = max(16, (viewportWidth - alignedStripWidth) * 0.5)
+        // UINavigationBar leading margin (~20pt on regular horizontalSizeClass) + KIWIDotMatrixTitle visual 'K' inset (6.5pt)
+        let navBarVisualLeadingX: CGFloat = 26.5
+        return stripLeadingX - navBarVisualLeadingX
+    }
+
+    /// Pure read-only leading delta derived from parent `kiwiContentSize` (ZERO `@State` feedback loop into `ToolbarItem`!)
+    private var derivedUnfoldedTitleLeadingDelta: CGFloat {
+        let size = envContentSize
+        guard size.width >= 560 else { return 0 }
+        let currentForm = resolvedFormFactor(for: size)
+        guard currentForm == .unfoldedBook else { return 0 }
+        let stageH = max(280, size.height - 46)
+        let metrics = computeStageMetrics(stageSize: CGSize(width: size.width, height: stageH), currentForm: currentForm)
+        let maxStripW = max(240, size.width - 32)
+        let alignedStripWidth: CGFloat = metrics.shouldPan1to1 ? maxStripW : min(maxStripW, metrics.modelWidth)
+        return computeTitleLeadingDelta(
+            viewportWidth: size.width,
+            alignedStripWidth: alignedStripWidth,
+            isUnfoldedWide: true
+        )
+    }
+
     var body: some View {
         GeometryReader { viewport in
             let currentForm = resolvedFormFactor(for: viewport.size)
-            let isUnfoldedWide = (viewport.size.width >= 560 && currentForm == .unfoldedBook)
             let stageHeight = max(280, viewport.size.height - 46)
             let stageSize = CGSize(width: viewport.size.width, height: stageHeight)
             let metrics = computeStageMetrics(stageSize: stageSize, currentForm: currentForm)
@@ -147,13 +177,6 @@ struct WidgetGalleryView: View {
                     stripWidth: alignedStripWidth
                 )
                 .frame(width: alignedStripWidth, height: 30)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .global).minX
-                } action: { newMinX in
-                    if newMinX > 0 && abs(stageContentLeadingX - newMinX) > 0.5 {
-                        stageContentLeadingX = newMinX
-                    }
-                }
                 .animation(
                     hasSettledInitialLayout ? .spring(response: 0.52, dampingFraction: 0.84) : nil,
                     value: alignedStripWidth
@@ -197,7 +220,6 @@ struct WidgetGalleryView: View {
                     localPosture = store.theme.duoPosture
                     didSyncInitialPosture = true
                 }
-                isUnfoldedWideLayout = (viewport.size.width >= 560 && resolvedFormFactor(for: viewport.size) == .unfoldedBook)
                 if viewport.size.width > 1 {
                     lastObservedForm = resolvedFormFactor(for: viewport.size)
                     lastViewportWidth = viewport.size.width
@@ -205,9 +227,6 @@ struct WidgetGalleryView: View {
                         hasSettledInitialLayout = true
                     }
                 }
-            }
-            .onChange(of: isUnfoldedWide) { _, newValue in
-                isUnfoldedWideLayout = newValue
             }
             .onChange(of: viewport.size.width) { _, newWidth in
                 guard newWidth > 1 else { return }
@@ -235,25 +254,15 @@ struct WidgetGalleryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 let visualKInset: CGFloat = 6.5
-                let canAlign = isUnfoldedWideLayout && toolbarLeadingAnchorX > 0 && stageContentLeadingX > 0
-                let rawDelta: CGFloat = canAlign
-                    ? (stageContentLeadingX - (toolbarLeadingAnchorX + visualKInset))
-                    : 0
-                let positivePad: CGFloat = min(max(0, rawDelta), 220)
-                let negativeShift: CGFloat = max(-visualKInset, min(0, rawDelta))
+                let delta = derivedUnfoldedTitleLeadingDelta
+                let positivePad: CGFloat = min(max(0, delta), 220)
+                let negativeShift: CGFloat = max(-visualKInset, min(0, delta))
 
                 HStack(spacing: 0) {
                     KIWIDotMatrixTitle("KIWI", theme: store.theme)
                         .offset(x: negativeShift)
                 }
                 .padding(.leading, positivePad)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .global).minX
-                } action: { newMinX in
-                    if newMinX > 0 && abs(toolbarLeadingAnchorX - newMinX) > 0.5 {
-                        toolbarLeadingAnchorX = newMinX
-                    }
-                }
             }
             .kiwiNoGlassPill()
 
@@ -398,6 +407,7 @@ struct WidgetGalleryView: View {
 
         withAnimation(.spring(response: 0.62, dampingFraction: 0.80)) {
             showLockScreenInsideDuo = false
+            didSyncInitialPosture = true
             localPosture = newPosture
         }
         if oldForm == nextForm && showLockScreenInsideDuo {
@@ -461,7 +471,7 @@ struct WidgetGalleryView: View {
     ) -> some View {
         HStack(spacing: 6) {
             ForEach(iPhoneDuoPosture.allCases) { pos in
-                let active = (!showLockScreenInsideDuo && localPosture == pos)
+                let active = (!showLockScreenInsideDuo && effectivePosture == pos)
                 Button {
                     switchPostureSmoothly(to: pos, viewportSize: viewportSize)
                 } label: {
@@ -938,7 +948,7 @@ struct WidgetGalleryView: View {
                 .padding(.trailing, 20)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 9)
+            .padding(.top, 7.5)
             .padding(.bottom, 6)
 
             ScrollView(.vertical, showsIndicators: false) {
@@ -950,6 +960,8 @@ struct WidgetGalleryView: View {
                     canonicalLargeFolderCard(cardWidth: 312, height: 298)
                     canonicalUtilityPairRow(smallSize: 150, spacing: 12)
                     canonicalCountdownCalendarRow(smallSize: 150, spacing: 12)
+                    canonicalCircularClockAndDayCalendarRow(smallSize: 150, spacing: 12)
+                    canonicalMonthCalendarAndTodoRow(smallSize: 150, spacing: 12)
 
                     Button {
                         toggleLockScreenSmoothly()
@@ -1004,6 +1016,7 @@ struct WidgetGalleryView: View {
                         canonicalWorkTimerCard(cardWidth: 308, height: 138)
                         canonicalDotTextAndBatteryRow(smallSize: 148, spacing: 12)
                         canonicalCountdownCalendarRow(smallSize: 148, spacing: 12)
+                        canonicalMonthCalendarAndTodoRow(smallSize: 148, spacing: 12)
                     }
                     .padding(.leading, 16)
                     .padding(.trailing, 8)
@@ -1041,6 +1054,7 @@ struct WidgetGalleryView: View {
                             canonicalClockPairRow(smallSize: 148, spacing: 12)
                             canonicalLargeFolderCard(cardWidth: 308, height: 294)
                             canonicalUtilityPairRow(smallSize: 148, spacing: 12)
+                            canonicalCircularClockAndDayCalendarRow(smallSize: 148, spacing: 12)
                         }
                         .padding(.leading, 8)
                         .padding(.trailing, 10)
@@ -1129,85 +1143,88 @@ struct WidgetGalleryView: View {
             }
             .padding(.top, 22)
 
-            Spacer()
+            // Equal flexible spacers above & below position the 4 transparent tab icons
+            // at the exact vertical midpoint between the battery badge and screen bottom.
+            Spacer(minLength: 0)
 
-            VStack(spacing: 12) {
-                duoMiniDockIcon(symbol: "phone.fill", colors: [Color(red: 0.20, green: 0.86, blue: 0.38), Color(red: 0.10, green: 0.68, blue: 0.26)]) {
+            VStack(spacing: 11) {
+                duoMiniDockIcon(symbol: "phone.fill") {
                     selectedTab = .folders
                 }
-                duoMiniDockIcon(symbol: "message.fill", colors: [Color(red: 0.18, green: 0.82, blue: 0.44), Color(red: 0.08, green: 0.62, blue: 0.32)]) {
+                duoMiniDockIcon(symbol: "message.fill") {
                     selectedTab = .folders
                 }
-                duoMiniDockIcon(symbol: "camera.fill", colors: [Color(red: 0.34, green: 0.36, blue: 0.42), Color(red: 0.16, green: 0.18, blue: 0.22)]) {
+                duoMiniDockIcon(symbol: "camera.fill") {
                     selectedTab = .studio
                 }
-                duoMiniDockIcon(symbol: "lock.iphone", colors: [store.theme.accent.primaryColor, store.theme.accent.primaryColor.opacity(0.65)]) {
+                duoMiniDockIcon(symbol: "lock.iphone") {
                     toggleLockScreenSmoothly()
                 }
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 5)
             .background(
                 Capsule()
-                    .fill(Color.white.opacity(0.14))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                    .fill(Color.white.opacity(0.06))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
             )
-            .padding(.bottom, 26)
+
+            Spacer(minLength: 0)
         }
         .frame(height: height)
     }
 
-    private func duoMiniDockIcon(symbol: String, colors: [Color], action: @escaping () -> Void) -> some View {
+    private func duoMiniDockIcon(symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(Color.white.opacity(0.10))
                 .frame(width: 30, height: 30)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
+                )
                 .overlay {
                     Image(systemName: symbol)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
                 }
         }
         .buttonStyle(.plain)
     }
 
-    private var duoMini5GBadge: some View {
+    /// Unified iOS 27 / iPhone Duo system battery + 5G signal ring badge
+    /// shared identically by both Folded 5.4" Outer Display and Unfolded 7.6" Dual Display.
+    private func duo5GBatteryRingBadge(diameter: CGFloat) -> some View {
         let pct = min(max(store.telemetry.batteryLevel, 0.12), 1.0)
-        return ZStack {
-            Circle()
-                .stroke(Color.white.opacity(0.22), lineWidth: 2.0)
-            Circle()
-                .trim(from: 0, to: pct)
-                .stroke(Color(red: 0.25, green: 0.92, blue: 0.48), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Text("5G")
-                .font(.system(size: 6.5, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-        }
-        .frame(width: 18, height: 18)
-    }
-
-    private var duoLarge5GRingBadge: some View {
-        let pct = min(max(store.telemetry.batteryLevel, 0.12), 1.0)
+        let scale = diameter / 28.0
+        let ringWidth = max(1.9, 2.6 * scale)
         return ZStack {
             Circle()
                 .trim(from: 0.12, to: 0.88)
-                .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(90))
             Circle()
                 .trim(from: 0.12, to: 0.12 + 0.76 * pct)
-                .stroke(Color(red: 0.25, green: 0.92, blue: 0.48), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                .stroke(Color.white.opacity(0.96), style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(90))
             VStack(spacing: 0) {
                 Image(systemName: "cellularbars")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 8.5 * scale, weight: .bold))
                     .foregroundStyle(.white)
                 Text("5G")
-                    .font(.system(size: 6.5, weight: .heavy, design: .rounded))
+                    .font(.system(size: 6.5 * scale, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white.opacity(0.92))
             }
         }
-        .frame(width: 28, height: 28)
+        .frame(width: diameter, height: diameter)
+    }
+
+    private var duoMini5GBadge: some View {
+        duo5GBatteryRingBadge(diameter: 21)
+    }
+
+    private var duoLarge5GRingBadge: some View {
+        duo5GBatteryRingBadge(diameter: 28)
     }
 
     // MARK: - 3. 90° Tabletop Flex Screen Content (Clean Upper HUD + Lower Touch Deck)
@@ -1351,13 +1368,33 @@ struct WidgetGalleryView: View {
             VStack(spacing: 10) {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let activeNow = store.workTimer.isActivelyCounting(at: ctx.date)
+                    let finishedNow = store.workTimer.isFinished(at: ctx.date)
+                    let pct = store.workTimer.progressFraction(at: ctx.date)
+                    let pctInt = finishedNow ? 100 : (activeNow ? min(99, Int((pct * 100).rounded(.down))) : 0)
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 5) {
                             if activeNow, let endText = store.workTimer.endClockText {
-                                Text("下班 \(endText)")
-                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                ProgressView(value: store.workTimer.remainingFraction(at: ctx.date))
+                                HStack {
+                                    Text("下班 \(endText)")
+                                        .font(.system(size: 17, weight: .bold, design: .monospaced))
+                                    Spacer()
+                                    Text("\(pctInt)%")
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.86))
+                                }
+                                .foregroundStyle(.white)
+                                ProgressView(value: pct)
+                                    .tint(.white)
+                            } else if finishedNow {
+                                HStack {
+                                    Label("已到下班时间", systemImage: "checkmark.circle.fill")
+                                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                                    Spacer()
+                                    Text("100%")
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                }
+                                .foregroundStyle(.white)
+                                ProgressView(value: 1.0)
                                     .tint(.white)
                             } else {
                                 HStack(spacing: 6) {
@@ -1367,8 +1404,12 @@ struct WidgetGalleryView: View {
                                     Text("点击开始 \(store.workTimer.durationLabelShort)")
                                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                         .foregroundStyle(.white)
+                                    Spacer()
+                                    Text("0%")
+                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.65))
                                 }
-                                ProgressView(value: 1.0)
+                                ProgressView(value: 0.0)
                                     .tint(.white.opacity(0.45))
                             }
                         }
@@ -1514,12 +1555,32 @@ struct WidgetGalleryView: View {
 
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let activeNow = store.workTimer.isActivelyCounting(at: ctx.date)
+                    let finishedNow = store.workTimer.isFinished(at: ctx.date)
+                    let pct = store.workTimer.progressFraction(at: ctx.date)
+                    let pctInt = finishedNow ? 100 : (activeNow ? min(99, Int((pct * 100).rounded(.down))) : 0)
                     VStack(alignment: .leading, spacing: 6) {
                         if activeNow, let endText = store.workTimer.endClockText {
-                            Text("下班 \(endText)")
-                                .font(.system(size: 22, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white)
-                            ProgressView(value: store.workTimer.remainingFraction(at: ctx.date))
+                            HStack {
+                                Text("下班 \(endText)")
+                                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                Spacer()
+                                Text("\(pctInt)%")
+                                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.86))
+                            }
+                            .foregroundStyle(.white)
+                            ProgressView(value: pct)
+                                .tint(.white)
+                        } else if finishedNow {
+                            HStack {
+                                Label("已到下班时间", systemImage: "checkmark.circle.fill")
+                                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                                Spacer()
+                                Text("100%")
+                                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundStyle(.white)
+                            ProgressView(value: 1.0)
                                 .tint(.white)
                         } else {
                             HStack(spacing: 7) {
@@ -1529,8 +1590,12 @@ struct WidgetGalleryView: View {
                                 Text("点击开始 \(store.workTimer.durationLabelShort)")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
+                                Spacer()
+                                Text("0%")
+                                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.65))
                             }
-                            ProgressView(value: 1.0)
+                            ProgressView(value: 0.0)
                                 .tint(.white.opacity(0.45))
                         }
                     }
@@ -1755,8 +1820,9 @@ struct WidgetGalleryView: View {
     private func canonicalLargeFolderCard(cardWidth: CGFloat, height: CGFloat) -> some View {
         let folder = store.folders.first ?? KIWIStore.defaultSnapshot().folders[0]
         let folderTheme = folder.resolvedTheme(fallback: store.theme)
+        let cardPad: CGFloat = folder.gridLayout == .grid1x1 ? 0 : (folder.gridLayout == .grid1x2 ? 6 : 16)
 
-        return KIWISurfaceCard(theme: folderTheme, cornerRadius: 26, padding: 16) {
+        return KIWISurfaceCard(theme: folderTheme, cornerRadius: 26, padding: cardPad) {
             LargeFolderContentView(
                 folder: folder,
                 theme: store.theme,
@@ -1821,6 +1887,65 @@ struct WidgetGalleryView: View {
         }
         .frame(width: smallSize, height: smallSize)
         .onTapGesture { openSystemCalendarOrTools() }
+    }
+
+    private func canonicalCircularClockAndDayCalendarRow(smallSize: CGFloat, spacing: CGFloat) -> some View {
+        TimelineView(.periodic(from: .now, by: store.theme.showClockSeconds ? 1.0 : 15.0)) { context in
+            HStack(spacing: spacing) {
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 12) {
+                    CircularDotMatrixClockView(theme: store.theme, size: .small, now: context.date)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: smallSize, height: smallSize)
+                .onTapGesture { openSystemClockOrTools() }
+
+                KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
+                    DayNumberCalendarContentView(theme: store.theme, size: .small, now: context.date)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: smallSize, height: smallSize)
+                .onTapGesture { openSystemCalendarOrTools() }
+            }
+        }
+    }
+
+    private func canonicalMonthCalendarAndTodoRow(smallSize: CGFloat, spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 12) {
+                MonthCalendarMatrixContentView(events: store.calendarEvents, theme: store.theme, size: .small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: smallSize, height: smallSize)
+            .onTapGesture { openSystemCalendarOrTools() }
+
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
+                TodoListMatrixContentView(
+                    events: store.calendarEvents,
+                    theme: store.theme,
+                    size: .small,
+                    pageIndex: store.todoWidgetPage
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: smallSize, height: smallSize)
+            .onTapGesture {
+                openSystemRemindersOrStudio()
+            }
+        }
+    }
+
+    private func openSystemRemindersOrStudio() {
+        if let url = URL(string: "x-apple-reminderkit://") {
+            openURL(url) { accepted in
+                if !accepted {
+                    store.pendingQuickAction = "addTodo"
+                    selectedTab = .studio
+                }
+            }
+        } else {
+            store.pendingQuickAction = "addTodo"
+            selectedTab = .studio
+        }
     }
 
     // MARK: - Interactive Actions & Quick Editor Sheets

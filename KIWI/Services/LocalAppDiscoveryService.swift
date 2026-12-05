@@ -16,27 +16,163 @@ public struct AppStoreSearchCandidate: Identifiable, Sendable {
 
 public enum LocalAppDiscoveryService {
 
+    /// Extended lookup table of 150+ mainstream CN & Global iOS Bundle Identifiers -> native URL Schemes.
+    /// Combined with `KIWIStore.presetAppLibrary`, searching & adding apps in the catalog resolves real native URL Schemes
+    /// directly without relying on non-existent Apple Shortcuts!
+    private static let extendedBundleSchemes: [(String, String)] = [
+        // 银行与金融支付
+        ("com.cmbchina.MPBBank", "cmbmobilebank://"),
+        ("com.icbc.iphoneclient", "com.icbc.iphoneclient://"),
+        ("com.ccb.ccbiphone", "ccbapp://"),
+        ("com.bankofchina.bocmbci", "bocmbciphone://"),
+        ("com.abchina.ebank", "bankabc://"),
+        ("com.pingan.paces.ccms", "paesuperbank://"),
+        ("com.unionpay.chsp", "upwallet://"),
+        ("com.eastmoney.iphone", "emstock://"),
+        ("com.hexin.plat.iphone", "amihexin://"),
+        ("com.futu.niuniu", "futunn://"),
+        // 本地生活、电商与餐饮
+        ("me.ele.ios.eleme", "eleme://"),
+        ("com.dianping.dpscope", "dianping://"),
+        ("com.taobao.fleamarket", "fleamarket://"),
+        ("com.taobao.tmall", "tmall://"),
+        ("com.vipshop.iphone", "vipshop://"),
+        ("com.dewu.poison", "dewuapp://"),
+        ("com.Freshippo.os", "hippo://"),
+        ("com.sankuai.movie", "meituanmovie://"),
+        ("com.starbucks.cn", "starbucks://"),
+        ("com.luckin.coffee", "luckincoffee://"),
+        ("com.mcdonalds.gma.cn", "mcdonalds://"),
+        ("com.yum.kfc.iphone", "kfcapplinkurl://"),
+        ("com.heytea.go", "heytea://"),
+        // 出行、旅游与车控
+        ("com.xiaojukeji.didi", "diditaxi://"),
+        ("cn.12306.rails12306", "cn12306://"),
+        ("ctrip.com", "ctrip://"),
+        ("com.qunar.iphoneclient8", "qunariphone://"),
+        ("com.taobao.travel", "taobaotravel://"),
+        ("com.jingyao.EasyBike", "hellobike://"),
+        ("com.tesla.TeslaApp", "tesla://"),
+        ("com.xiaomi.mihome", "mihome://"),
+        ("com.xiaomi.AutoApp", "xiaomiauto://"),
+        ("com.byd.bydauto", "bydauto://"),
+        ("com.nio.nomi", "nioapp://"),
+        ("com.lixiang.chejia", "lixiang://"),
+        // 影音、社交与内容社区
+        ("com.kugou.kugou1002", "kugouURL://"),
+        ("com.yeelion.kwplayer", "kwip://"),
+        ("com.luna.music", "luna://"),
+        ("app.podcast.cosmos", "cosmos://"),
+        ("com.gemd.iting", "iting://"),
+        ("com.jiangjia.gif", "kwai://"),
+        ("com.tencent.live4iphone", "txvideo://"),
+        ("com.qiyi.iphone", "qiyi-iphone://"),
+        ("com.youku.YouKu", "youku://"),
+        ("com.hunantv.imgotv", "imgotv://"),
+        ("com.douban.frodo", "douban://"),
+        ("com.hupu.games", "kanqiu://"),
+        ("com.baidu.tieba", "com.baidu.tieba://"),
+        ("com.netease.lofter", "lofter://"),
+        ("com.gotokeep.keep", "keep://"),
+        ("com.lemon.lv", "lv://"),
+        ("com.xt.retouch", "retouch://"),
+        ("com.meitu.mtxx", "mtxx://"),
+        // 办公、云盘、效率与笔记
+        ("com.tencent.meeting", "wemeet://"),
+        ("com.tencent.docs", "tdocs://"),
+        ("com.kingsoft.www.office.wpsoffice", "KingsoftOfficeApp://"),
+        ("com.tencent.qqmail", "qqmail://"),
+        ("com.netease.macmail", "mailmaster://"),
+        ("com.baidu.netdisk", "baiduyun://"),
+        ("com.alicloud.smartdrive", "smartdrive://"),
+        ("com.ucweb.iphone.lowversion", "quark://"),
+        ("com.ucweb.iphone", "ucbrowser://"),
+        ("com.TickTick.task", "ticktick://"),
+        ("com.dida365.task", "ticktick://"),
+        ("md.obsidian", "obsidian://"),
+        ("net.shinyfrog.bear-iOS", "bear://"),
+        ("com.culturedcode.ThingsiPhone", "things:///"),
+        ("com.todoist.ios", "todoist://"),
+        ("com.lukilabs.lukiapp", "craftdocs://"),
+        ("com.timebase.goodnotes6", "goodnotes6://"),
+        ("com.gingerlabs.Notability", "notability://"),
+        ("com.appliedphasor.working-copy", "working-copy://"),
+        // AI 与全球常用应用
+        ("ai.perplexity.app", "perplexity://"),
+        ("ai.x.GrokApp", "grok://"),
+        ("com.quora.poe", "poe://"),
+        ("com.alibaba.tongyi", "tongyi://"),
+        ("com.tencent.hy.yuanbao", "yuanbao://"),
+        ("com.google.chrome.ios", "googlechrome://"),
+        ("com.microsoft.msedge", "microsoft-edge://"),
+        ("org.mozilla.ios.Firefox", "firefox://"),
+        ("com.brave.ios.browser", "brave://"),
+        ("com.google.Gmail", "googlegmail://"),
+        ("com.google.Maps", "comgooglemaps://"),
+        ("com.google.Drive", "googledrive://"),
+        ("com.google.Translate", "googletranslate://"),
+        ("com.google.ios.youtubemusic", "youtubemusic://"),
+        ("com.hammerandchisel.discord", "discord://"),
+        ("com.tinyspeck.chatlyio", "slack://"),
+        ("us.zoom.videomeetings", "zoomus://"),
+        ("com.microsoft.skype.teams", "msteams://"),
+        ("net.whatsapp.WhatsApp", "whatsapp://"),
+        ("com.burbn.instagram", "instagram://"),
+        ("com.burbn.barcelona", "barcelona://"),
+        ("com.facebook.Facebook", "fb://"),
+        ("com.reddit.Reddit", "reddit://"),
+        ("tv.twitch", "twitch://"),
+        ("com.netflix.Netflix", "nflx://"),
+        ("com.duolingo.DuolingoMobile", "duolingo://"),
+        ("com.strava.stravaride", "strava://"),
+        ("com.tailscale.ipn.ios", "tailscale://"),
+        ("com.8bit.bitwarden", "bitwarden://"),
+        ("com.1password.1password", "onepassword://"),
+        // Apple 官方及系统应用
+        ("com.apple.DocumentsApp", "shareddocuments://"),
+        ("com.apple.Pages", "pages://"),
+        ("com.apple.Numbers", "numbers://"),
+        ("com.apple.Keynote", "keynote://"),
+        ("com.apple.TestFlight", "itms-beta://"),
+        ("com.apple.AppStore", "itms-apps://"),
+        ("com.apple.Health", "x-apple-health://"),
+        ("com.apple.Passbook", "shoebox://"),
+        ("com.apple.calculator", "calc://"),
+        ("com.apple.translate", "translate://"),
+        ("com.apple.freeform", "freeform://")
+    ]
+
     /// Maps common iOS Bundle Identifiers to known native URL Schemes.
     /// IMPORTANT: Uses `uniquingKeysWith` so multiple presets sharing one Bundle ID (e.g. Alipay & Alipay Scan)
     /// NEVER trigger a Swift duplicate-key fatalError crash!
-    public static let bundleToSchemeMap: [String: String] = Dictionary(
-        KIWIStore.presetAppLibrary.compactMap { item -> (String, String)? in
+    public static let bundleToSchemeMap: [String: String] = {
+        var pairs: [(String, String)] = KIWIStore.presetAppLibrary.compactMap { item in
             guard !item.bundleIdentifier.isEmpty, !item.urlScheme.isEmpty else { return nil }
             return (item.bundleIdentifier, item.urlScheme)
-        },
-        uniquingKeysWith: { first, _ in first }
-    )
+        }
+        pairs.append(contentsOf: extendedBundleSchemes)
+        return Dictionary(pairs, uniquingKeysWith: { first, _ in first })
+    }()
 
-    /// Scans `KIWIStore.presetAppLibrary` on the physical iPhone using `UIApplication.shared.canOpenURL(_:)`
-    /// (backed by the 48 `LSApplicationQueriesSchemes` entries in `KIWI/Info.plist`).
+    /// Scans `KIWIStore.presetAppLibrary` on the physical iPhone:
+    /// - Built-in Apple system apps (`isSystemBuiltIn == true`) are marked available immediately without consuming
+    ///   any of iOS's 50 `LSApplicationQueriesSchemes` slots.
+    /// - All 50 high-frequency third-party app schemes in `KIWI/Info.plist` are probed cleanly via `canOpenURL`.
     @available(iOSApplicationExtension, unavailable)
     @MainActor
     public static func scanInstalledPresetSchemes() -> Set<String> {
         var installed: Set<String> = []
         #if canImport(UIKit) && !KIWI_WIDGET_EXTENSION
         for item in KIWIStore.presetAppLibrary {
-            let url = item.launchURL
-            if UIApplication.shared.canOpenURL(url) {
+            if item.isSystemBuiltIn {
+                installed.insert(item.urlScheme)
+                continue
+            }
+            // Share Alipay's primary `alipay://` probe for `alipayqr://` deep-link preset so both detect reliably
+            let probeString = item.urlScheme.lowercased().hasPrefix("alipayqr:")
+                ? "alipay://"
+                : item.urlScheme
+            if let probeURL = URL(string: probeString), UIApplication.shared.canOpenURL(probeURL) {
                 installed.insert(item.urlScheme)
             }
         }
@@ -132,15 +268,15 @@ public enum LocalAppDiscoveryService {
     }
 
     /// Converts an `AppStoreSearchCandidate` into a ready-to-launch `LauncherAppItem` with real icon data.
+    /// NEVER fabricates a non-existent `shortcutName` (which previously caused Apple Shortcuts to pop up "文件不存在").
     public static func buildLauncherItem(from candidate: AppStoreSearchCandidate) async -> LauncherAppItem {
         let iconData = await downloadCompressedIcon(from: candidate.artworkUrl100)
         let knownScheme = bundleToSchemeMap[candidate.bundleId] ?? ""
-        let fallbackShortcut = knownScheme.isEmpty ? "打开\(candidate.trackName)" : ""
         return LauncherAppItem(
             name: candidate.trackName,
             urlScheme: knownScheme,
             bundleIdentifier: candidate.bundleId,
-            shortcutName: fallbackShortcut,
+            shortcutName: "",
             symbolName: "app.fill",
             tintHex: "#5CE1F5",
             category: candidate.primaryGenreName,

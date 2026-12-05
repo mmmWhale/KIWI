@@ -736,6 +736,8 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
     public var uvIndex: Int
     public var windSpeedKph: Double
     public var aqi: Int
+    /// Rain / precipitation probability percentage (0 ... 100)
+    public var precipitationProbability: Int
     public var condition: KIWIWeatherCondition
     public var hourly: [HourlyForecastItem]
     public var hasValidReading: Bool
@@ -753,6 +755,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
         uvIndex: Int = 4,
         windSpeedKph: Double = 13.5,
         aqi: Int = 32,
+        precipitationProbability: Int = 15,
         condition: KIWIWeatherCondition = .partlyCloudy,
         hourly: [HourlyForecastItem] = [
             HourlyForecastItem(hourLabel: "NOW", temperature: 18, condition: .partlyCloudy),
@@ -775,6 +778,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
         self.uvIndex = uvIndex
         self.windSpeedKph = windSpeedKph
         self.aqi = aqi
+        self.precipitationProbability = min(100, max(0, precipitationProbability))
         self.condition = condition
         self.hourly = hourly
         self.hasValidReading = hasValidReading
@@ -783,7 +787,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case cityName, latitude, longitude, temperature, highTemp, lowTemp
-        case feelsLike, humidity, uvIndex, windSpeedKph, aqi, condition
+        case feelsLike, humidity, uvIndex, windSpeedKph, aqi, precipitationProbability, condition
         case hourly, hasValidReading, updatedAt
     }
 
@@ -800,6 +804,7 @@ public struct WeatherSnapshot: Codable, Equatable, Sendable {
         uvIndex = try c.decodeIfPresent(Int.self, forKey: .uvIndex) ?? 4
         windSpeedKph = try c.decodeIfPresent(Double.self, forKey: .windSpeedKph) ?? 13.5
         aqi = try c.decodeIfPresent(Int.self, forKey: .aqi) ?? 32
+        precipitationProbability = min(100, max(0, try c.decodeIfPresent(Int.self, forKey: .precipitationProbability) ?? 0))
         condition = try c.decodeIfPresent(KIWIWeatherCondition.self, forKey: .condition) ?? .partlyCloudy
         hourly = try c.decodeIfPresent([HourlyForecastItem].self, forKey: .hourly) ?? []
         hasValidReading = try c.decodeIfPresent(Bool.self, forKey: .hasValidReading) ?? true
@@ -817,6 +822,7 @@ public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
     public var isAllDay: Bool
     public var isReminder: Bool
     public var isManualTodo: Bool
+    public var isCompleted: Bool
 
     public init(
         id: String = UUID().uuidString,
@@ -825,7 +831,8 @@ public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
         colorHex: String = "#5CE1F5",
         isAllDay: Bool = false,
         isReminder: Bool = false,
-        isManualTodo: Bool = false
+        isManualTodo: Bool = false,
+        isCompleted: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -834,10 +841,11 @@ public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
         self.isAllDay = isAllDay
         self.isReminder = isReminder
         self.isManualTodo = isManualTodo
+        self.isCompleted = isCompleted
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, timeText, colorHex, isAllDay, isReminder, isManualTodo
+        case id, title, timeText, colorHex, isAllDay, isReminder, isManualTodo, isCompleted
     }
 
     public init(from decoder: Decoder) throws {
@@ -849,46 +857,71 @@ public struct CalendarEventSummary: Codable, Identifiable, Equatable, Sendable {
         isAllDay = try c.decodeIfPresent(Bool.self, forKey: .isAllDay) ?? false
         isReminder = try c.decodeIfPresent(Bool.self, forKey: .isReminder) ?? false
         isManualTodo = try c.decodeIfPresent(Bool.self, forKey: .isManualTodo) ?? false
+        isCompleted = try c.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
     }
 }
 
 // MARK: - 6. Large Folder with Local iPhone App Configuration & Real Icons!
 
 public enum FolderGridLayout: String, Codable, CaseIterable, Identifiable, Sendable {
+    case grid1x1 = "1x1"
+    case grid1x2 = "1x2"
     case grid2x2 = "2x2"
     case grid2x4 = "2x4"
+    case grid2x8 = "2x8"
     case grid3x3 = "3x3"
     case grid3x4 = "3x4"
     case grid4x4 = "4x4"
 
     public var id: String { rawValue }
 
+    public var shortLabel: String {
+        switch self {
+        case .grid1x1: return "1×1"
+        case .grid1x2: return "1×2"
+        case .grid2x2: return "2×2"
+        case .grid2x4: return "2×4"
+        case .grid2x8: return "2×8"
+        case .grid3x3: return "3×3"
+        case .grid3x4: return "3×4"
+        case .grid4x4: return "4×4"
+        }
+    }
+
     public var displayName: String {
         switch self {
+        case .grid1x1: return "1×1 满屏无框单图 (1 应用)"
+        case .grid1x2: return "1×2 上下满幅双联 (2 应用)"
         case .grid2x2: return "2×2 极简四宫格 (4 应用)"
         case .grid2x4: return "2×4 宽幅八宫格 (8 应用)"
+        case .grid2x8: return "2×8 宽屏十六连排 (16 应用)"
         case .grid3x3: return "3×3 经典九宫格 (9 应用)"
         case .grid3x4: return "3×4 满载大文件夹 (12 应用)"
-        case .grid4x4: return "4×4 Duo 展开内屏矩阵 (16 应用)"
+        case .grid4x4: return "4×4 十六宫格矩阵 (16 应用)"
+        }
+    }
+
+    public var rows: Int {
+        switch self {
+        case .grid1x1: return 1
+        case .grid1x2, .grid2x2, .grid2x4, .grid2x8: return 2
+        case .grid3x3, .grid3x4: return 3
+        case .grid4x4: return 4
         }
     }
 
     public var columns: Int {
         switch self {
+        case .grid1x1, .grid1x2: return 1
         case .grid2x2: return 2
-        case .grid2x4, .grid3x4, .grid4x4: return 4
         case .grid3x3: return 3
+        case .grid2x4, .grid3x4, .grid4x4: return 4
+        case .grid2x8: return 8
         }
     }
 
     public var maxItems: Int {
-        switch self {
-        case .grid2x2: return 4
-        case .grid2x4: return 8
-        case .grid3x3: return 9
-        case .grid3x4: return 12
-        case .grid4x4: return 16
-        }
+        rows * columns
     }
 }
 
@@ -904,6 +937,8 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
     public var category: String
     /// Downscaled 96x96 PNG/JPEG icon data from App Store lookup or local Photos picker
     public var customIconData: Data?
+    /// True for pre-installed Apple iOS system apps so local scanning never wastes the 50-scheme query cap
+    public var isSystemBuiltIn: Bool
 
     public init(
         id: UUID = UUID(),
@@ -914,7 +949,8 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         symbolName: String = "app.fill",
         tintHex: String = "#5CE1F5",
         category: String = "常用",
-        customIconData: Data? = nil
+        customIconData: Data? = nil,
+        isSystemBuiltIn: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -925,11 +961,12 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         self.tintHex = tintHex
         self.category = category
         self.customIconData = customIconData
+        self.isSystemBuiltIn = isSystemBuiltIn
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, urlScheme, bundleIdentifier, shortcutName
-        case symbolName, tintHex, category, customIconData
+        case symbolName, tintHex, category, customIconData, isSystemBuiltIn
     }
 
     public init(from decoder: Decoder) throws {
@@ -943,9 +980,17 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         tintHex = try c.decodeIfPresent(String.self, forKey: .tintHex) ?? "#5CE1F5"
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? "常用"
         customIconData = try c.decodeIfPresent(Data.self, forKey: .customIconData)
+        isSystemBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isSystemBuiltIn) ?? false
     }
 
-    /// Resolves direct URL scheme first, or Apple Shortcuts launcher (`shortcuts://run-shortcut?name=...`) for any local app
+    /// True when this item has a configured direct URL scheme or explicit user-created Shortcut name
+    public var hasConfiguredLaunchTarget: Bool {
+        !urlScheme.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        !shortcutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Resolves direct URL scheme first, or explicit Apple Shortcuts launcher (`shortcuts://run-shortcut?name=...`),
+    /// falling back safely to KIWI's Folder configuration tab instead of invoking a non-existent Shortcut file.
     public var launchURL: URL {
         let trimmedScheme = urlScheme.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedScheme.isEmpty, let url = URL(string: trimmedScheme) {
@@ -957,7 +1002,8 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
            let sURL = URL(string: "shortcuts://run-shortcut?name=\(encoded)") {
             return sURL
         }
-        return URL(string: "kiwi://open")!
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        return URL(string: "kiwi://open?tab=folders&app=\(encodedName)") ?? URL(string: "kiwi://open?tab=folders")!
     }
 
     /// WidgetKit-compatible launch relay URL (`kiwi://launch?target=<encoded>`) so tapping a folder icon
@@ -977,6 +1023,8 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
 }
 
 public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
+    public static let currentStyleSchemaVersion: Int = 2
+
     public var useIndependentStyle: Bool
     public var customStyle: KIWIVisualStyle
     public var customAccent: KIWIAccentPreset
@@ -984,15 +1032,19 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
     public var iconCornerRatio: Double
     public var showFolderHeader: Bool
     public var coloredGlyphs: Bool
+    public var useDotMatrixFont: Bool
+    public var styleSchemaVersion: Int
 
     public init(
         useIndependentStyle: Bool = false,
         customStyle: KIWIVisualStyle = .liquidGlass,
         customAccent: KIWIAccentPreset = .cyberCyan,
         backgroundOpacity: Double = 0.03,
-        iconCornerRatio: Double = 0.28,
+        iconCornerRatio: Double = 0.24,
         showFolderHeader: Bool = true,
-        coloredGlyphs: Bool = true
+        coloredGlyphs: Bool = false,
+        useDotMatrixFont: Bool = true,
+        styleSchemaVersion: Int = FolderStyleSettings.currentStyleSchemaVersion
     ) {
         self.useIndependentStyle = useIndependentStyle
         self.customStyle = customStyle
@@ -1001,6 +1053,34 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         self.iconCornerRatio = iconCornerRatio
         self.showFolderHeader = showFolderHeader
         self.coloredGlyphs = coloredGlyphs
+        self.useDotMatrixFont = useDotMatrixFont
+        self.styleSchemaVersion = styleSchemaVersion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case useIndependentStyle, customStyle, customAccent, backgroundOpacity
+        case iconCornerRatio, showFolderHeader, coloredGlyphs, useDotMatrixFont, styleSchemaVersion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        useIndependentStyle = try c.decodeIfPresent(Bool.self, forKey: .useIndependentStyle) ?? false
+        customStyle = try c.decodeIfPresent(KIWIVisualStyle.self, forKey: .customStyle) ?? .liquidGlass
+        customAccent = try c.decodeIfPresent(KIWIAccentPreset.self, forKey: .customAccent) ?? .cyberCyan
+        backgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.03
+        iconCornerRatio = try c.decodeIfPresent(Double.self, forKey: .iconCornerRatio) ?? 0.24
+        showFolderHeader = try c.decodeIfPresent(Bool.self, forKey: .showFolderHeader) ?? true
+        let decodedSchema = try c.decodeIfPresent(Int.self, forKey: .styleSchemaVersion) ?? 1
+        if decodedSchema < Self.currentStyleSchemaVersion {
+            // One-time upgrade from legacy schema v1: adopt default Dot-Matrix Style + theme-synced icons!
+            coloredGlyphs = false
+            useDotMatrixFont = true
+            styleSchemaVersion = Self.currentStyleSchemaVersion
+        } else {
+            coloredGlyphs = try c.decodeIfPresent(Bool.self, forKey: .coloredGlyphs) ?? false
+            useDotMatrixFont = try c.decodeIfPresent(Bool.self, forKey: .useDotMatrixFont) ?? true
+            styleSchemaVersion = decodedSchema
+        }
     }
 }
 
@@ -1165,10 +1245,20 @@ public struct WorkTimerState: Codable, Equatable, Hashable, Sendable {
         return max(0, end.timeIntervalSince(now))
     }
 
+    /// Progress fraction strictly from `0.0` (0% at start / idle) to `1.0` (100% when finished).
     public func progressFraction(at now: Date = Date()) -> Double {
-        guard isRunning, let start = startDate, let end = targetEndDate else { return 0.0 }
-        let span = max(1.0, end.timeIntervalSince(start))
-        return min(max(now.timeIntervalSince(start) / span, 0.0), 1.0)
+        guard isRunning, let end = targetEndDate else { return 0.0 }
+        if now >= end { return 1.0 }
+        let span = max(1.0, startDate.map { end.timeIntervalSince($0) } ?? durationSeconds)
+        let elapsed = startDate.map { now.timeIntervalSince($0) } ?? (span - max(0, end.timeIntervalSince(now)))
+        return min(max(elapsed / span, 0.0), 1.0)
+    }
+
+    /// Integer completion percentage (`0` when idle, `0...99` while counting, `100` once finished).
+    public func completionPercentInt(at now: Date = Date()) -> Int {
+        guard isRunning, let end = targetEndDate else { return 0 }
+        if now >= end { return 100 }
+        return min(99, max(0, Int((progressFraction(at: now) * 100).rounded(.down))))
     }
 
     public func remainingFraction(at now: Date = Date()) -> Double {

@@ -10,6 +10,14 @@ struct CountdownAndToolsView: View {
     @Environment(\.kiwiIsWideCanvas) private var isWideCanvas
     @Environment(\.kiwiContentWidth) private var contentWidth
 
+    private enum ToolsModeTab: String, CaseIterable, Identifiable {
+        case workTimer = "工作计时器"
+        case countdowns = "日程倒计时"
+
+        var id: String { rawValue }
+    }
+
+    @State private var activeModeTab: ToolsModeTab = .workTimer
     @State private var showCreateSheet: Bool = false
     @State private var editingEvent: CountdownEvent? = nil
     @State private var showWorkDurationSheet: Bool = false
@@ -29,26 +37,39 @@ struct CountdownAndToolsView: View {
         return df
     }()
 
+    private static let quickWorkDurations: [(label: String, seconds: TimeInterval)] = [
+        ("25m", 1500),
+        ("1H", 3600),
+        ("4H", 14400),
+        ("8H", 28800),
+        ("8.5H", 30600),
+        ("9H", 32400)
+    ]
+
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                headerBar
+            VStack(alignment: .leading, spacing: 16) {
+                modeSwitcherBar
 
-                // 1. Apple Clock-Style Custom-Duration Work Timer Section
                 if isWideCanvas {
-                    let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
-                    HStack(alignment: .top, spacing: 14) {
-                        workTimerClockHeroCard(showInlinePreviewToggle: false)
-                            .frame(width: colWidth, alignment: .top)
-                        workTimerSidePreviewCard
-                            .frame(width: colWidth, alignment: .top)
+                    if activeModeTab == .workTimer {
+                        let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                        HStack(alignment: .top, spacing: 14) {
+                            workTimerClockHeroCard(showInlinePreviewToggle: false)
+                                .frame(width: colWidth, alignment: .top)
+                            workTimerSidePreviewCard
+                                .frame(width: colWidth, alignment: .top)
+                        }
+                    } else {
+                        countdownCardsSection
                     }
                 } else {
-                    workTimerClockHeroCard(showInlinePreviewToggle: true)
+                    if activeModeTab == .workTimer {
+                        workTimerClockHeroCard(showInlinePreviewToggle: true)
+                    } else {
+                        countdownCardsSection
+                    }
                 }
-
-                // 2. Apple Clock-Style Countdown Event Cards (Auto 2+ Columns When Unfolded!)
-                countdownCardsSection
 
                 Spacer(minLength: 28)
             }
@@ -97,19 +118,39 @@ struct CountdownAndToolsView: View {
         }
     }
 
-    // MARK: - Top Header Bar
+    // MARK: - Top Segmented Mode Bar
 
-    private var headerBar: some View {
-        let durationTag = store.workTimer.durationLabelShort
-        return HStack(spacing: 6) {
-            Text(store.workTimer.isActivelyCounting() ? "\(durationTag) 计时进行中" : "工作计时 \(durationTag) 待命")
-                .foregroundStyle(store.workTimer.isActivelyCounting() ? store.theme.resolvedAccentColor : .white.opacity(0.56))
-            Text("·")
-                .foregroundStyle(.white.opacity(0.32))
-            Text("\(store.countdowns.count) 张日程卡片")
-                .foregroundStyle(.white.opacity(0.56))
+    private var modeSwitcherBar: some View {
+        HStack(spacing: 8) {
+            ForEach(ToolsModeTab.allCases) { tab in
+                let active = (activeModeTab == tab)
+                let badge: String = tab == .workTimer
+                    ? store.workTimer.durationLabelShort
+                    : "\(store.countdowns.count)"
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                        activeModeTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab == .workTimer ? "briefcase.fill" : "calendar.badge.clock")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(tab.rawValue)
+                            .font(.system(size: 12.5, weight: active ? .bold : .medium, design: .rounded))
+                        Text(badge)
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(active ? Color.black.opacity(0.14) : Color.white.opacity(0.10)))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5)
+                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
+                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .font(.system(size: 12, weight: .medium, design: .rounded))
     }
 
     // MARK: - 1. Apple Clock-Style Custom-Duration Work Timer Hero Card
@@ -122,8 +163,8 @@ struct CountdownAndToolsView: View {
             let now = context.date
             let isCounting = store.workTimer.isActivelyCounting(at: now)
             let isDone = store.workTimer.isFinished(at: now)
-            let remFraction = store.workTimer.remainingFraction(at: now)
-            let elapsedPct = Int(((1.0 - remFraction) * 100).rounded())
+            let progFraction = store.workTimer.progressFraction(at: now)
+            let elapsedPct = store.workTimer.completionPercentInt(at: now)
             let durationShort = store.workTimer.durationLabelShort
             let durationCN = store.workTimer.durationLabelCN
             let readout = isCounting
@@ -210,14 +251,14 @@ struct CountdownAndToolsView: View {
 
                         Spacer(minLength: 6)
 
-                        // Circular Remaining Progress Dial
+                        // Circular Completion Progress Dial (0% -> 100%, consistent with Home & Lock Screen!)
                         ZStack {
                             Circle()
                                 .stroke(Color.white.opacity(0.11), lineWidth: 5.5)
                             Circle()
-                                .trim(from: 0, to: CGFloat(isCounting ? remFraction : (isDone ? 0.0 : 1.0)))
+                                .trim(from: 0, to: CGFloat(progFraction))
                                 .stroke(
-                                    isCounting ? accent : (isDone ? Color.green : Color.white.opacity(0.32)),
+                                    isCounting ? accent : (isDone ? Color.green : Color.white.opacity(0.28)),
                                     style: StrokeStyle(lineWidth: 5.5, lineCap: .round)
                                 )
                                 .rotationEffect(.degrees(-90))
@@ -226,14 +267,19 @@ struct CountdownAndToolsView: View {
                                 Image(systemName: isDone ? "checkmark" : "briefcase.fill")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(isCounting ? accent : .white.opacity(0.76))
-                                Text(isCounting ? "\(Int((remFraction * 100).rounded()))%" : (isDone ? "DONE" : durationShort))
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.86))
+                                Text("\(elapsedPct)%")
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.90))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
                             }
                         }
                         .frame(width: 68, height: 68)
+                    }
+
+                    // Inline Quick Duration Presets (Effortless 1-Tap Duration Switch on Outer & Inner Screens!)
+                    if !isWideCanvas {
+                        quickDurationPresetsStrip(accent: accent)
                     }
 
                     // Apple Clock-Style Twin Action Pills
@@ -314,6 +360,27 @@ struct CountdownAndToolsView: View {
     }
 
     /// Companion card shown beside the Work Timer Hero Card when unfolded on iPhone Duo (prevents single-card stretching!)
+    private func quickDurationPresetsStrip(accent: Color) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Self.quickWorkDurations, id: \.label) { item in
+                    let active = abs(store.workTimer.durationSeconds - item.seconds) < 30
+                    Button {
+                        applyCustomWorkDuration(item.seconds)
+                    } label: {
+                        Text(item.label)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(active ? accent : Color.white.opacity(0.08)))
+                            .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private var workTimerSidePreviewCard: some View {
         let tickInterval: TimeInterval = store.workTimer.isActivelyCounting() ? 1.0 : 30.0
         let quickPresets: [(String, TimeInterval)] = [

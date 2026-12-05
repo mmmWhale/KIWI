@@ -11,6 +11,11 @@ import WidgetKit
 
 public enum KIWIDotFontRegistrar {
     private static let registered: Bool = {
+        #if canImport(UIKit)
+        if UIFont(name: "KIWIDotMatrix", size: 12) != nil {
+            return true
+        }
+        #endif
         #if canImport(CoreText)
         if let url = Bundle.main.url(forResource: "KIWIDotMatrix", withExtension: "ttf") {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
@@ -148,13 +153,13 @@ public enum DotMatrixPixel {
         guard !litPath.isEmpty else { return }
         let strength = min(max(glowIntensity, 0.0), 1.45)
         if strength > 0.03 {
-            let wideRadius = max(3.6, dotSize * 1.60)
-            let hotRimWidth = max(1.0, dotSize * 0.44)
+            let wideRadius = max(2.8, min(6.2, dotSize * 1.35))
+            let hotRimWidth = min(1.15, max(0.65, dotSize * 0.24))
 
             // Pass 1: Wide ambient phosphor bloom (single offscreen shadow pass)
             context.drawLayer { layer in
                 layer.addFilter(.shadow(
-                    color: glowColor.opacity(min(0.90, 0.64 * strength)),
+                    color: glowColor.opacity(min(0.84, 0.56 * strength)),
                     radius: wideRadius,
                     x: 0,
                     y: 0,
@@ -163,10 +168,10 @@ public enum DotMatrixPixel {
                 layer.fill(litPath, with: .color(.white))
             }
 
-            // Pass 2: Tight crisp hot-rim halo directly on main GPU pass (zero extra FBO allocation!)
+            // Pass 2: Tight crisp hot-rim halo directly on main GPU pass (never bleeds across dot gaps!)
             context.stroke(
                 litPath,
-                with: .color(glowColor.opacity(min(0.72, 0.48 * strength))),
+                with: .color(glowColor.opacity(min(0.60, 0.38 * strength))),
                 lineWidth: hotRimWidth
             )
         }
@@ -214,9 +219,9 @@ public enum KIWIWidgetBitmapRenderer {
     ) {
         let strength = min(max(glowIntensity, 0.0), 1.45)
         if strength > 0.03 {
-            let wideBlur = max(3.4, dotSize * 1.55)
-            let tightBlur = max(1.4, dotSize * 0.52)
-            if let wideCol = glowColor.copy(alpha: CGFloat(min(0.86, 0.56 * strength))) {
+            let wideBlur = max(2.8, min(6.0, dotSize * 1.30))
+            let tightBlur = max(1.0, min(2.2, dotSize * 0.42))
+            if let wideCol = glowColor.copy(alpha: CGFloat(min(0.80, 0.50 * strength))) {
                 cg.saveGState()
                 cg.setShadow(offset: .zero, blur: wideBlur, color: wideCol)
                 cg.setFillColor(activeColor)
@@ -1024,6 +1029,531 @@ public enum KIWIWidgetBitmapRenderer {
             }
         }
     }
+
+    /// Renders a radial 60-dot LED circular clock dial + discrete LED hour/minute/second hands at `@3x`
+    /// so custom dot & accent colors remain 100% vibrant in iOS Clear / Tinted Home Screen modes.
+    public static func renderCircularDotClock(
+        diameter: CGFloat,
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        showTicks: Bool = true,
+        showSeconds: Bool = false,
+        activeColor: Color,
+        accentColor: Color,
+        glowColor: Color,
+        glowIntensity: Double,
+        inactiveOpacity: Double = 0.14
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let side = max(36, diameter)
+        let pad: CGFloat = 6.0
+        let totalSize = CGSize(width: snapToPixel(side + pad * 2), height: snapToPixel(side + pad * 2))
+        let center = CGPoint(x: totalSize.width * 0.5, y: totalSize.height * 0.5)
+        let outerR = side * 0.5 - max(2.2, side * 0.032)
+
+        let activeCG = resolvedCGColor(activeColor)
+        let accentCG = resolvedCGColor(accentColor)
+        let glowCG = resolvedCGColor(glowColor)
+        let dimCG = UIColor(white: 1.0, alpha: CGFloat(inactiveOpacity)).cgColor
+
+        let minDotD = max(1.7, side * 0.025)
+        let hourMarkerD = max(2.6, side * 0.042)
+        let handDotD = max(2.4, side * 0.038)
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+
+            let dimPath = CGMutablePath()
+            let activeRingPath = CGMutablePath()
+            let accentHandPath = CGMutablePath()
+
+            // 1. Classic 60-dot outer minute track (ALWAYS rendered — restored previous clock style!)
+            for idx in 0..<60 {
+                let angle = -Double.pi * 0.5 + (Double(idx) / 60.0) * Double.pi * 2.0
+                let isHourTick = (idx % 5 == 0)
+                let d = isHourTick ? hourMarkerD : minDotD
+                let cx = center.x + CGFloat(cos(angle)) * outerR
+                let cy = center.y + CGFloat(sin(angle)) * outerR
+                let rect = CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d)
+
+                if idx == minute {
+                    accentHandPath.addEllipse(in: rect.insetBy(dx: -0.35, dy: -0.35))
+                } else if idx < minute || (minute == 0 && idx == 0) {
+                    activeRingPath.addEllipse(in: rect)
+                } else {
+                    dimPath.addEllipse(in: rect)
+                }
+            }
+
+            // Inner 4 subtle cardinal dots when 1–12 hour numerals are hidden
+            if !showTicks {
+                let cardinalR = outerR * 0.82
+                let cardD = max(1.8, side * 0.026)
+                for q in 0..<4 {
+                    let a = -Double.pi * 0.5 + Double(q) * (Double.pi * 0.5)
+                    let cx = center.x + CGFloat(cos(a)) * cardinalR
+                    let cy = center.y + CGFloat(sin(a)) * cardinalR
+                    dimPath.addEllipse(in: CGRect(x: cx - cardD * 0.5, y: cy - cardD * 0.5, width: cardD, height: cardD))
+                }
+            }
+
+            // 2. Hour hand (5 discrete glowing LED beads)
+            let hourFrac = (Double(hour % 12) + Double(minute) / 60.0) / 12.0
+            let hourAngle = -Double.pi * 0.5 + hourFrac * Double.pi * 2.0
+            let hourLen = outerR * (showTicks ? 0.44 : 0.50)
+            let hourSteps = 5
+            for s in 1...hourSteps {
+                let r = hourLen * (CGFloat(s) / CGFloat(hourSteps))
+                let d = handDotD * 1.06
+                let cx = center.x + CGFloat(cos(hourAngle)) * r
+                let cy = center.y + CGFloat(sin(hourAngle)) * r
+                activeRingPath.addEllipse(in: CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d))
+            }
+
+            // 3. Minute hand (7 discrete glowing LED beads in synced accent color)
+            let minFrac = (Double(minute) + Double(second) / 60.0) / 60.0
+            let minAngle = -Double.pi * 0.5 + minFrac * Double.pi * 2.0
+            let minLen = outerR * (showTicks ? 0.62 : 0.74)
+            let minSteps = 7
+            for s in 1...minSteps {
+                let r = minLen * (CGFloat(s) / CGFloat(minSteps))
+                let d = handDotD * 0.92
+                let cx = center.x + CGFloat(cos(minAngle)) * r
+                let cy = center.y + CGFloat(sin(minAngle)) * r
+                accentHandPath.addEllipse(in: CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d))
+            }
+
+            // 4. Optional subtle LED second indicator dot on outer ring when `showSeconds` is enabled
+            if showSeconds {
+                let secAngle = -Double.pi * 0.5 + (Double(second) / 60.0) * Double.pi * 2.0
+                let secLen = outerR * (showTicks ? 0.68 : 0.84)
+                let secSteps = 8
+                for s in 1...secSteps {
+                    let r = secLen * (CGFloat(s) / CGFloat(secSteps))
+                    let d = max(1.35, handDotD * (s == secSteps ? 0.78 : 0.52))
+                    let cx = center.x + CGFloat(cos(secAngle)) * r
+                    let cy = center.y + CGFloat(sin(secAngle)) * r
+                    accentHandPath.addEllipse(in: CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d))
+                }
+            }
+
+            // 5. Center hub dot
+            let hubD = handDotD * 1.32
+            accentHandPath.addEllipse(in: CGRect(x: center.x - hubD * 0.5, y: center.y - hubD * 0.5, width: hubD, height: hubD))
+
+            if !dimPath.isEmpty {
+                cg.setFillColor(dimCG)
+                cg.addPath(dimPath)
+                cg.fillPath()
+            }
+            if !activeRingPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: activeRingPath,
+                    activeColor: activeCG,
+                    glowColor: glowCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: hourMarkerD
+                )
+            }
+            if !accentHandPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: accentHandPath,
+                    activeColor: accentCG,
+                    glowColor: glowCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: handDotD
+                )
+            }
+
+            // 6. Optional 1–12 hour numerals arranged cleanly inside the 60-dot perimeter ring
+            if showTicks {
+                let numR = outerR * 0.77
+                let numFontSize = max(6.8, min(11.5, side * 0.086))
+                let baseFont = UIFont.monospacedDigitSystemFont(ofSize: numFontSize, weight: .bold)
+                let numFont: UIFont = {
+                    if let d = baseFont.fontDescriptor.withDesign(.rounded) {
+                        return UIFont(descriptor: d, size: numFontSize)
+                    }
+                    return baseFont
+                }()
+                let majorUI = UIColor(cgColor: activeCG).withAlphaComponent(0.92)
+                let minorUI = UIColor(cgColor: activeCG).withAlphaComponent(0.64)
+                for h in 1...12 {
+                    let a = -Double.pi * 0.5 + (Double(h) / 12.0) * Double.pi * 2.0
+                    let cx = center.x + CGFloat(cos(a)) * numR
+                    let cy = center.y + CGFloat(sin(a)) * numR
+                    let isMajor = (h % 3 == 0)
+                    let str = "\(h)" as NSString
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: numFont,
+                        .foregroundColor: isMajor ? majorUI : minorUI
+                    ]
+                    let sz = str.size(withAttributes: attrs)
+                    str.draw(at: CGPoint(x: cx - sz.width * 0.5, y: cy - sz.height * 0.5), withAttributes: attrs)
+                }
+            }
+        }
+        return (img, totalSize, pad)
+    }
+
+    /// Renders a Clear/Tinted-mode-safe colored pill button (fill + optional SF Symbol + crisp label)
+    /// at exact native `@3x` size so interactive Home Screen buttons (e.g. Work Timer start / TODO `+`)
+    /// preserve their exact synced theme/dot color instead of bleaching to monochrome white!
+    public static func renderActionCapsule(
+        title: String,
+        systemImage: String?,
+        fontSize: CGFloat,
+        iconSize: CGFloat,
+        horizontalPadding: CGFloat,
+        verticalPadding: CGFloat,
+        fillColor: Color,
+        foregroundColor: Color,
+        minWidth: CGFloat = 0
+    ) -> (image: UIImage, size: CGSize) {
+        let baseFont = UIFont.systemFont(ofSize: fontSize, weight: .bold)
+        let font: UIFont = {
+            if let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded) {
+                return UIFont(descriptor: roundedDesc, size: fontSize)
+            }
+            return baseFont
+        }()
+        let fgUI = UIColor(cgColor: resolvedCGColor(foregroundColor))
+        let fillCG = resolvedCGColor(fillColor)
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: fgUI
+        ]
+        let textSize = title.isEmpty ? .zero : (title as NSString).size(withAttributes: attrs)
+
+        var symbolImg: UIImage? = nil
+        if let systemImage, !systemImage.isEmpty {
+            let cfg = UIImage.SymbolConfiguration(pointSize: iconSize, weight: .bold)
+            symbolImg = UIImage(systemName: systemImage, withConfiguration: cfg)?
+                .withTintColor(fgUI, renderingMode: .alwaysOriginal)
+        }
+        let iconW: CGFloat = symbolImg?.size.width ?? 0
+        let iconH: CGFloat = symbolImg?.size.height ?? 0
+        let gap: CGFloat = (!title.isEmpty && iconW > 0) ? 4.5 : 0
+        let contentW = iconW + gap + textSize.width
+        let contentH = max(iconH, textSize.height)
+
+        let totalW = snapToPixel(max(minWidth, contentW + horizontalPadding * 2))
+        let totalH = snapToPixel(max(18, contentH + verticalPadding * 2))
+        let size = CGSize(width: totalW, height: totalH)
+
+        let renderer = makeRenderer(size: size)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            let pillRect = CGRect(origin: .zero, size: size)
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: totalH * 0.5).cgPath
+            cg.setFillColor(fillCG)
+            cg.addPath(pillPath)
+            cg.fillPath()
+
+            let startX = (totalW - contentW) * 0.5
+            var cursorX = startX
+            if let symbolImg {
+                let symRect = CGRect(
+                    x: cursorX,
+                    y: (totalH - iconH) * 0.5,
+                    width: iconW,
+                    height: iconH
+                )
+                symbolImg.draw(in: symRect)
+                cursorX += iconW + gap
+            }
+            if !title.isEmpty {
+                let textRect = CGRect(
+                    x: cursorX,
+                    y: (totalH - textSize.height) * 0.5,
+                    width: ceil(textSize.width) + 1,
+                    height: ceil(textSize.height) + 1
+                )
+                (title as NSString).draw(in: textRect, withAttributes: attrs)
+            }
+        }
+        return (img, size)
+    }
+
+    /// Automatically extracts an `N×N` (default `11×11`) LED dot-matrix foreground activation mask (`0.0...1.0`)
+    /// from any real App Store or photo `UIImage` icon by contrasting pixels against corner background colors.
+    /// Results are cached in `NSCache` for zero-overhead 120fps scrolling & WidgetKit rendering.
+    private static let dotRasterCache: NSCache<NSString, NSArray> = {
+        let c = NSCache<NSString, NSArray>()
+        c.countLimit = 128
+        return c
+    }()
+
+    public static func rasterizeIconToDotWeights(
+        image: UIImage,
+        cacheKey: String,
+        grid: Int = 11
+    ) -> [Float] {
+        let key = "\(cacheKey)-\(grid)" as NSString
+        if let cached = dotRasterCache.object(forKey: key) as? [NSNumber] {
+            return cached.map(\.floatValue)
+        }
+        guard let cgImg = image.cgImage else {
+            return Array(repeating: 0, count: grid * grid)
+        }
+
+        let bytesPerPixel = 4
+        let bytesPerRow = grid * bytesPerPixel
+        var rgba = [UInt8](repeating: 0, count: grid * grid * bytesPerPixel)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: grid,
+            height: grid,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return Array(repeating: 0, count: grid * grid)
+        }
+        ctx.interpolationQuality = .medium
+        // Crop inner 84% slightly to skip rounded icon corner artifacts and focus on the logo glyph
+        let inset = CGFloat(grid) * 0.06
+        ctx.draw(cgImg, in: CGRect(x: -inset, y: -inset, width: CGFloat(grid) + inset * 2, height: CGFloat(grid) + inset * 2))
+
+        func pixelRGBA(_ r: Int, _ c: Int) -> (Float, Float, Float, Float) {
+            let idx = (r * grid + c) * 4
+            return (
+                Float(rgba[idx]) / 255.0,
+                Float(rgba[idx + 1]) / 255.0,
+                Float(rgba[idx + 2]) / 255.0,
+                Float(rgba[idx + 3]) / 255.0
+            )
+        }
+
+        // Sample 4 corner regions as the app icon's background reference color
+        let corners = [(0, 0), (0, grid - 1), (grid - 1, 0), (grid - 1, grid - 1)]
+        var bgR: Float = 0, bgG: Float = 0, bgB: Float = 0, bgA: Float = 0
+        for (cr, cc) in corners {
+            let p = pixelRGBA(cr, cc)
+            bgR += p.0; bgG += p.1; bgB += p.2; bgA += p.3
+        }
+        bgR /= 4; bgG /= 4; bgB /= 4; bgA /= 4
+        let bgLum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB
+
+        var scores = [Float](repeating: 0, count: grid * grid)
+        for r in 0..<grid {
+            for c in 0..<grid {
+                let (pr, pg, pb, pa) = pixelRGBA(r, c)
+                if bgA < 0.15 {
+                    // Transparent-background icon: alpha directly defines the silhouette
+                    scores[r * grid + c] = pa
+                } else {
+                    let dr = pr - bgR
+                    let dg = pg - bgG
+                    let db = pb - bgB
+                    let colorDist = sqrt(0.30 * dr * dr + 0.59 * dg * dg + 0.11 * db * db)
+                    let lum = 0.299 * pr + 0.587 * pg + 0.114 * pb
+                    let lumDiff = abs(lum - bgLum)
+                    scores[r * grid + c] = max(colorDist * 1.15, lumDiff * 1.10)
+                }
+            }
+        }
+
+        // Adaptive threshold so the top ~36% most distinct foreground beads form a crisp iconic silhouette
+        let sortedScores = scores.sorted()
+        let p62 = sortedScores[min(sortedScores.count - 1, Int(Float(sortedScores.count) * 0.62))]
+        let maxScore = sortedScores.last ?? 0.01
+        let threshold = max(0.14, min(p62, maxScore * 0.45))
+
+        var weights = [Float](repeating: 0, count: grid * grid)
+        var litCount = 0
+        for i in 0..<scores.count {
+            if scores[i] >= threshold {
+                let norm = min(1.0, max(0.45, (scores[i] - threshold * 0.65) / max(0.08, maxScore - threshold * 0.65)))
+                weights[i] = norm
+                litCount += 1
+            }
+        }
+
+        // Fallback if image is near-uniform: light inner luminance contrast
+        if litCount < 6 {
+            for r in 1..<(grid - 1) {
+                for c in 1..<(grid - 1) {
+                    let (pr, pg, pb, _) = pixelRGBA(r, c)
+                    let lum = 0.299 * pr + 0.587 * pg + 0.114 * pb
+                    if abs(lum - bgLum) > 0.06 || lum > 0.55 {
+                        weights[r * grid + c] = 0.85
+                    }
+                }
+            }
+        }
+
+        // Auto-center active bounding box inside the `grid × grid` matrix so no asymmetric blank edge ever appears
+        var minR = grid, maxR = -1, minC = grid, maxC = -1
+        for r in 0..<grid {
+            for c in 0..<grid {
+                if weights[r * grid + c] >= 0.30 {
+                    minR = min(minR, r); maxR = max(maxR, r)
+                    minC = min(minC, c); maxC = max(maxC, c)
+                }
+            }
+        }
+        if maxR >= minR && maxC >= minC {
+            let spanR = maxR - minR + 1
+            let spanC = maxC - minC + 1
+            let shiftR = ((grid - spanR) / 2) - minR
+            let shiftC = ((grid - spanC) / 2) - minC
+            if shiftR != 0 || shiftC != 0 {
+                var centered = [Float](repeating: 0, count: grid * grid)
+                for r in minR...maxR {
+                    for c in minC...maxC {
+                        let nr = r + shiftR
+                        let nc = c + shiftC
+                        if nr >= 0 && nr < grid && nc >= 0 && nc < grid {
+                            centered[nr * grid + nc] = weights[r * grid + c]
+                        }
+                    }
+                }
+                weights = centered
+            }
+        }
+
+        dotRasterCache.setObject(weights.map { NSNumber(value: $0) } as NSArray, forKey: key)
+        return weights
+    }
+
+    /// Renders an `N×N` (`11×11` default) LED dot-matrix icon from continuous weights (`0.0...1.0`) at `@3x`
+    /// for both hand-crafted 11×11 glyphs and auto-rasterized App Store icons in Clear / Tinted widgets.
+    public static func renderSquareDotMatrix(
+        weights: [Float],
+        grid: Int,
+        side: CGFloat,
+        color: Color,
+        glowIntensity: Double = 0.78,
+        showDimBackdrop: Bool = true
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let g = max(5, grid)
+        let gap = max(0.75, side * 0.032)
+        let dotD = max(1.3, (side - CGFloat(g - 1) * gap) / CGFloat(g))
+        let pitch = dotD + gap
+        let gridSpan = CGFloat(g) * dotD + CGFloat(g - 1) * gap
+        let pad: CGFloat = max(3.0, dotD * 1.45)
+        let totalSize = CGSize(width: snapToPixel(side + pad * 2), height: snapToPixel(side + pad * 2))
+        let originX = (totalSize.width - gridSpan) * 0.5
+        let originY = (totalSize.height - gridSpan) * 0.5
+        let activeCG = resolvedCGColor(color)
+        let dimCG = UIColor(white: 1.0, alpha: 0.075).cgColor
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let strongPath = CGMutablePath()
+            let softPath = CGMutablePath()
+            let dimPath = CGMutablePath()
+            for r in 0..<g {
+                for c in 0..<g {
+                    let idx = r * g + c
+                    let w: Float = idx < weights.count ? weights[idx] : 0
+                    let rect = CGRect(
+                        x: originX + CGFloat(c) * pitch,
+                        y: originY + CGFloat(r) * pitch,
+                        width: dotD,
+                        height: dotD
+                    )
+                    if w >= 0.70 {
+                        strongPath.addEllipse(in: rect)
+                    } else if w >= 0.30 {
+                        softPath.addEllipse(in: rect)
+                    } else if showDimBackdrop {
+                        dimPath.addEllipse(in: rect)
+                    }
+                }
+            }
+            if !dimPath.isEmpty {
+                cg.setFillColor(dimCG)
+                cg.addPath(dimPath)
+                cg.fillPath()
+            }
+            if !softPath.isEmpty {
+                cg.setFillColor(activeCG.copy(alpha: 0.62) ?? activeCG)
+                cg.addPath(softPath)
+                cg.fillPath()
+            }
+            if !strongPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: strongPath,
+                    activeColor: activeCG,
+                    glowColor: activeCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotD
+                )
+            }
+        }
+        return (img, totalSize, pad)
+    }
+
+    /// Renders a 7×7 LED dot-matrix icon glyph at `@3x` for Folder Dot-Matrix Icon mode in Clear / Tinted widgets.
+    public static func renderSquareDotIcon7x7(
+        rows: [UInt8],
+        side: CGFloat,
+        color: Color,
+        glowIntensity: Double = 0.75
+    ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let grid = 7
+        let gap = max(0.8, side * 0.048)
+        let dotD = max(1.4, (side - CGFloat(grid - 1) * gap) / CGFloat(grid))
+        let pitch = dotD + gap
+        let pad: CGFloat = max(3.0, dotD * 1.3)
+        let totalSize = CGSize(width: snapToPixel(side + pad * 2), height: snapToPixel(side + pad * 2))
+        let activeCG = resolvedCGColor(color)
+        let dimCG = UIColor(white: 1.0, alpha: 0.08).cgColor
+
+        let renderer = makeRenderer(size: totalSize)
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setAllowsAntialiasing(true)
+            let litPath = CGMutablePath()
+            let dimPath = CGMutablePath()
+            for r in 0..<grid {
+                let mask: UInt8 = r < rows.count ? rows[r] : 0
+                for c in 0..<grid {
+                    let bit = (mask >> (6 - c)) & 1
+                    let rect = CGRect(
+                        x: pad + CGFloat(c) * pitch,
+                        y: pad + CGFloat(r) * pitch,
+                        width: dotD,
+                        height: dotD
+                    )
+                    if bit == 1 {
+                        litPath.addEllipse(in: rect)
+                    } else {
+                        dimPath.addEllipse(in: rect)
+                    }
+                }
+            }
+            if !dimPath.isEmpty {
+                cg.setFillColor(dimCG)
+                cg.addPath(dimPath)
+                cg.fillPath()
+            }
+            if !litPath.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: litPath,
+                    activeColor: activeCG,
+                    glowColor: activeCG,
+                    glowIntensity: glowIntensity,
+                    dotSize: dotD
+                )
+            }
+        }
+        return (img, totalSize, pad)
+    }
 }
 
 // MARK: - Hand-Crafted 13x13 Chinese + 5x7 ASCII Vector LED Page Title (Unified Phosphor Glow)
@@ -1182,6 +1712,51 @@ public enum KIWICJKTitleGlyphs {
             "..#....#...#.",
             "..#...#.....#",
             "..#..#......#"
+        ],
+        "组": [
+            "..#...######.",
+            ".#....#....#.",
+            "#..#..#....#.",
+            "####..######.",
+            "..#...#....#.",
+            ".#....#....#.",
+            "####..######.",
+            "......#....#.",
+            "...#..#....#.",
+            ".##...#....#.",
+            "#.....#....#.",
+            "....#########",
+            "............."
+        ],
+        "设": [
+            ".#.....####..",
+            "..#....#..#..",
+            ".......#..#..",
+            "####..#...###",
+            "...#..#......",
+            "...#...#####.",
+            "...#......#..",
+            "...#...#..#..",
+            "...#....##...",
+            "...#.#..##...",
+            "...##..#..#..",
+            "......#....#.",
+            ".....#......#"
+        ],
+        "置": [
+            ".###########.",
+            ".#..#...#..#.",
+            ".###########.",
+            "......#......",
+            ".###########.",
+            "..#########..",
+            "..#.......#..",
+            "..#########..",
+            "..#.......#..",
+            "..#########..",
+            "..#.......#..",
+            "..#########..",
+            "#############"
         ],
         "倒": [
             "..#.........#",

@@ -240,7 +240,9 @@ public enum KeychainVault {
     }
 
     public static func loadSecret(forKey key: String) -> String {
-        migrateLegacyValueIfNeeded(forKey: key)
+        if !didRunLegacyMigrationInProcess && !UserDefaults.standard.bool(forKey: legacyMigrationDoneKey) {
+            migrateLegacyValueIfNeeded(forKey: key)
+        }
         if let data = readKeychainItem(account: key, accessGroup: sharedAccessGroup, allowUnscopedFallback: true),
            let str = String(data: data, encoding: .utf8),
            !str.isEmpty {

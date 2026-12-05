@@ -156,16 +156,25 @@ public enum CalendarService {
 
     // MARK: - EventKit Live Schedule & Apple Reminders (To-Do) Sync
 
-    public static func fetchUpcomingSystemEvents(fallback: [CalendarEventSummary]) async -> [CalendarEventSummary] {
+    #if canImport(EventKit)
+    /// Single persistent `EKEventStore` per process avoids `remindd`/`calaccessd` XPC churn and ensures
+    /// reminders created via `createSystemReminder` are immediately locatable by `setSystemReminderCompletion`.
+    nonisolated(unsafe) private static let sharedEventStore = EKEventStore()
+    #endif
+
+    public static func fetchUpcomingSystemEvents(
+        fallback: [CalendarEventSummary],
+        requestAuthorizationIfNeeded: Bool = false
+    ) async -> [CalendarEventSummary] {
         let manualTodos = fallback.filter(\.isManualTodo)
         #if canImport(EventKit)
-        let store = EKEventStore()
+        let store = sharedEventStore
 
         // 1. Calendar Events Authorization & Fetch (Today + Next 7 Days)
         let calStatus = EKEventStore.authorizationStatus(for: .event)
         var calGranted = (calStatus == .fullAccess)
         #if !KIWI_WIDGET_EXTENSION
-        if calStatus == .notDetermined {
+        if requestAuthorizationIfNeeded && calStatus == .notDetermined {
             calGranted = (try? await store.requestFullAccessToEvents()) ?? false
         }
         #endif
@@ -174,7 +183,7 @@ public enum CalendarService {
         let remStatus = EKEventStore.authorizationStatus(for: .reminder)
         var remGranted = (remStatus == .fullAccess)
         #if !KIWI_WIDGET_EXTENSION
-        if remStatus == .notDetermined {
+        if requestAuthorizationIfNeeded && remStatus == .notDetermined {
             remGranted = (try? await store.requestFullAccessToReminders()) ?? false
         }
         #endif
@@ -196,9 +205,10 @@ public enum CalendarService {
 
         if remGranted {
             let reminderSummaries: [CalendarEventSummary] = await withCheckedContinuation { cont in
+                // IMPORTANT: Pass `ending: nil` so incomplete reminders WITHOUT a due date are included too!
                 let predicate = store.predicateForIncompleteReminders(
                     withDueDateStarting: nil,
-                    ending: endWindow,
+                    ending: nil,
                     calendars: nil
                 )
                 store.fetchReminders(matching: predicate) { rawList in
@@ -209,7 +219,7 @@ public enum CalendarService {
                         if da != db { return da < db }
                         return a.priority < b.priority
                     }
-                    let mapped: [CalendarEventSummary] = sorted.prefix(6).map { rem in
+                    let mapped: [CalendarEventSummary] = sorted.prefix(24).map { rem in
                         let timeLabel: String
                         if let comps = rem.dueDateComponents, let due = cal.date(from: comps) {
                             if comps.hour != nil {
@@ -227,7 +237,8 @@ public enum CalendarService {
                             colorHex: "#5CE1F5",
                             isAllDay: false,
                             isReminder: true,
-                            isManualTodo: false
+                            isManualTodo: false,
+                            isCompleted: rem.isCompleted
                         )
                     }
                     cont.resume(returning: mapped)
@@ -243,7 +254,7 @@ public enum CalendarService {
                     ev.isAllDay ? ev.endDate >= startOfToday : ev.endDate > now
                 }
                 .sorted(by: { $0.startDate < $1.startDate })
-                .prefix(6)
+                .prefix(8)
 
             for ev in ekEvents {
                 let timeLabel: String
@@ -266,9 +277,130 @@ public enum CalendarService {
             }
         }
 
-        return Array(combined.prefix(8))
+        return Array(combined.prefix(32))
         #else
         return fallback
+        #endif
+    }
+
+    // MARK: - Bidirectional System Reminders (Apple 提醒事项) Write & Complete Sync
+
+    #if canImport(EventKit)
+    private static func locateReminder(rawIdentifier: String, in store: EKEventStore) async -> EKReminder? {
+        if let direct = store.calendarItem(withIdentifier: rawIdentifier) as? EKReminder {
+            return direct
+        }
+        // Fallback: query all reminders in case `calendarItem(withIdentifier:)` hasn't indexed a newly created item yet
+        return await withCheckedContinuation { cont in
+            let pred = store.predicateForReminders(in: nil)
+            store.fetchReminders(matching: pred) { list in
+                let matched = (list ?? []).first {
+                    $0.calendarItemIdentifier == rawIdentifier || $0.calendarItemExternalIdentifier == rawIdentifier
+                }
+                cont.resume(returning: matched)
+            }
+        }
+    }
+    #endif
+
+    /// Creates a real `EKReminder` in Apple's System Reminders app so tasks added in KIWI sync across iOS & iCloud!
+    public static func createSystemReminder(
+        title: String,
+        tag: String = "今日",
+        colorHex: String = "#5CE1F5"
+    ) async -> CalendarEventSummary? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return nil }
+        #if canImport(EventKit)
+        let store = sharedEventStore
+        let status = EKEventStore.authorizationStatus(for: .reminder)
+        var granted = (status == .fullAccess)
+        #if !KIWI_WIDGET_EXTENSION
+        if status == .notDetermined {
+            granted = (try? await store.requestFullAccessToReminders()) ?? false
+        }
+        #endif
+        guard granted else { return nil }
+        guard let targetCalendar = store.defaultCalendarForNewReminders()
+            ?? store.calendars(for: .reminder).first(where: \.allowsContentModifications) else {
+            return nil
+        }
+
+        let reminder = EKReminder(eventStore: store)
+        reminder.title = cleanTitle
+        reminder.calendar = targetCalendar
+        reminder.isCompleted = false
+        do {
+            try store.save(reminder, commit: true)
+            return CalendarEventSummary(
+                id: "rem-" + reminder.calendarItemIdentifier,
+                title: cleanTitle,
+                timeText: tag.isEmpty ? "待办" : tag,
+                colorHex: colorHex,
+                isAllDay: false,
+                isReminder: true,
+                isManualTodo: false,
+                isCompleted: false
+            )
+        } catch {
+            return nil
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    /// Writes check-off / uncheck completion state directly back to Apple's System Reminders (`EKReminder`).
+    @discardableResult
+    public static func setSystemReminderCompletion(itemID: String, isCompleted: Bool) async -> Bool {
+        guard itemID.hasPrefix("rem-") else { return false }
+        let rawIdentifier = String(itemID.dropFirst(4))
+        guard !rawIdentifier.isEmpty else { return false }
+        #if canImport(EventKit)
+        let store = sharedEventStore
+        let status = EKEventStore.authorizationStatus(for: .reminder)
+        var granted = (status == .fullAccess)
+        #if !KIWI_WIDGET_EXTENSION
+        if status == .notDetermined {
+            granted = (try? await store.requestFullAccessToReminders()) ?? false
+        }
+        #endif
+        guard granted else { return false }
+        guard let reminder = await locateReminder(rawIdentifier: rawIdentifier, in: store) else {
+            return false
+        }
+        reminder.isCompleted = isCompleted
+        reminder.completionDate = isCompleted ? Date() : nil
+        do {
+            try store.save(reminder, commit: true)
+            return true
+        } catch {
+            return false
+        }
+        #else
+        return false
+        #endif
+    }
+
+    @discardableResult
+    public static func deleteSystemReminder(itemID: String) async -> Bool {
+        guard itemID.hasPrefix("rem-") else { return false }
+        let rawIdentifier = String(itemID.dropFirst(4))
+        guard !rawIdentifier.isEmpty else { return false }
+        #if canImport(EventKit)
+        let store = sharedEventStore
+        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
+              let reminder = await locateReminder(rawIdentifier: rawIdentifier, in: store) else {
+            return false
+        }
+        do {
+            try store.remove(reminder, commit: true)
+            return true
+        } catch {
+            return false
+        }
+        #else
+        return false
         #endif
     }
 }

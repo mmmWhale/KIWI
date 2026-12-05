@@ -12,14 +12,15 @@ struct StyleStudioView: View {
     @Environment(\.kiwiContentWidth) private var contentWidth
 
     private enum StudioFilter: String, CaseIterable, Identifiable {
-        case all = "全部"
-        case appearance = "外观材质"
-        case components = "组件配置"
+        case appearance = "视觉材质"
+        case clockCalendarTodo = "时钟日历待办"
+        case otherWidgets = "天气电池文字"
 
         var id: String { rawValue }
     }
 
-    @State private var activeFilter: StudioFilter = .all
+    @State private var activeFilter: StudioFilter = .appearance
+    @FocusState private var isTodoInputFocused: Bool
 
     // Clock Jump Feedback
     @State private var clockJumpStatus: String = ""
@@ -39,12 +40,13 @@ struct StyleStudioView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 headerAndFilterBar
 
                 let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
 
-                if activeFilter == .all || activeFilter == .appearance {
+                switch activeFilter {
+                case .appearance:
                     if isWideCanvas {
                         HStack(alignment: .top, spacing: 14) {
                             VStack(spacing: 14) {
@@ -65,38 +67,49 @@ struct StyleStudioView: View {
                         liveSpecimenCard
                         visualMaterialsCard
                         dotColorPickerCard
-                        progressGeometryCard
                         opticalSlidersCard
+                        progressGeometryCard
                         accentPresetsCard
                     }
-                }
 
-                if activeFilter == .all || activeFilter == .components {
-                    if activeFilter == .all {
-                        sectionDividerTitle("组件内容与系统联动")
-                    }
+                case .clockCalendarTodo:
                     if isWideCanvas {
-                        // Balanced 2-column masonry (~824pt Left vs ~840pt Right — zero blank trailing void!)
                         HStack(alignment: .top, spacing: 14) {
                             VStack(spacing: 14) {
                                 clockAndJumpSection
-                                dotTextStudioCard
+                                newCalendarShowcaseCard
                             }
                             .frame(width: colWidth, alignment: .top)
 
                             VStack(spacing: 14) {
-                                weatherStudioCard
                                 calendarTodoCard
-                                batteryAndTelemetrySection
                             }
                             .frame(width: colWidth, alignment: .top)
                         }
                     } else {
                         clockAndJumpSection
-                        dotTextStudioCard
-                        weatherStudioCard
+                        newCalendarShowcaseCard
                         calendarTodoCard
+                    }
+
+                case .otherWidgets:
+                    if isWideCanvas {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                weatherStudioCard
+                                dotTextStudioCard
+                            }
+                            .frame(width: colWidth, alignment: .top)
+
+                            VStack(spacing: 14) {
+                                batteryAndTelemetrySection
+                            }
+                            .frame(width: colWidth, alignment: .top)
+                        }
+                    } else {
+                        weatherStudioCard
                         batteryAndTelemetrySection
+                        dotTextStudioCard
                     }
                 }
 
@@ -111,9 +124,29 @@ struct StyleStudioView: View {
             )
         }
         .kiwiDismissKeyboardOnTap()
+        .onChange(of: store.pendingQuickAction, initial: true) { _, action in
+            guard action == "addTodo" else { return }
+            activeFilter = .clockCalendarTodo
+            store.pendingQuickAction = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                isTodoInputFocused = true
+            }
+        }
+        #if DEBUG
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            if let idx = args.firstIndex(of: "-kiwiStudioFilter"), idx + 1 < args.count {
+                switch args[idx + 1].lowercased() {
+                case "clock", "todo": activeFilter = .clockCalendarTodo
+                case "other", "weather": activeFilter = .otherWidgets
+                default: activeFilter = .appearance
+                }
+            }
+        }
+        #endif
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                KIWIDotMatrixTitle("效果调校", theme: store.theme)
+                KIWIDotMatrixTitle("组件设置", theme: store.theme)
             }
             .kiwiNoGlassPill()
 
@@ -142,7 +175,10 @@ struct StyleStudioView: View {
                 } label: {
                     Text(tab.rawValue)
                         .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 4)
                         .padding(.vertical, 8)
                         .background(
                             Capsule().fill(active ? Color.white : Color.white.opacity(0.08))
@@ -496,10 +532,28 @@ struct StyleStudioView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("时间组件显示秒数 (HH:mm:ss)")
+                        Text("时钟显示秒数 / 秒针 (HH:mm:ss)")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
-                        Text("关闭秒数时在系统「透明 / 色调」模式下支持全彩点阵；长按桌面时钟组件可独立开关")
+                        Text("控制数字时钟秒数与圆形表盘秒针；长按桌面时钟组件可独立开关")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.50))
+                    }
+                }
+                .tint(store.theme.accent.primaryColor)
+
+                Toggle(isOn: Binding(
+                    get: { store.theme.showClockTicks },
+                    set: { newVal in
+                        store.theme.showClockTicks = newVal
+                        store.saveAndReloadWidgets()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("圆形时钟显示 1–12 点刻度")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("开启在表盘内圈显示 1–12 点数字刻度，关闭恢复极简 60 点环形表盘；长按小组件可独立设置")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.50))
                     }
@@ -508,15 +562,22 @@ struct StyleStudioView: View {
 
                 TimelineView(.periodic(from: .now, by: store.theme.showClockSeconds ? 1.0 : 15.0)) { context in
                     VStack(spacing: 12) {
+                        CircularDotMatrixClockView(theme: store.theme, size: .medium, now: context.date)
+                            .frame(height: 92)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
+                            .contentShape(RoundedRectangle(cornerRadius: 20))
+                            .onTapGesture { triggerClockAppJump() }
+
                         PureTimeMatrixContentView(theme: store.theme, size: .medium, now: context.date)
-                            .frame(height: 84)
+                            .frame(height: 80)
                             .padding(10)
                             .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
                             .contentShape(RoundedRectangle(cornerRadius: 20))
                             .onTapGesture { triggerClockAppJump() }
 
                         ClockMatrixContentView(theme: store.theme, size: .medium, now: context.date)
-                            .frame(height: 82)
+                            .frame(height: 80)
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
                             .contentShape(RoundedRectangle(cornerRadius: 20))
@@ -690,6 +751,54 @@ struct StyleStudioView: View {
         }
     }
 
+    private var newCalendarShowcaseCard: some View {
+        KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("月度日历与当日点阵日历", systemImage: "calendar")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        let secs = Int(Date().timeIntervalSinceReferenceDate)
+                        if let url = URL(string: "calshow:\(secs)") {
+                            openURL(url)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.forward.app.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("系统日历")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(.black.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(store.theme.resolvedAccentColor))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 12) {
+                    DayNumberCalendarContentView(theme: store.theme, size: .small, now: Date())
+                        .padding(12)
+                        .frame(width: 136, height: 136)
+                        .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
+
+                    MonthCalendarMatrixContentView(events: store.calendarEvents, theme: store.theme, size: .small, now: Date())
+                        .padding(12)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 136)
+                        .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
+                }
+
+                Text("可在桌面小组件库添加「当日点阵日历」（如 12月5日显示点阵数字 5）与「月度日历组件」（显示本月全部日期），点击均直接跳转系统日历。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+        }
+    }
+
     private var weatherStudioCard: some View {
         KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
@@ -709,6 +818,11 @@ struct StyleStudioView: View {
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
+
+                WeatherMatrixContentView(weather: store.weather, theme: store.theme, size: .medium)
+                    .frame(height: 92)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
 
                 HStack(spacing: 8) {
                     Button {
@@ -843,47 +957,74 @@ struct StyleStudioView: View {
     }
 
     private var calendarTodoCard: some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
-            VStack(alignment: .leading, spacing: 11) {
+        let bulletAccent: Color = (store.theme.dotColor == .pureWhite) ? .white : store.theme.resolvedAccentColor
+        let completedCount = store.calendarEvents.filter(\.isCompleted).count
+
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("日历日程与待办事项", systemImage: "checklist")
+                    Label("TODO 待办事项与提醒同步", systemImage: "checklist")
                         .font(.system(size: 14, weight: .bold))
                         .lineLimit(1)
                     Spacer()
-                    Button("同步日历与提醒") {
+                    if completedCount > 0 {
+                        Button("清理已完成") {
+                            store.removeCompletedManualTodos()
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .padding(.trailing, 4)
+                    }
+                    Button {
+                        KIWIKeyboard.dismiss()
+                        if let url = URL(string: "x-apple-reminderkit://") {
+                            openURL(url)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.forward.app.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("提醒事项")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(.black.opacity(0.9))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(store.theme.resolvedAccentColor))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button("同步") {
                         KIWIKeyboard.dismiss()
                         let fallbackEvents = store.calendarEvents
                         Task { @MainActor in
                             let events = await CalendarService.fetchUpcomingSystemEvents(
-                                fallback: fallbackEvents
+                                fallback: fallbackEvents,
+                                requestAuthorizationIfNeeded: true
                             )
                             store.applyRefreshedRuntimeData(calendarEvents: events)
                         }
                     }
                     .font(.system(size: 11.5, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(store.theme.accent.primaryColor)
                 }
 
-                Toggle(isOn: Binding(
-                    get: { store.theme.showCalendarTodos },
-                    set: { store.theme.showCalendarTodos = $0; store.saveAndReloadWidgets() }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("日历小组件中间显示待办提醒")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text("也可长按桌面单个日历小组件单独开启或关闭")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.48))
-                    }
-                }
-                .tint(store.theme.accent.primaryColor)
+                // Live Preview of the Interactive Home Screen TODO Widget
+                TodoListMatrixContentView(
+                    events: store.calendarEvents,
+                    theme: store.theme,
+                    size: .medium,
+                    pageIndex: store.todoWidgetPage
+                )
+                .frame(height: 124)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.04)))
 
                 HStack(spacing: 8) {
-                    TextField("快速新增待办事项（开启上方开关后显示在日历中间）", text: $newTodoTitle)
-                        .font(.system(size: 12))
-                        .padding(9)
+                    TextField("输入新 TODO 待办事项...", text: $newTodoTitle)
+                        .focused($isTodoInputFocused)
+                        .font(.system(size: 12.5))
+                        .padding(9.5)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
                         .submitLabel(.done)
                         .onSubmit {
@@ -895,46 +1036,67 @@ struct StyleStudioView: View {
                         KIWIKeyboard.dismiss()
                         addManualTodoItem()
                     } label: {
-                        Text("添加")
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                        Text("新增")
+                            .font(.system(size: 12, weight: .bold))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 9.5)
                             .background(RoundedRectangle(cornerRadius: 10).fill(store.theme.accent.primaryColor))
                             .foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
                 }
 
+                Toggle(isOn: Binding(
+                    get: { store.theme.showCalendarTodos },
+                    set: { store.theme.showCalendarTodos = $0; store.saveAndReloadWidgets() }
+                )) {
+                    Text("在经典点阵日历组件中间同步显示待办")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .tint(store.theme.accent.primaryColor)
+
                 if store.calendarEvents.isEmpty {
-                    Text("点击右上角授权读取系统「日历」与「提醒事项」，或在上方直接添加待办任务。")
-                        .font(.system(size: 11.5))
+                    Text("在上方新增待办或点右上角同步系统「提醒事项」，桌面「TODO 待办事项」组件可直接点击勾选完成。")
+                        .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.5))
                 } else {
-                    ForEach(store.calendarEvents) { ev in
-                        HStack(spacing: 8) {
-                            Image(systemName: (ev.isReminder || ev.isManualTodo) ? "circle" : "circle.fill")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Color(kiwiHex: ev.colorHex))
-                            Text(ev.timeText)
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Color(kiwiHex: ev.colorHex))
-                                .lineLimit(1)
-                                .frame(width: 46, alignment: .leading)
-                            Text(ev.title)
-                                .font(.system(size: 12.5))
-                                .lineLimit(1)
-                            Spacer()
-                            if ev.isManualTodo {
+                    VStack(spacing: 7) {
+                        ForEach(store.calendarEvents) { ev in
+                            HStack(spacing: 9) {
                                 Button {
-                                    store.calendarEvents.removeAll { $0.id == ev.id }
-                                    store.saveAndReloadWidgets()
+                                    store.toggleTodoCompletion(id: ev.id)
                                 } label: {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(store.theme.accent.primaryColor)
+                                    Image(systemName: ev.isCompleted ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(ev.isCompleted ? bulletAccent.opacity(0.65) : bulletAccent)
                                 }
                                 .buttonStyle(.plain)
+
+                                Text(ev.timeText)
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(ev.isCompleted ? bulletAccent.opacity(0.45) : bulletAccent)
+                                    .lineLimit(1)
+
+                                Text(ev.title)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .strikethrough(ev.isCompleted, color: .white.opacity(0.5))
+                                    .foregroundStyle(.white.opacity(ev.isCompleted ? 0.45 : 0.92))
+                                    .lineLimit(1)
+
+                                Spacer()
+
+                                if ev.isManualTodo || ev.id.hasPrefix("rem-") {
+                                    Button(role: .destructive) {
+                                        store.removeTodoItem(id: ev.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.white.opacity(0.42))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
+                            .padding(.vertical, 3)
                         }
                     }
                 }
@@ -961,17 +1123,8 @@ struct StyleStudioView: View {
     private func addManualTodoItem() {
         let clean = newTodoTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let item = CalendarEventSummary(
-            title: clean,
-            timeText: newTodoTimeLabel,
-            colorHex: "#5CE1F5",
-            isAllDay: false,
-            isReminder: true,
-            isManualTodo: true
-        )
-        store.calendarEvents.insert(item, at: 0)
+        store.addManualTodo(title: clean, tag: newTodoTimeLabel)
         newTodoTitle = ""
-        store.saveAndReloadWidgets()
     }
 
     private func performCitySearch() {

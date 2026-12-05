@@ -274,8 +274,8 @@ public enum WeatherService {
             "https://api.open-meteo.com/v1/forecast" +
             "?latitude=\(String(format: "%.4f", latitude))&longitude=\(String(format: "%.4f", longitude))" +
             "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m" +
-            "&hourly=temperature_2m,weather_code" +
-            "&daily=temperature_2m_max,temperature_2m_min,uv_index_max" +
+            "&hourly=temperature_2m,weather_code,precipitation_probability" +
+            "&daily=temperature_2m_max,temperature_2m_min,uv_index_max,precipitation_probability_max" +
             "&forecast_days=2&timezone=auto"
 
         guard let url = URL(string: urlString) else { return nil }
@@ -296,12 +296,16 @@ public enum WeatherService {
         let cond = mapWMO(code: curCode, isDay: isDay)
 
         var hourlyItems: [HourlyForecastItem] = []
+        var currentRainProb: Int? = nil
         if let hourly = decoded.hourly,
            let times = hourly.time,
            let temps = hourly.temperature_2m,
            let codes = hourly.weather_code {
             let currentHourISO = String((decoded.current.time ?? "").prefix(13))
             let startIndex = currentHourISO.isEmpty ? 0 : (times.firstIndex(where: { $0.hasPrefix(currentHourISO) }) ?? 0)
+            if let probs = hourly.precipitation_probability, startIndex < probs.count, let p = probs[startIndex] {
+                currentRainProb = Int(p.rounded())
+            }
 
             for step in 0..<5 {
                 let idx = startIndex + step
@@ -335,6 +339,8 @@ public enum WeatherService {
         let maxT = decoded.daily?.temperature_2m_max?.compactMap { $0 }.first ?? (currentTemp + 3)
         let minT = decoded.daily?.temperature_2m_min?.compactMap { $0 }.first ?? (currentTemp - 4)
         let uv = Int((decoded.daily?.uv_index_max?.compactMap { $0 }.first ?? 4.0).rounded())
+        let dailyRainProb = decoded.daily?.precipitation_probability_max?.compactMap { $0 }.first.map { Int($0.rounded()) }
+        let rainProb = min(100, max(0, max(currentRainProb ?? 0, dailyRainProb ?? 0)))
 
         return WeatherSnapshot(
             cityName: cityName,
@@ -348,6 +354,7 @@ public enum WeatherService {
             uvIndex: uv,
             windSpeedKph: decoded.current.wind_speed_10m ?? 10.0,
             aqi: fallback.aqi,
+            precipitationProbability: rainProb,
             condition: cond,
             hourly: hourlyItems,
             hasValidReading: true,
@@ -390,7 +397,12 @@ public enum WeatherService {
                             struct Summary: Decodable {
                                 let symbol_code: String?
                             }
+                            struct PeriodDetails: Decodable {
+                                let probability_of_precipitation: Double?
+                                let precipitation_amount: Double?
+                            }
                             let summary: Summary?
+                            let details: PeriodDetails?
                         }
                         let instant: Instant?
                         let next_1_hours: Period?
@@ -458,6 +470,26 @@ public enum WeatherService {
 
         let humidity = Int((currentEntry.data?.instant?.details?.relative_humidity ?? 52.0).rounded())
         let windKph = (currentEntry.data?.instant?.details?.wind_speed ?? 3.0) * 3.6
+        let metRainProb: Int = {
+            if let p = currentEntry.data?.next_1_hours?.details?.probability_of_precipitation
+                ?? currentEntry.data?.next_6_hours?.details?.probability_of_precipitation {
+                return min(100, max(0, Int(p.rounded())))
+            }
+            let precipMM = max(
+                currentEntry.data?.next_1_hours?.details?.precipitation_amount ?? 0,
+                currentEntry.data?.next_6_hours?.details?.precipitation_amount ?? 0
+            )
+            if precipMM >= 2.0 { return 85 }
+            if precipMM >= 0.4 { return 65 }
+            if precipMM > 0.0 { return 40 }
+            switch cond {
+            case .thunderstorm: return 85
+            case .rain, .snow: return 70
+            case .cloudy, .fog: return 20
+            case .partlyCloudy: return 10
+            case .clearDay, .clearNight: return 0
+            }
+        }()
 
         return WeatherSnapshot(
             cityName: cityName,
@@ -471,6 +503,7 @@ public enum WeatherService {
             uvIndex: 4,
             windSpeedKph: windKph,
             aqi: fallback.aqi,
+            precipitationProbability: metRainProb,
             condition: cond,
             hourly: hourlyItems,
             hasValidReading: true,
@@ -508,8 +541,12 @@ public enum WeatherService {
                 let weatherCode: String?
             }
             struct WeatherDay: Decodable {
+                struct Hourly: Decodable {
+                    let chanceofrain: String?
+                }
                 let maxtempC: String?
                 let mintempC: String?
+                let hourly: [Hourly]?
             }
             let current_condition: [CurrentCond]?
             let weather: [WeatherDay]?
@@ -539,6 +576,7 @@ public enum WeatherService {
             let day = decoded.weather?.first
             let hi = parseInt(day?.maxtempC) ?? (temp + 3)
             let lo = parseInt(day?.mintempC) ?? (temp - 4)
+            let wttrRain = day?.hourly?.compactMap { parseInt($0.chanceofrain) }.max() ?? 0
 
             return WeatherSnapshot(
                 cityName: cityName,
@@ -552,6 +590,7 @@ public enum WeatherService {
                 uvIndex: parseInt(cur.uvIndex) ?? 4,
                 windSpeedKph: Double(cur.windspeedKmph ?? "") ?? 10.0,
                 aqi: fallback.aqi,
+                precipitationProbability: min(100, max(0, wttrRain)),
                 condition: cond,
                 hourly: [],
                 hasValidReading: true,
@@ -621,11 +660,13 @@ private struct OpenMeteoDTO: Decodable {
         let time: [String]?
         let temperature_2m: [Double?]?
         let weather_code: [Double?]?
+        let precipitation_probability: [Double?]?
     }
     struct DailyBlock: Decodable {
         let temperature_2m_max: [Double?]?
         let temperature_2m_min: [Double?]?
         let uv_index_max: [Double?]?
+        let precipitation_probability_max: [Double?]?
     }
     let current: CurrentBlock
     let hourly: HourlyBlock?

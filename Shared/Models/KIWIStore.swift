@@ -18,6 +18,10 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
     public var folders: [LauncherFolder]
     public var workTimer: WorkTimerState
     public var dotBanner: DotTextBannerConfig
+    /// Sticky completion overrides keyed by TODO item ID so in-flight EventKit refreshes NEVER revert a user's check-off!
+    public var todoCompletionOverrides: [String: Bool]
+    /// Current interactive page index for the Home Screen TODO widget when items exceed single-page capacity
+    public var todoWidgetPage: Int
 
     public init(
         theme: KIWIThemeConfiguration,
@@ -29,7 +33,9 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         calendarEvents: [CalendarEventSummary],
         folders: [LauncherFolder],
         workTimer: WorkTimerState = WorkTimerState(),
-        dotBanner: DotTextBannerConfig = DotTextBannerConfig()
+        dotBanner: DotTextBannerConfig = DotTextBannerConfig(),
+        todoCompletionOverrides: [String: Bool] = [:],
+        todoWidgetPage: Int = 0
     ) {
         self.theme = theme
         self.quotaAccounts = quotaAccounts
@@ -41,12 +47,14 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         self.folders = folders
         self.workTimer = workTimer
         self.dotBanner = dotBanner
+        self.todoCompletionOverrides = todoCompletionOverrides
+        self.todoWidgetPage = max(0, todoWidgetPage)
     }
 
     private enum CodingKeys: String, CodingKey {
         case theme, quotaAccounts, quotaBridgeURL, countdowns
         case telemetry, weather, calendarEvents, folders
-        case workTimer, dotBanner
+        case workTimer, dotBanner, todoCompletionOverrides, todoWidgetPage
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,6 +70,8 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
         folders = try c.decodeIfPresent([LauncherFolder].self, forKey: .folders) ?? fallback.folders
         workTimer = try c.decodeIfPresent(WorkTimerState.self, forKey: .workTimer) ?? WorkTimerState()
         dotBanner = try c.decodeIfPresent(DotTextBannerConfig.self, forKey: .dotBanner) ?? DotTextBannerConfig()
+        todoCompletionOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .todoCompletionOverrides) ?? [:]
+        todoWidgetPage = max(0, try c.decodeIfPresent(Int.self, forKey: .todoWidgetPage) ?? 0)
     }
 }
 
@@ -155,6 +165,8 @@ public final class KIWIStore: ObservableObject {
     nonisolated private static let snapshotLock = NSLock()
     nonisolated private static let ioQueue = DispatchQueue(label: "com.eat5kiwis.store.io", qos: .userInitiated)
     private var reloadDebounceTask: Task<Void, Never>? = nil
+    private var hasPendingAllWidgetReload: Bool = false
+    private var pendingTargetedWidgetKinds: Set<String> = []
 
     @Published public var theme: KIWIThemeConfiguration
     @Published public var quotaAccounts: [AIQuotaAccount]
@@ -166,7 +178,10 @@ public final class KIWIStore: ObservableObject {
     @Published public var folders: [LauncherFolder]
     @Published public var workTimer: WorkTimerState
     @Published public var dotBanner: DotTextBannerConfig
+    @Published public var todoCompletionOverrides: [String: Bool]
+    @Published public var todoWidgetPage: Int
     @Published public var pendingDeepLinkTab: String? = nil
+    @Published public var pendingQuickAction: String? = nil
 
     public static let shared = KIWIStore()
 
@@ -182,9 +197,19 @@ public final class KIWIStore: ObservableObject {
         self.telemetry = initial.telemetry
         self.weather = initial.weather
         self.calendarEvents = initial.calendarEvents
-        self.folders = initial.folders
+        self.folders = initial.folders.map { folder in
+            var copy = folder
+            for idx in copy.apps.indices {
+                if copy.apps[idx].bundleIdentifier == "com.apple.mobileslideshow" && copy.apps[idx].name == "相册" {
+                    copy.apps[idx].name = "照片"
+                }
+            }
+            return copy
+        }
         self.workTimer = initial.workTimer
         self.dotBanner = initial.dotBanner
+        self.todoCompletionOverrides = initial.todoCompletionOverrides
+        self.todoWidgetPage = initial.todoWidgetPage
 
         // Defer Keychain migration and initial snapshot promotion off @MainActor so cold launch never stalls!
         Self.ioQueue.async {
@@ -268,7 +293,9 @@ public final class KIWIStore: ObservableObject {
             calendarEvents: calendarEvents,
             folders: folders,
             workTimer: workTimer,
-            dotBanner: dotBanner
+            dotBanner: dotBanner,
+            todoCompletionOverrides: todoCompletionOverrides,
+            todoWidgetPage: todoWidgetPage
         )
     }
 
@@ -280,6 +307,11 @@ public final class KIWIStore: ObservableObject {
         weatherRequestedCity: String? = nil
     ) {
         var inMemory = currentSnapshot()
+        // Absorb any cross-process widget check-offs (from ToggleTodoItemIntent / PageTodoWidgetIntent)
+        for (id, val) in merged.todoCompletionOverrides {
+            inMemory.todoCompletionOverrides[id] = val
+        }
+        inMemory.todoWidgetPage = merged.todoWidgetPage
         Self.applyRuntimeMerge(
             into: &inMemory,
             telemetry: merged.telemetry,
@@ -293,7 +325,63 @@ public final class KIWIStore: ObservableObject {
         self.quotaAccounts = inMemory.quotaAccounts
         self.weather = inMemory.weather
         self.calendarEvents = inMemory.calendarEvents
+        self.todoCompletionOverrides = inMemory.todoCompletionOverrides
+        self.todoWidgetPage = inMemory.todoWidgetPage
         self.workTimer = merged.workTimer
+    }
+
+    private static func telemetryDisplayChanged(_ old: TelemetrySnapshot, _ new: TelemetrySnapshot) -> Bool {
+        Int((old.cpuUsage * 100).rounded()) != Int((new.cpuUsage * 100).rounded())
+            || Int((old.memoryUsage * 100).rounded()) != Int((new.memoryUsage * 100).rounded())
+            || Int((old.batteryLevel * 100).rounded()) != Int((new.batteryLevel * 100).rounded())
+            || old.isCharging != new.isCharging
+            || old.thermalLabel != new.thermalLabel
+            || Int((old.storageUsage * 100).rounded()) != Int((new.storageUsage * 100).rounded())
+    }
+
+    private static func quotaDisplayChanged(_ old: [AIQuotaAccount], _ new: [AIQuotaAccount]) -> Bool {
+        guard old.count == new.count else { return true }
+        for (a, b) in zip(old, new) {
+            if a.id != b.id
+                || a.platform != b.platform
+                || a.planLabel != b.planLabel
+                || a.accountAlias != b.accountAlias
+                || a.isEnabled != b.isEnabled
+                || a.syncState != b.syncState
+                || a.secondaryLabel != b.secondaryLabel
+                || a.hasFiveHourData != b.hasFiveHourData
+                || a.hasWeeklyData != b.hasWeeklyData
+                || a.hasFiveHourReset != b.hasFiveHourReset
+                || a.hasWeeklyReset != b.hasWeeklyReset
+                || a.metricKind != b.metricKind
+                || a.valueDisplayMode != b.valueDisplayMode
+                || a.currencySymbol != b.currencySymbol
+                || a.unit != b.unit
+                || abs(a.usedValue - b.usedValue) > 0.001
+                || abs(a.totalLimit - b.totalLimit) > 0.001
+                || abs(a.weeklyUsedValue - b.weeklyUsedValue) > 0.001
+                || abs(a.weeklyTotalLimit - b.weeklyTotalLimit) > 0.001
+                || abs(a.resetDate.timeIntervalSince(b.resetDate)) > 30
+                || abs(a.weeklyResetDate.timeIntervalSince(b.weeklyResetDate)) > 30 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func weatherDisplayChanged(_ old: WeatherSnapshot, _ new: WeatherSnapshot) -> Bool {
+        old.cityName != new.cityName
+            || old.temperature != new.temperature
+            || old.highTemp != new.highTemp
+            || old.lowTemp != new.lowTemp
+            || old.feelsLike != new.feelsLike
+            || old.humidity != new.humidity
+            || old.uvIndex != new.uvIndex
+            || old.aqi != new.aqi
+            || old.precipitationProbability != new.precipitationProbability
+            || old.condition != new.condition
+            || old.hasValidReading != new.hasValidReading
+            || old.hourly != new.hourly
     }
 
     /// Safely merges freshly sampled runtime metrics (quotas, telemetry, weather, calendar) into BOTH
@@ -307,6 +395,11 @@ public final class KIWIStore: ObservableObject {
         weatherRequestedCity: String? = nil,
         calendarEvents: [CalendarEventSummary]? = nil
     ) {
+        let prevTelemetry = self.telemetry
+        let prevQuotas = self.quotaAccounts
+        let prevWeather = self.weather
+        let prevEvents = self.calendarEvents
+
         var inMemory = currentSnapshot()
         Self.applyRuntimeMerge(
             into: &inMemory,
@@ -321,6 +414,7 @@ public final class KIWIStore: ObservableObject {
         self.quotaAccounts = inMemory.quotaAccounts
         self.weather = inMemory.weather
         self.calendarEvents = inMemory.calendarEvents
+        self.todoCompletionOverrides = inMemory.todoCompletionOverrides
 
         Self.ioQueue.async {
             _ = Self.mergeAndPersistRuntimeData(
@@ -331,12 +425,26 @@ public final class KIWIStore: ObservableObject {
                 weatherRequestedCity: weatherRequestedCity,
                 calendarEvents: calendarEvents
             )
-            #if canImport(WidgetKit)
-            Task { @MainActor in
-                WidgetCenter.shared.reloadAllTimelines()
-            }
-            #endif
         }
+
+        #if canImport(WidgetKit)
+        var changedKinds: [String] = []
+        if telemetry != nil && Self.telemetryDisplayChanged(prevTelemetry, inMemory.telemetry) {
+            changedKinds.append(contentsOf: KIWIInstalledWidgetsCache.telemetryKinds)
+        }
+        if refreshedQuotas != nil && Self.quotaDisplayChanged(prevQuotas, inMemory.quotaAccounts) {
+            changedKinds.append(contentsOf: KIWIInstalledWidgetsCache.quotaKinds)
+        }
+        if weather != nil && Self.weatherDisplayChanged(prevWeather, inMemory.weather) {
+            changedKinds.append("KIWIWeatherWidget")
+        }
+        if calendarEvents != nil && prevEvents != inMemory.calendarEvents {
+            changedKinds.append(contentsOf: KIWIInstalledWidgetsCache.calendarKinds)
+        }
+        if !changedKinds.isEmpty {
+            scheduleDebouncedWidgetReload(kinds: changedKinds)
+        }
+        #endif
     }
 
     public func applyGlobalStyle(_ style: KIWIVisualStyle) {
@@ -376,15 +484,64 @@ public final class KIWIStore: ObservableObject {
         }
     }
 
-    private func scheduleDebouncedWidgetReload() {
+    private func scheduleDebouncedWidgetReload(kinds: [String]? = nil) {
+        if let kinds {
+            pendingTargetedWidgetKinds.formUnion(kinds)
+        } else {
+            hasPendingAllWidgetReload = true
+        }
         reloadDebounceTask?.cancel()
         reloadDebounceTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
-            #if canImport(WidgetKit)
-            WidgetCenter.shared.reloadAllTimelines()
-            #endif
+            await performPendingWidgetReloads()
         }
+    }
+
+    /// Flushes any debounced widget reload immediately when the app enters `.background`,
+    /// while avoiding unnecessary `reloadAllTimelines()` calls when nothing changed.
+    public func flushPendingWidgetReloadsIfNeeded() {
+        guard hasPendingAllWidgetReload || !pendingTargetedWidgetKinds.isEmpty else { return }
+        reloadDebounceTask?.cancel()
+        reloadDebounceTask = nil
+        let shouldReloadAll = hasPendingAllWidgetReload
+        let targetedKinds = Array(pendingTargetedWidgetKinds)
+        hasPendingAllWidgetReload = false
+        pendingTargetedWidgetKinds.removeAll()
+
+        #if canImport(WidgetKit)
+        // Dispatch after queued disk writes on `ioQueue` so WidgetKit always reads the latest JSON.
+        Self.ioQueue.async {
+            if shouldReloadAll {
+                WidgetCenter.shared.reloadAllTimelines()
+            } else if !targetedKinds.isEmpty {
+                Task {
+                    let active = await KIWIInstalledWidgetsCache.activeKinds(among: targetedKinds)
+                    for kind in active {
+                        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                    }
+                }
+            }
+        }
+        #endif
+    }
+
+    private func performPendingWidgetReloads() async {
+        let shouldReloadAll = hasPendingAllWidgetReload
+        let targetedKinds = Array(pendingTargetedWidgetKinds)
+        hasPendingAllWidgetReload = false
+        pendingTargetedWidgetKinds.removeAll()
+
+        #if canImport(WidgetKit)
+        if shouldReloadAll {
+            WidgetCenter.shared.reloadAllTimelines()
+        } else if !targetedKinds.isEmpty {
+            let active = await KIWIInstalledWidgetsCache.activeKinds(among: targetedKinds)
+            for kind in active {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            }
+        }
+        #endif
     }
 
     nonisolated public static func mergeAndPersistRuntimeDataAsync(
@@ -511,10 +668,32 @@ public final class KIWIStore: ObservableObject {
         }
 
         if let calendarEvents {
-            // Preserve user-created manual to-do items (`isManualTodo == true`) alongside freshly synced EventKit items!
+            // Preserve user-created manual to-do items (`isManualTodo == true`) AND protect local check-off
+            // state (`todoCompletionOverrides`) so stale/in-flight EventKit fetches NEVER revert a completed task!
+            let existingByID = Dictionary(target.calendarEvents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let manualTodos = target.calendarEvents.filter(\.isManualTodo)
-            let syncedItems = calendarEvents.filter { !$0.isManualTodo }
-            target.calendarEvents = manualTodos + syncedItems
+            var seenIDs = Set(manualTodos.map(\.id))
+
+            var mergedSynced: [CalendarEventSummary] = []
+            for var item in calendarEvents where !item.isManualTodo {
+                guard seenIDs.insert(item.id).inserted else { continue }
+                if let overrideCompleted = target.todoCompletionOverrides[item.id] {
+                    item.isCompleted = overrideCompleted
+                } else if let prev = existingByID[item.id], prev.isCompleted {
+                    item.isCompleted = true
+                }
+                mergedSynced.append(item)
+            }
+
+            // Keep recently completed system reminders visible (marked done) until user clears or unchecks them
+            for prev in target.calendarEvents where !prev.isManualTodo && prev.isCompleted && !seenIDs.contains(prev.id) {
+                if target.todoCompletionOverrides[prev.id] == true {
+                    seenIDs.insert(prev.id)
+                    mergedSynced.append(prev)
+                }
+            }
+
+            target.calendarEvents = manualTodos + mergedSynced
         }
     }
 
@@ -526,6 +705,129 @@ public final class KIWIStore: ObservableObject {
             persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
             return latest
         }
+    }
+
+    @discardableResult
+    nonisolated public static func toggleTodoItem(id: String) -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            if let idx = latest.calendarEvents.firstIndex(where: { $0.id == id }) {
+                latest.calendarEvents[idx].isCompleted.toggle()
+                latest.todoCompletionOverrides[id] = latest.calendarEvents[idx].isCompleted
+            }
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
+        }
+    }
+
+    @discardableResult
+    nonisolated public static func pageTodoWidget(delta: Int, totalPages: Int) -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            let safeTotal = max(1, totalPages)
+            let next = (latest.todoWidgetPage + delta % safeTotal + safeTotal) % safeTotal
+            latest.todoWidgetPage = next
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
+        }
+    }
+
+    @discardableResult
+    nonisolated public static func clearCompletedTodos() -> KIWIDashboardSnapshot {
+        withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
+            var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
+            let removedIDs = Set(latest.calendarEvents.filter(\.isCompleted).map(\.id))
+            latest.calendarEvents.removeAll { $0.isCompleted }
+            for rid in removedIDs {
+                latest.todoCompletionOverrides.removeValue(forKey: rid)
+            }
+            latest.todoWidgetPage = 0
+            persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
+            return latest
+        }
+    }
+
+    @MainActor
+    public func addManualTodo(title: String, tag: String = "待办") {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return }
+        let cleanTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let accentHex = theme.accent.hexString
+        let tempID = UUID().uuidString
+        let optimistic = CalendarEventSummary(
+            id: tempID,
+            title: cleanTitle,
+            timeText: cleanTag.isEmpty ? "待办" : cleanTag,
+            colorHex: accentHex,
+            isAllDay: false,
+            isReminder: true,
+            isManualTodo: true,
+            isCompleted: false
+        )
+        calendarEvents.insert(optimistic, at: 0)
+        todoWidgetPage = 0
+        saveAndReloadWidgets()
+
+        // Immediately sync the newly created task into Apple's System Reminders (EventKit)!
+        Task { @MainActor [weak self] in
+            guard var synced = await CalendarService.createSystemReminder(
+                title: cleanTitle,
+                tag: cleanTag.isEmpty ? "待办" : cleanTag,
+                colorHex: accentHex
+            ), let self else { return }
+            if let idx = self.calendarEvents.firstIndex(where: { $0.id == tempID }) {
+                // Preserve user check-off if the user tapped complete while EventKit save was still in-flight!
+                let wasCompleted = self.calendarEvents[idx].isCompleted || (self.todoCompletionOverrides[tempID] == true)
+                synced.isCompleted = wasCompleted
+                self.calendarEvents[idx] = synced
+                self.todoCompletionOverrides.removeValue(forKey: tempID)
+                if wasCompleted {
+                    self.todoCompletionOverrides[synced.id] = true
+                    Task {
+                        _ = await CalendarService.setSystemReminderCompletion(itemID: synced.id, isCompleted: true)
+                    }
+                }
+                self.saveAndReloadWidgets()
+            }
+        }
+    }
+
+    @MainActor
+    public func toggleTodoCompletion(id: String) {
+        guard let idx = calendarEvents.firstIndex(where: { $0.id == id }) else { return }
+        calendarEvents[idx].isCompleted.toggle()
+        let newCompleted = calendarEvents[idx].isCompleted
+        todoCompletionOverrides[id] = newCompleted
+        saveAndReloadWidgets()
+
+        if id.hasPrefix("rem-") {
+            Task {
+                _ = await CalendarService.setSystemReminderCompletion(itemID: id, isCompleted: newCompleted)
+            }
+        }
+    }
+
+    @MainActor
+    public func removeTodoItem(id: String) {
+        calendarEvents.removeAll { $0.id == id }
+        todoCompletionOverrides.removeValue(forKey: id)
+        saveAndReloadWidgets()
+        if id.hasPrefix("rem-") {
+            Task {
+                _ = await CalendarService.deleteSystemReminder(itemID: id)
+            }
+        }
+    }
+
+    @MainActor
+    public func removeCompletedManualTodos() {
+        let removedIDs = Set(calendarEvents.filter(\.isCompleted).map(\.id))
+        calendarEvents.removeAll { $0.isCompleted }
+        for rid in removedIDs {
+            todoCompletionOverrides.removeValue(forKey: rid)
+        }
+        todoWidgetPage = 0
+        saveAndReloadWidgets()
     }
 
     /// Atomically re-reads the latest user-configured snapshot under the cross-process `NSFileCoordinator`
@@ -564,10 +866,17 @@ public final class KIWIStore: ObservableObject {
         let host = url.host?.lowercased() ?? ""
 
         if host == "open" {
-            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let tabVal = comps.queryItems?.first(where: { $0.name == "tab" })?.value,
-               !tabVal.isEmpty {
-                pendingDeepLinkTab = tabVal
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                if let actionVal = comps.queryItems?.first(where: { $0.name == "action" })?.value,
+                   !actionVal.isEmpty {
+                    pendingQuickAction = actionVal
+                }
+                if let tabVal = comps.queryItems?.first(where: { $0.name == "tab" })?.value,
+                   !tabVal.isEmpty {
+                    pendingDeepLinkTab = tabVal
+                } else {
+                    pendingDeepLinkTab = "gallery"
+                }
             } else {
                 pendingDeepLinkTab = "gallery"
             }
@@ -722,19 +1031,31 @@ public final class KIWIStore: ObservableObject {
         )
     }
 
-    // MARK: - 48 Local iOS App Schemes (Matched with Info.plist LSApplicationQueriesSchemes for On-Device Install Detection!)
+    // MARK: - 68 Local iOS App Presets (50 Top Third-Party Schemes in Info.plist + 17 Built-In System Apps!)
 
     nonisolated public static let presetAppLibrary: [LauncherAppItem] = [
-        // 系统原生
+        // 社交生活与支付高频 (Info.plist 实机秒检)
         LauncherAppItem(name: "微信", urlScheme: "weixin://", bundleIdentifier: "com.tencent.xin", symbolName: "message.fill", tintHex: "#22C55E", category: "社交生活"),
         LauncherAppItem(name: "支付宝", urlScheme: "alipay://", bundleIdentifier: "com.alipay.iphoneclient", symbolName: "creditcard.fill", tintHex: "#3B82F6", category: "社交生活"),
         LauncherAppItem(name: "扫一扫", urlScheme: "alipayqr://platformapi/startapp?saId=10000007", bundleIdentifier: "com.alipay.iphoneclient", symbolName: "qrcode.viewfinder", tintHex: "#38BDF8", category: "社交生活"),
-        LauncherAppItem(name: "相机", urlScheme: "camera://", bundleIdentifier: "com.apple.camera", symbolName: "camera.fill", tintHex: "#94A3B8", category: "系统原生"),
-        LauncherAppItem(name: "相册", urlScheme: "photos-redirect://", bundleIdentifier: "com.apple.mobileslideshow", symbolName: "photo.on.rectangle.angled", tintHex: "#C084FC", category: "系统原生"),
-        LauncherAppItem(name: "系统设置", urlScheme: "App-Prefs://", bundleIdentifier: "com.apple.Preferences", symbolName: "gearshape.fill", tintHex: "#94A3B8", category: "系统原生"),
-        LauncherAppItem(name: "快捷指令", urlScheme: "shortcuts://", bundleIdentifier: "com.apple.shortcuts", symbolName: "square.stack.3d.up.fill", tintHex: "#60A5FA", category: "系统原生"),
-        LauncherAppItem(name: "备忘录", urlScheme: "mobilenotes://", bundleIdentifier: "com.apple.mobilenotes", symbolName: "note.text", tintHex: "#FBBF24", category: "系统原生"),
-        LauncherAppItem(name: "日历", urlScheme: "calshow://", bundleIdentifier: "com.apple.mobilecal", symbolName: "calendar", tintHex: "#FB7185", category: "系统原生"),
+        LauncherAppItem(name: "小红书", urlScheme: "xhsdiscover://", bundleIdentifier: "com.xingin.discover", symbolName: "book.closed.fill", tintHex: "#F43F5E", category: "社交生活"),
+        LauncherAppItem(name: "抖音", urlScheme: "snssdk1128://", bundleIdentifier: "com.ss.iphone.ugc.Aweme", symbolName: "music.quarternote.3", tintHex: "#F43F5E", category: "影音娱乐"),
+        LauncherAppItem(name: "哔哩哔哩", urlScheme: "bilibili://", bundleIdentifier: "tv.danmaku.bilianime", symbolName: "play.tv.fill", tintHex: "#EC4899", category: "影音娱乐"),
+        LauncherAppItem(name: "美团", urlScheme: "imeituan://", bundleIdentifier: "com.meituan.imeituan", symbolName: "bag.fill", tintHex: "#FACC15", category: "社交生活"),
+        LauncherAppItem(name: "饿了么", urlScheme: "eleme://", bundleIdentifier: "me.ele.ios.eleme", symbolName: "takeoutbag.and.cup.and.straw.fill", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "大众点评", urlScheme: "dianping://", bundleIdentifier: "com.dianping.dpscope", symbolName: "star.bubble.fill", tintHex: "#FB923C", category: "社交生活"),
+        LauncherAppItem(name: "淘宝", urlScheme: "taobao://", bundleIdentifier: "com.taobao.taobao4iphone", symbolName: "cart.fill", tintHex: "#FB923C", category: "社交生活"),
+        LauncherAppItem(name: "闲鱼", urlScheme: "fleamarket://", bundleIdentifier: "com.taobao.fleamarket", symbolName: "fish.fill", tintHex: "#FACC15", category: "社交生活"),
+        LauncherAppItem(name: "京东", urlScheme: "openapp.jdmobile://", bundleIdentifier: "com.360buy.jdmobile", symbolName: "shippingbox.fill", tintHex: "#EF4444", category: "社交生活"),
+        LauncherAppItem(name: "拼多多", urlScheme: "pinduoduo://", bundleIdentifier: "com.xunmeng.pinduoduo", symbolName: "tag.fill", tintHex: "#F87171", category: "社交生活"),
+        LauncherAppItem(name: "招商银行", urlScheme: "cmbmobilebank://", bundleIdentifier: "com.cmbchina.MPBBank", symbolName: "banknote.fill", tintHex: "#EF4444", category: "金融工具"),
+        LauncherAppItem(name: "云闪付", urlScheme: "upwallet://", bundleIdentifier: "com.unionpay.chsp", symbolName: "wave.3.right.circle.fill", tintHex: "#EF4444", category: "金融工具"),
+        LauncherAppItem(name: "米家", urlScheme: "mihome://", bundleIdentifier: "com.xiaomi.mihome", symbolName: "homekit", tintHex: "#34D399", category: "智能生活"),
+        LauncherAppItem(name: "QQ", urlScheme: "mqq://", bundleIdentifier: "com.tencent.mqq", symbolName: "bubble.right.fill", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "微博", urlScheme: "sinaweibo://", bundleIdentifier: "com.sina.weibo", symbolName: "flame.fill", tintHex: "#F97316", category: "社交生活"),
+        LauncherAppItem(name: "知乎", urlScheme: "zhihu://", bundleIdentifier: "com.zhihu.ios", symbolName: "questionmark.bubble.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "Telegram", urlScheme: "tg://", bundleIdentifier: "ph.telegra.Telegraph", symbolName: "paperplane.fill", tintHex: "#38BDF8", category: "社交生活"),
+        LauncherAppItem(name: "X", urlScheme: "twitter://", bundleIdentifier: "com.atebits.Tweetie2", symbolName: "at", tintHex: "#E2E8F0", category: "社交生活"),
 
         // AI 与开发
         LauncherAppItem(name: "ChatGPT", urlScheme: "chatgpt://", bundleIdentifier: "com.openai.chat", symbolName: "bubble.left.and.text.bubble.right.fill", tintHex: "#10B981", category: "AI与开发"),
@@ -744,39 +1065,142 @@ public final class KIWIStore: ObservableObject {
         LauncherAppItem(name: "Kimi", urlScheme: "kimi://", bundleIdentifier: "com.moonshot.kimichat", symbolName: "moon.stars.fill", tintHex: "#818CF8", category: "AI与开发"),
         LauncherAppItem(name: "GitHub", urlScheme: "github://", bundleIdentifier: "com.github.stormbreaker", symbolName: "chevron.left.forwardslash.chevron.right", tintHex: "#F8FAFC", category: "AI与开发"),
         LauncherAppItem(name: "Termius", urlScheme: "termius://", bundleIdentifier: "com.termius.ios", symbolName: "terminal.fill", tintHex: "#A3E635", category: "AI与开发"),
-        LauncherAppItem(name: "Working Copy", urlScheme: "working-copy://", bundleIdentifier: "com.appliedphasor.working-copy", symbolName: "arrow.triangle.branch", tintHex: "#60A5FA", category: "AI与开发"),
-        LauncherAppItem(name: "Notion", urlScheme: "notion://", bundleIdentifier: "notion.id", symbolName: "doc.text.fill", tintHex: "#E2E8F0", category: "效率办公"),
+        LauncherAppItem(name: "Chrome", urlScheme: "googlechrome://", bundleIdentifier: "com.google.chrome.ios", symbolName: "globe", tintHex: "#60A5FA", category: "AI与开发"),
 
-        // 效率办公与高频本地应用
+        // 效率办公
         LauncherAppItem(name: "飞书", urlScheme: "feishu://", bundleIdentifier: "com.bytedance.ee.lark", symbolName: "paperplane.circle.fill", tintHex: "#38BDF8", category: "效率办公"),
         LauncherAppItem(name: "钉钉", urlScheme: "dingtalk://", bundleIdentifier: "com.laiwang.DingTalk", symbolName: "bolt.horizontal.circle.fill", tintHex: "#2563EB", category: "效率办公"),
         LauncherAppItem(name: "企业微信", urlScheme: "wxwork://", bundleIdentifier: "com.tencent.ww", symbolName: "building.2.fill", tintHex: "#3B82F6", category: "效率办公"),
-        LauncherAppItem(name: "小红书", urlScheme: "xhsdiscover://", bundleIdentifier: "com.xingin.discover", symbolName: "book.closed.fill", tintHex: "#F43F5E", category: "社交生活"),
-        LauncherAppItem(name: "抖音", urlScheme: "snssdk1128://", bundleIdentifier: "com.ss.iphone.ugc.Aweme", symbolName: "music.quarternote.3", tintHex: "#F43F5E", category: "影音娱乐"),
-        LauncherAppItem(name: "哔哩哔哩", urlScheme: "bilibili://", bundleIdentifier: "tv.danmaku.bilianime", symbolName: "play.tv.fill", tintHex: "#EC4899", category: "影音娱乐"),
-        LauncherAppItem(name: "美团", urlScheme: "imeituan://", bundleIdentifier: "com.meituan.imeituan", symbolName: "bag.fill", tintHex: "#FACC15", category: "社交生活"),
-        LauncherAppItem(name: "淘宝", urlScheme: "taobao://", bundleIdentifier: "com.taobao.taobao4iphone", symbolName: "cart.fill", tintHex: "#FB923C", category: "社交生活"),
-        LauncherAppItem(name: "京东", urlScheme: "openapp.jdmobile://", bundleIdentifier: "com.360buy.jdmobile", symbolName: "shippingbox.fill", tintHex: "#EF4444", category: "社交生活"),
-        LauncherAppItem(name: "拼多多", urlScheme: "pinduoduo://", bundleIdentifier: "com.xunmeng.pinduoduo", symbolName: "tag.fill", tintHex: "#F87171", category: "社交生活"),
+        LauncherAppItem(name: "腾讯会议", urlScheme: "wemeet://", bundleIdentifier: "com.tencent.meeting", symbolName: "video.fill", tintHex: "#3B82F6", category: "效率办公"),
+        LauncherAppItem(name: "Notion", urlScheme: "notion://", bundleIdentifier: "notion.id", symbolName: "doc.text.fill", tintHex: "#E2E8F0", category: "效率办公"),
+        LauncherAppItem(name: "滴答清单", urlScheme: "ticktick://", bundleIdentifier: "com.TickTick.task", symbolName: "checkmark.circle.fill", tintHex: "#60A5FA", category: "效率办公"),
+        LauncherAppItem(name: "WPS Office", urlScheme: "KingsoftOfficeApp://", bundleIdentifier: "com.kingsoft.www.office.wpsoffice", symbolName: "doc.richtext.fill", tintHex: "#FB7185", category: "效率办公"),
+        LauncherAppItem(name: "QQ邮箱", urlScheme: "qqmail://", bundleIdentifier: "com.tencent.qqmail", symbolName: "envelope.badge.fill", tintHex: "#38BDF8", category: "效率办公"),
+        LauncherAppItem(name: "百度网盘", urlScheme: "baiduyun://", bundleIdentifier: "com.baidu.netdisk", symbolName: "externaldrive.fill.badge.icloud", tintHex: "#3B82F6", category: "效率办公"),
+        LauncherAppItem(name: "夸克", urlScheme: "quark://", bundleIdentifier: "com.ucweb.iphone.lowversion", symbolName: "safari.fill", tintHex: "#818CF8", category: "效率办公"),
+
+        // 出行导航
         LauncherAppItem(name: "高德地图", urlScheme: "iosamap://", bundleIdentifier: "com.autonavi.amap", symbolName: "location.north.line.fill", tintHex: "#38BDF8", category: "出行导航"),
         LauncherAppItem(name: "百度地图", urlScheme: "baidumap://", bundleIdentifier: "com.baidu.map", symbolName: "map.fill", tintHex: "#60A5FA", category: "出行导航"),
-        LauncherAppItem(name: "Apple 地图", urlScheme: "maps://", bundleIdentifier: "com.apple.Maps", symbolName: "location.fill", tintHex: "#34D399", category: "出行导航"),
+        LauncherAppItem(name: "滴滴出行", urlScheme: "diditaxi://", bundleIdentifier: "com.xiaojukeji.didi", symbolName: "car.fill", tintHex: "#FB923C", category: "出行导航"),
+        LauncherAppItem(name: "铁路12306", urlScheme: "cn12306://", bundleIdentifier: "cn.12306.rails12306", symbolName: "tram.fill", tintHex: "#3B82F6", category: "出行导航"),
+        LauncherAppItem(name: "携程旅行", urlScheme: "ctrip://", bundleIdentifier: "ctrip.com", symbolName: "airplane", tintHex: "#38BDF8", category: "出行导航"),
+
+        // 影音与创作
         LauncherAppItem(name: "网易云音乐", urlScheme: "orpheus://", bundleIdentifier: "com.netease.cloudmusic", symbolName: "headphones", tintHex: "#EF4444", category: "影音娱乐"),
         LauncherAppItem(name: "QQ音乐", urlScheme: "qqmusic://", bundleIdentifier: "com.tencent.QQMusic", symbolName: "music.note.list", tintHex: "#22C55E", category: "影音娱乐"),
-        LauncherAppItem(name: "Apple Music", urlScheme: "music://", bundleIdentifier: "com.apple.Music", symbolName: "music.note", tintHex: "#FB7185", category: "影音娱乐"),
+        LauncherAppItem(name: "酷狗音乐", urlScheme: "kugouURL://", bundleIdentifier: "com.kugou.kugou1002", symbolName: "music.mic", tintHex: "#38BDF8", category: "影音娱乐"),
+        LauncherAppItem(name: "小宇宙", urlScheme: "cosmos://", bundleIdentifier: "app.podcast.cosmos", symbolName: "dot.radiowaves.left.and.right", tintHex: "#818CF8", category: "影音娱乐"),
+        LauncherAppItem(name: "剪映", urlScheme: "lv://", bundleIdentifier: "com.lemon.lv", symbolName: "scissors", tintHex: "#E2E8F0", category: "影音娱乐"),
         LauncherAppItem(name: "Spotify", urlScheme: "spotify://", bundleIdentifier: "com.spotify.client", symbolName: "waveform.circle.fill", tintHex: "#22C55E", category: "影音娱乐"),
         LauncherAppItem(name: "YouTube", urlScheme: "youtube://", bundleIdentifier: "com.google.ios.youtube", symbolName: "play.rectangle.fill", tintHex: "#EF4444", category: "影音娱乐"),
-        LauncherAppItem(name: "QQ", urlScheme: "mqq://", bundleIdentifier: "com.tencent.mqq", symbolName: "bubble.right.fill", tintHex: "#38BDF8", category: "社交生活"),
-        LauncherAppItem(name: "微博", urlScheme: "sinaweibo://", bundleIdentifier: "com.sina.weibo", symbolName: "flame.fill", tintHex: "#F97316", category: "社交生活"),
-        LauncherAppItem(name: "知乎", urlScheme: "zhihu://", bundleIdentifier: "com.zhihu.ios", symbolName: "questionmark.bubble.fill", tintHex: "#3B82F6", category: "社交生活"),
-        LauncherAppItem(name: "Telegram", urlScheme: "tg://", bundleIdentifier: "ph.telegra.Telegraph", symbolName: "paperplane.fill", tintHex: "#38BDF8", category: "社交生活"),
-        LauncherAppItem(name: "X", urlScheme: "twitter://", bundleIdentifier: "com.atebits.Tweetie2", symbolName: "at", tintHex: "#E2E8F0", category: "社交生活"),
-        LauncherAppItem(name: "电话", urlScheme: "tel://", bundleIdentifier: "com.apple.mobilephone", symbolName: "phone.fill", tintHex: "#22C55E", category: "系统原生"),
-        LauncherAppItem(name: "信息", urlScheme: "sms://", bundleIdentifier: "com.apple.MobileSMS", symbolName: "message.badge.filled.fill", tintHex: "#4ADE80", category: "系统原生"),
-        LauncherAppItem(name: "邮件", urlScheme: "mailto://", bundleIdentifier: "com.apple.mobilemail", symbolName: "envelope.fill", tintHex: "#38BDF8", category: "系统原生"),
-        LauncherAppItem(name: "提醒事项", urlScheme: "x-apple-reminderkit://", bundleIdentifier: "com.apple.reminders", symbolName: "checklist", tintHex: "#F97316", category: "系统原生"),
-        LauncherAppItem(name: "文件", urlScheme: "shareddocuments://", bundleIdentifier: "com.apple.DocumentsApp", symbolName: "folder.fill", tintHex: "#60A5FA", category: "系统原生"),
-        LauncherAppItem(name: "播客", urlScheme: "podcasts://", bundleIdentifier: "com.apple.podcasts", symbolName: "mic.fill", tintHex: "#A855F7", category: "系统原生"),
-        LauncherAppItem(name: "图书", urlScheme: "ibooks://", bundleIdentifier: "com.apple.iBooks", symbolName: "book.fill", tintHex: "#FB923C", category: "系统原生")
+
+        // 系统原生内置应用 (isSystemBuiltIn = true, 不占用 50 项 LSApplicationQueriesSchemes 配额且始终可用!)
+        LauncherAppItem(name: "相机", urlScheme: "camera://", bundleIdentifier: "com.apple.camera", symbolName: "camera.fill", tintHex: "#94A3B8", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "照片", urlScheme: "photos-redirect://", bundleIdentifier: "com.apple.mobileslideshow", symbolName: "photo.on.rectangle.angled", tintHex: "#C084FC", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "系统设置", urlScheme: "App-Prefs://", bundleIdentifier: "com.apple.Preferences", symbolName: "gearshape.fill", tintHex: "#94A3B8", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "快捷指令", urlScheme: "shortcuts://", bundleIdentifier: "com.apple.shortcuts", symbolName: "square.stack.3d.up.fill", tintHex: "#60A5FA", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "备忘录", urlScheme: "mobilenotes://", bundleIdentifier: "com.apple.mobilenotes", symbolName: "note.text", tintHex: "#FBBF24", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "日历", urlScheme: "calshow://", bundleIdentifier: "com.apple.mobilecal", symbolName: "calendar", tintHex: "#FB7185", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "提醒事项", urlScheme: "x-apple-reminderkit://", bundleIdentifier: "com.apple.reminders", symbolName: "checklist", tintHex: "#F97316", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "天气", urlScheme: "weather://", bundleIdentifier: "com.apple.weather", symbolName: "cloud.sun.fill", tintHex: "#38BDF8", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "时钟", urlScheme: "clock-alarm://", bundleIdentifier: "com.apple.mobiletimer", symbolName: "alarm.fill", tintHex: "#FB923C", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "电话", urlScheme: "tel://", bundleIdentifier: "com.apple.mobilephone", symbolName: "phone.fill", tintHex: "#22C55E", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "信息", urlScheme: "sms://", bundleIdentifier: "com.apple.MobileSMS", symbolName: "message.badge.filled.fill", tintHex: "#4ADE80", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "邮件", urlScheme: "mailto://", bundleIdentifier: "com.apple.mobilemail", symbolName: "envelope.fill", tintHex: "#38BDF8", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "Apple 地图", urlScheme: "maps://", bundleIdentifier: "com.apple.Maps", symbolName: "location.fill", tintHex: "#34D399", category: "出行导航", isSystemBuiltIn: true),
+        LauncherAppItem(name: "Apple Music", urlScheme: "music://", bundleIdentifier: "com.apple.Music", symbolName: "music.note", tintHex: "#FB7185", category: "影音娱乐", isSystemBuiltIn: true),
+        LauncherAppItem(name: "文件", urlScheme: "shareddocuments://", bundleIdentifier: "com.apple.DocumentsApp", symbolName: "folder.fill", tintHex: "#60A5FA", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "播客", urlScheme: "podcasts://", bundleIdentifier: "com.apple.podcasts", symbolName: "mic.fill", tintHex: "#A855F7", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "图书", urlScheme: "ibooks://", bundleIdentifier: "com.apple.iBooks", symbolName: "book.fill", tintHex: "#FB923C", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "Safari", urlScheme: "x-web-search://", bundleIdentifier: "com.apple.mobilesafari", symbolName: "safari.fill", tintHex: "#38BDF8", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "App Store", urlScheme: "itms-apps://", bundleIdentifier: "com.apple.AppStore", symbolName: "bag.fill", tintHex: "#3B82F6", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "健康", urlScheme: "x-apple-health://", bundleIdentifier: "com.apple.Health", symbolName: "heart.fill", tintHex: "#FB7185", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "钱包", urlScheme: "shoebox://", bundleIdentifier: "com.apple.Passbook", symbolName: "wallet.pass.fill", tintHex: "#38BDF8", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "计算器", urlScheme: "calc://", bundleIdentifier: "com.apple.calculator", symbolName: "plus.forwardslash.minus", tintHex: "#FB923C", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "翻译", urlScheme: "translate://", bundleIdentifier: "com.apple.translate", symbolName: "character.bubble.fill", tintHex: "#60A5FA", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "无边记", urlScheme: "freeform://", bundleIdentifier: "com.apple.freeform", symbolName: "scribble.variable", tintHex: "#34D399", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "语音备忘录", urlScheme: "voicememos://", bundleIdentifier: "com.apple.VoiceMemos", symbolName: "waveform", tintHex: "#EF4444", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "查找", urlScheme: "findmy://", bundleIdentifier: "com.apple.findmy", symbolName: "location.circle.fill", tintHex: "#34D399", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "家庭", urlScheme: "com.apple.home://", bundleIdentifier: "com.apple.Home", symbolName: "house.fill", tintHex: "#FBBF24", category: "系统原生", isSystemBuiltIn: true),
+        LauncherAppItem(name: "FaceTime", urlScheme: "facetime://", bundleIdentifier: "com.apple.facetime", symbolName: "video.fill", tintHex: "#22C55E", category: "系统原生", isSystemBuiltIn: true)
     ]
 }
+
+#if canImport(WidgetKit)
+// MARK: - Installed Widget Kind Cache (Avoids Waking Uninstalled Widgets & Wasted Piggyback Sampling)
+
+public enum KIWIInstalledWidgetsCache {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cachedKinds: Set<String> = []
+    nonisolated(unsafe) private static var cachedAt: Date = .distantPast
+    private static let ttl: TimeInterval = 45.0
+
+    public static let telemetryKinds: [String] = [
+        "KIWISystemWidget",
+        "KIWIBatteryWidget"
+    ]
+
+    public static let quotaKinds: [String] = [
+        "KIWIAntigravityWidget",
+        "KIWICodexWidget",
+        "KIWIClaudeWidget",
+        "KIWIQuotaWidget",
+        "KIWIMultiPlatformWidget"
+    ]
+
+    public static let calendarKinds: [String] = [
+        "KIWICalendarWidget",
+        "KIWIMonthCalendarWidget",
+        "KIWIDayCalendarWidget",
+        "KIWITodoWidget"
+    ]
+
+    private static func readCachedKindsIfFresh(now: Date) -> Set<String>? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard now.timeIntervalSince(cachedAt) < ttl else { return nil }
+        return cachedKinds
+    }
+
+    private static func storeCachedKinds(_ kinds: Set<String>, now: Date) {
+        lock.lock()
+        cachedKinds = kinds
+        cachedAt = now
+        lock.unlock()
+    }
+
+    /// Returns the subset of `candidates` currently added by the user on Home Screen / Lock Screen / StandBy.
+    /// Caches `WidgetCenter.shared.getCurrentConfigurations` briefly to prevent repeated XPC calls during bursts.
+    public static func activeKinds(among candidates: [String], forceRefresh: Bool = false) async -> [String] {
+        let now = Date()
+        if !forceRefresh, let snapshot = readCachedKindsIfFresh(now: now) {
+            return candidates.filter { snapshot.contains($0) }
+        }
+
+        let fetched: Set<String>? = await withCheckedContinuation { cont in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                switch result {
+                case .success(let infos):
+                    cont.resume(returning: Set(infos.map(\.kind)))
+                case .failure:
+                    cont.resume(returning: nil)
+                }
+            }
+        }
+
+        guard let fetched else {
+            return []
+        }
+
+        storeCachedKinds(fetched, now: Date())
+        return candidates.filter { fetched.contains($0) }
+    }
+
+    public static func invalidate() {
+        lock.lock()
+        cachedAt = .distantPast
+        lock.unlock()
+    }
+}
+#endif

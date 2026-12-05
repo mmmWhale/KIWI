@@ -39,24 +39,40 @@
 	<array>
 		<string>weixin</string>
 		<string>alipay</string>
-		<string>alipayqr</string>
 		<string>snssdk1128</string>
 		<string>xhsdiscover</string>
 		<string>bilibili</string>
 		<string>imeituan</string>
+		<string>eleme</string>
+		<string>dianping</string>
+		<string>taobao</string>
+		<string>fleamarket</string>
+		<string>openapp.jdmobile</string>
+		<string>pinduoduo</string>
 		<string>iosamap</string>
 		<string>baidumap</string>
+		<string>diditaxi</string>
+		<string>cn12306</string>
+		<string>ctrip</string>
 		<string>feishu</string>
 		<string>dingtalk</string>
 		<string>wxwork</string>
+		<string>wemeet</string>
 		<string>mqq</string>
+		<string>qqmail</string>
+		<string>sinaweibo</string>
+		<string>zhihu</string>
 		<string>orpheus</string>
 		<string>qqmusic</string>
-		<string>taobao</string>
-		<string>openapp.jdmobile</string>
-		<string>pinduoduo</string>
-		<string>zhihu</string>
-		<string>sinaweibo</string>
+		<string>kugouurl</string>
+		<string>cosmos</string>
+		<string>cmbmobilebank</string>
+		<string>upwallet</string>
+		<string>mihome</string>
+		<string>baiduyun</string>
+		<string>quark</string>
+		<string>kingsoftofficeapp</string>
+		<string>lv</string>
 		<string>doubao</string>
 		<string>kimi</string>
 		<string>deepseek</string>
@@ -64,35 +80,13 @@
 		<string>claude</string>
 		<string>github</string>
 		<string>notion</string>
+		<string>ticktick</string>
 		<string>tg</string>
 		<string>twitter</string>
 		<string>youtube</string>
 		<string>spotify</string>
+		<string>googlechrome</string>
 		<string>termius</string>
-		<string>working-copy</string>
-		<string>shortcuts</string>
-		<string>App-Prefs</string>
-		<string>tel</string>
-		<string>sms</string>
-		<string>mailto</string>
-		<string>mobilenotes</string>
-		<string>x-apple-reminderkit</string>
-		<string>calshow</string>
-		<string>weather</string>
-		<string>clock-alarm</string>
-		<string>clock-worldclock</string>
-		<string>clock-stopwatch</string>
-		<string>clock-timer</string>
-		<string>clock-sleep-alarm</string>
-		<string>mobiletimer</string>
-		<string>clock</string>
-		<string>photos-redirect</string>
-		<string>camera</string>
-		<string>maps</string>
-		<string>shareddocuments</string>
-		<string>music</string>
-		<string>podcasts</string>
-		<string>ibooks</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

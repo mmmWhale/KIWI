@@ -113,13 +113,16 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
     func snapshot(for configuration: Intent, in context: Context) async -> KIWITimelineEntry {
         let now = Date()
         var snap = KIWIStore.loadSnapshot()
-        let telemetryAge = now.timeIntervalSince(snap.telemetry.sampledAt)
-        if telemetryAge < 0 || telemetryAge > 8.0 {
-            snap.telemetry = context.isPreview
-                ? SystemTelemetryService.shared.sampleNow()
-                : await SystemTelemetryService.shared.sampleLiveAsync()
+        if scope == .telemetry {
+            let telemetryAge = now.timeIntervalSince(snap.telemetry.sampledAt)
+            if telemetryAge < 0 || telemetryAge > 8.0 {
+                snap.telemetry = context.isPreview
+                    ? SystemTelemetryService.shared.sampleNow()
+                    : await SystemTelemetryService.shared.sampleLiveAsync()
+            }
         }
-        if !snap.weather.hasValidReading,
+        if scope == .weather,
+           !snap.weather.hasValidReading,
            let cached = WeatherService.cachedWeather(
                cityName: snap.weather.cityName,
                latitude: snap.weather.latitude,
@@ -150,16 +153,22 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
         var nextReloadSeconds: TimeInterval = 15 * 60
         var perWidgetOverrideAccount: AIQuotaAccount? = nil
 
-        // Cross-widget CPU/RAM & Battery piggyback refresh:
-        // Whenever ANY sibling widget wakes the extension and telemetry is > 25s old, capture a fresh
-        // Mach two-point CPU/RAM + Battery sample and wake `KIWISystemWidget` & `KIWIBatteryWidget`!
+        // On-demand cross-widget CPU/RAM & Battery piggyback refresh:
+        // Only run Mach two-point sampling + disk write + targeted reload when the user actually has
+        // `KIWISystemWidget` or `KIWIBatteryWidget` installed, avoiding wasted wakeups otherwise.
         if scope != .telemetry {
             let piggybackAge = now.timeIntervalSince(snap.telemetry.sampledAt)
             if piggybackAge < 0 || piggybackAge > 25.0 {
-                let freshTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
-                snap = KIWIStore.mergeAndPersistRuntimeData(telemetry: freshTelemetry)
-                WidgetCenter.shared.reloadTimelines(ofKind: "KIWISystemWidget")
-                WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
+                let activeTelemetryKinds = await KIWIInstalledWidgetsCache.activeKinds(
+                    among: KIWIInstalledWidgetsCache.telemetryKinds
+                )
+                if !activeTelemetryKinds.isEmpty {
+                    let freshTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
+                    snap = KIWIStore.mergeAndPersistRuntimeData(telemetry: freshTelemetry)
+                    for kind in activeTelemetryKinds {
+                        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                    }
+                }
             }
         }
 
@@ -332,20 +341,34 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
             ]
             if snap.workTimer.isActivelyCounting(at: refreshedNow),
                let end = snap.workTimer.targetEndDate {
-                // Emit 1-minute stepped entries + exact completion boundary entry so work progress bars stay live!
-                for step in 1...15 {
-                    let tick = refreshedNow.addingTimeInterval(TimeInterval(step * 60))
-                    if tick < end {
-                        entries.append(KIWITimelineEntry(date: tick, snapshot: snap, configuration: resolvedConfig))
-                    }
+                // Emit smooth intermediate ticks + guaranteed exact `end` boundary entry so Lock Screen & Home Screen
+                // progress gauges hit 100% at the exact second the timer finishes without waiting for chronod!
+                let remaining = max(1, end.timeIntervalSince(refreshedNow))
+                let stepSeconds = max(30.0, min(300.0, remaining / 40.0))
+                var cursor = refreshedNow.addingTimeInterval(stepSeconds)
+                var count = 0
+                while cursor < end && count < 45 {
+                    entries.append(KIWITimelineEntry(date: cursor, snapshot: snap, configuration: resolvedConfig))
+                    cursor = cursor.addingTimeInterval(stepSeconds)
+                    count += 1
                 }
-                if end <= refreshedNow.addingTimeInterval(16 * 60) {
-                    entries.append(KIWITimelineEntry(date: end.addingTimeInterval(0.5), snapshot: snap, configuration: resolvedConfig))
-                }
+                entries.append(KIWITimelineEntry(date: end, snapshot: snap, configuration: resolvedConfig))
+                entries.append(KIWITimelineEntry(date: end.addingTimeInterval(1.0), snapshot: snap, configuration: resolvedConfig))
             } else {
                 for offsetMin in stride(from: 15, through: 45, by: 15) {
                     let entryDate = refreshedNow.addingTimeInterval(TimeInterval(offsetMin * 60))
                     entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: resolvedConfig))
+                }
+                // Schedule exact midnight boundary entry for calendar widgets so day numbers flip cleanly at 00:00
+                if scope == .calendar,
+                   let nextMidnight = Calendar.current.nextDate(
+                       after: refreshedNow,
+                       matching: DateComponents(hour: 0, minute: 0, second: 1),
+                       matchingPolicy: .nextTime
+                   ),
+                   nextMidnight.timeIntervalSince(refreshedNow) < 3600 {
+                    entries.append(KIWITimelineEntry(date: nextMidnight, snapshot: snap, configuration: resolvedConfig))
+                    entries.sort { $0.date < $1.date }
                 }
             }
             return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
@@ -874,38 +897,54 @@ struct KIWIWorkTimerWidgetEntryView: View {
     var body: some View {
         let timer = entry.snapshot.workTimer
         let isCounting = timer.isActivelyCounting(at: entry.date)
+        let isDone = timer.isFinished(at: entry.date)
+        let prog = timer.progressFraction(at: entry.date)
+        let pctInt = timer.completionPercentInt(at: entry.date)
 
         switch family {
         case .accessoryInline:
             if isCounting, let endText = timer.endClockText {
-                Text("下班 \(endText)")
+                Text("下班 \(endText) · \(pctInt)%")
+            } else if isDone {
+                Text("已下班 · 100%")
             } else {
                 Text("开始 \(timer.durationLabelShort)")
             }
 
         case .accessoryCircular:
             if isCounting {
-                Gauge(value: timer.remainingFraction(at: entry.date)) {
-                    Text("下班")
+                Gauge(value: prog) {
+                    Text("工作")
                         .font(.system(size: 8.5, weight: .semibold))
                 } currentValueLabel: {
-                    Text(timer.endClockText ?? timer.formattedHM(at: entry.date))
+                    Text("\(pctInt)%")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .minimumScaleFactor(0.72)
                 }
                 .gaugeStyle(.accessoryCircular)
+            } else if isDone {
+                Button(intent: StartWorkTimerIntent()) {
+                    Gauge(value: 1.0) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                    } currentValueLabel: {
+                        Text("100%")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .minimumScaleFactor(0.72)
+                    }
+                    .gaugeStyle(.accessoryCircular)
+                }
+                .buttonStyle(.plain)
             } else {
                 Button(intent: StartWorkTimerIntent()) {
-                    ZStack {
-                        AccessoryWidgetBackground()
-                        VStack(spacing: 1) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text(timer.durationLabelShort)
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                .minimumScaleFactor(0.7)
-                        }
+                    Gauge(value: 0.0) {
+                        Text(timer.durationLabelShort)
+                            .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    } currentValueLabel: {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .bold))
                     }
+                    .gaugeStyle(.accessoryCircular)
                 }
                 .buttonStyle(.plain)
             }
@@ -913,22 +952,51 @@ struct KIWIWorkTimerWidgetEntryView: View {
         case .accessoryRectangular:
             if isCounting, let endClock = timer.endClockText {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("下班 \(endClock)")
-                        .font(.system(size: 21, weight: .bold, design: .monospaced))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    ProgressView(value: timer.remainingFraction(at: entry.date))
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("下班 \(endClock)")
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 4)
+                        Text("\(pctInt)%")
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: prog)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            } else if isDone {
+                Button(intent: StartWorkTimerIntent()) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Label("已到下班", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("100%")
+                                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
+                        }
+                        ProgressView(value: 1.0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
             } else {
                 Button(intent: StartWorkTimerIntent()) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("点击开始 \(timer.durationLabelShort)")
-                            .font(.caption.bold())
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("点击开始 \(timer.durationLabelShort)")
+                                .font(.caption.bold())
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("0%")
+                                .font(.caption2.monospacedDigit())
+                        }
+                        ProgressView(value: 0.0)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -1301,14 +1369,17 @@ struct KIWILargeFolderWidgetEntryView: View {
     let entry: KIWITimelineEntry
 
     var body: some View {
+        let layout = entry.resolvedFolder.gridLayout
+        let pad: CGFloat = layout == .grid1x1 ? 0 : (layout == .grid1x2 ? 6 : 14)
         LargeFolderContentView(
             folder: entry.resolvedFolder,
             theme: entry.resolvedFolderTheme,
             size: mapFamilyToSize(family),
             fitContainer: true,
-            ignoreFolderStyleOverride: true,
+            ignoreFolderStyleOverride: entry.configuration.styleOverride != .followApp,
             forceGlyphTint: entry.configuration.dotColorOverride != .followApp
         )
+        .padding(pad)
     }
 }
 
@@ -1326,8 +1397,204 @@ struct KIWILargeFolderWidget: Widget {
                 .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)
         }
         .configurationDisplayName("透明大文件夹")
-        .description("自适应各尺寸透明大文件夹，点击任意应用图标极速无闪直达目标应用。")
+        .description("无边框快捷指令风格自适应文件夹，支持 1×1、1×2、2×8 等多比例与点阵风格图标。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+// MARK: - 7. Full Month Calendar Widget (System Calendar Style — All Days of Current Month)
+
+struct KIWIMonthCalendarWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        MonthCalendarMatrixContentView(
+            events: entry.snapshot.calendarEvents,
+            theme: entry.effectiveTheme,
+            size: mapFamilyToSize(family),
+            now: entry.date
+        )
+    }
+}
+
+struct KIWIMonthCalendarWidget: Widget {
+    let kind: String = "KIWIMonthCalendarWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .calendar)
+        ) { entry in
+            KIWIMonthCalendarWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=calendar"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("月度日历组件")
+        .description("参考系统日历布局完整展示当月全部日期并高亮今日，点击跳转系统日历。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+// MARK: - 8. Current Day-of-Month Dot-Matrix Calendar Widget (e.g. Dec 5 -> "5")
+
+struct KIWIDayCalendarWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        let dayNum = Calendar.current.component(.day, from: entry.date)
+        switch family {
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 0) {
+                    Text("\(Calendar.current.component(.month, from: entry.date))月")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    Text("\(dayNum)")
+                        .font(KIWIDotFontRegistrar.font(size: 20, useDotMatrix: true))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+        default:
+            DayNumberCalendarContentView(
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
+    }
+}
+
+struct KIWIDayCalendarWidget: Widget {
+    let kind: String = "KIWIDayCalendarWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .calendar)
+        ) { entry in
+            KIWIDayCalendarWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=calendar"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("当日点阵日历")
+        .description("点阵字体醒目展示当天的日数字（如 12月5日显示 5），点击直达系统日历。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
+    }
+}
+
+// MARK: - 9. Interactive TODO Checklist Widget (Home Screen Check-Off + Quick Add)
+
+struct KIWITodoWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryRectangular:
+            let pending = entry.snapshot.calendarEvents.filter { !$0.isCompleted }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("TODO · \(pending.count) 项待办")
+                        .font(.caption.bold())
+                    Spacer()
+                }
+                if let first = pending.first {
+                    Text("○ \(first.title)")
+                        .font(.caption2)
+                        .lineLimit(1)
+                    if pending.count > 1 {
+                        Text("○ \(pending[1].title)")
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("全部事项已完成")
+                        .font(.caption2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        default:
+            TodoListMatrixContentView(
+                events: entry.snapshot.calendarEvents,
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                pageIndex: entry.snapshot.todoWidgetPage
+            )
+        }
+    }
+}
+
+struct KIWITodoWidget: Widget {
+    let kind: String = "KIWITodoWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .calendar)
+        ) { entry in
+            KIWITodoWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=reminders"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("TODO 待办事项")
+        .description("与系统「提醒事项」双向同步，支持桌面直接勾选完成，点击跳转系统提醒事项应用。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
+    }
+}
+
+// MARK: - 10. Circular Radial LED Dot-Matrix Clock Widget (Full Color & Clear/Tinted Sync)
+
+struct KIWICircularClockWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: KIWITimelineEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            let comps = Calendar.current.dateComponents([.hour, .minute], from: entry.date)
+            let minFrac = Double(comps.minute ?? 0) / 60.0
+            Gauge(value: minFrac) {
+                Image(systemName: "clock")
+                    .font(.system(size: 8.5, weight: .semibold))
+            } currentValueLabel: {
+                Text(CalendarService.clockTimeString(for: entry.date))
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .minimumScaleFactor(0.72)
+            }
+            .gaugeStyle(.accessoryCircular)
+        default:
+            CircularDotMatrixClockView(
+                theme: entry.effectiveTheme,
+                size: mapFamilyToSize(family),
+                now: entry.date
+            )
+        }
+    }
+}
+
+struct KIWICircularClockWidget: Widget {
+    let kind: String = "KIWICircularClockWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(
+            kind: kind,
+            intent: KIWIClockWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIClockWidgetIntent>(scope: .clock)
+        ) { entry in
+            KIWICircularClockWidgetEntryView(entry: entry)
+                .widgetURL(URL(string: "kiwi://launch?system=clock"))
+                .kiwiWidgetContainer(theme: entry.effectiveTheme)
+        }
+        .configurationDisplayName("圆形点阵时钟")
+        .description("可自定义表盘刻度与秒针/秒数的环形发光点阵时钟，支持颜色同步，点击跳转系统时钟。")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
     }
 }
 
@@ -1339,6 +1606,7 @@ struct KIWIWidgetBundle: WidgetBundle {
         KIWIMultiPlatformWidget()
         KIWIPureTimeWidget()
         KIWIClockWidget()
+        KIWICircularClockWidget()
         KIWIDotTextWidget()
         KIWIBatteryWidget()
         KIWIWorkTimerWidget()
@@ -1352,5 +1620,8 @@ struct KIWIWidgetBundle: WidgetBundle {
         KIWISystemWidget()
         KIWIWeatherWidget()
         KIWICalendarWidget()
+        KIWIMonthCalendarWidget()
+        KIWIDayCalendarWidget()
+        KIWITodoWidget()
     }
 }

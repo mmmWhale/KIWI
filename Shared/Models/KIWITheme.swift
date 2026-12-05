@@ -133,6 +133,17 @@ public enum KIWIAccentPreset: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    public var hexString: String {
+        switch self {
+        case .cyberCyan: return "#5CE1F5"
+        case .kiwiNeon: return "#FF4D40"
+        case .pureMonochrome: return "#FAFCFF"
+        case .warmAmber: return "#FFB340"
+        case .googleIris: return "#D0BCFF"
+        case .coralPulse: return "#38DC9E"
+        }
+    }
+
     public var secondaryColor: Color {
         switch self {
         case .cyberCyan: return Color(red: 0.68, green: 0.95, blue: 1.00)
@@ -301,8 +312,10 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var showQuotaResetTime: Bool
     /// When true, displays upcoming reminders & to-do items in the middle section of the Calendar widget
     public var showCalendarTodos: Bool
-    /// When true, displays live seconds (`HH:mm:ss`) on Clock and Pure Time widgets/cards
+    /// When true, displays live seconds (`HH:mm:ss` / second hand) on Clock, Pure Time & Circular Clock widgets/cards
     public var showClockSeconds: Bool
+    /// When true, displays the 60-dot outer tick scale & cardinal markers on the Circular Dot-Matrix Clock
+    public var showClockTicks: Bool
     /// Optional Apple Shortcut name used as a reliable iOS bridge to open Apple's native Clock app (e.g. "打开时钟")
     public var clockShortcutName: String
 
@@ -323,6 +336,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         showQuotaResetTime: Bool = false,
         showCalendarTodos: Bool = false,
         showClockSeconds: Bool = false,
+        showClockTicks: Bool = true,
         clockShortcutName: String = ""
     ) {
         self.style = style
@@ -341,6 +355,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         self.showQuotaResetTime = showQuotaResetTime
         self.showCalendarTodos = showCalendarTodos
         self.showClockSeconds = showClockSeconds
+        self.showClockTicks = showClockTicks
         self.clockShortcutName = clockShortcutName
     }
 
@@ -485,7 +500,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         case style, accent, dotColor, chartMode, blockShape, useDotMatrixDigits
         case dotGlowIntensity, glassOpacityLevel, specularRimIntensity
         case showInactiveMatrixDots, cornerRadiusScale, duoPosture
-        case combinePlatformsInOneCard, showQuotaResetTime, showCalendarTodos, showClockSeconds
+        case combinePlatformsInOneCard, showQuotaResetTime, showCalendarTodos, showClockSeconds, showClockTicks
         case clockShortcutName
     }
 
@@ -507,6 +522,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         showQuotaResetTime = try c.decodeIfPresent(Bool.self, forKey: .showQuotaResetTime) ?? false
         showCalendarTodos = try c.decodeIfPresent(Bool.self, forKey: .showCalendarTodos) ?? false
         showClockSeconds = try c.decodeIfPresent(Bool.self, forKey: .showClockSeconds) ?? false
+        showClockTicks = try c.decodeIfPresent(Bool.self, forKey: .showClockTicks) ?? true
         clockShortcutName = try c.decodeIfPresent(String.self, forKey: .clockShortcutName) ?? ""
     }
 }

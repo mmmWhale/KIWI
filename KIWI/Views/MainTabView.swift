@@ -32,7 +32,7 @@ enum KIWITab: String, CaseIterable, Identifiable, Hashable {
     case gallery = "主页"
     case folders = "文件夹"
     case quota = "额度"
-    case studio = "风格"
+    case studio = "设置"
     case tools = "倒计时"
 
     var id: String { rawValue }
@@ -63,6 +63,10 @@ private struct KIWIContentWidthKey: EnvironmentKey {
     static let defaultValue: CGFloat = 390
 }
 
+private struct KIWIContentSizeKey: EnvironmentKey {
+    static let defaultValue: CGSize = CGSize(width: 390, height: 780)
+}
+
 extension EnvironmentValues {
     /// True when the app is running on an unfolded iPhone Duo inner screen or wide landscape viewport,
     /// telling card pages to switch to multi-column side-by-side cards instead of stretching a single card.
@@ -76,6 +80,13 @@ extension EnvironmentValues {
     var kiwiContentWidth: CGFloat {
         get { self[KIWIContentWidthKey.self] }
         set { self[KIWIContentWidthKey.self] = newValue }
+    }
+
+    /// Exact available content size (excluding trailing Vertical Bar) passed down read-only so views
+    /// never need GeometryReader -> @State -> ToolbarItem feedback loops!
+    var kiwiContentSize: CGSize {
+        get { self[KIWIContentSizeKey.self] }
+        set { self[KIWIContentSizeKey.self] = newValue }
     }
 }
 
@@ -122,7 +133,7 @@ struct MainTabView: View {
             Tab("额度", image: "QuotaTabIcon", value: KIWITab.quota) {
                 tabContent(for: .quota)
             }
-            Tab("风格", image: "StudioTabIcon", value: KIWITab.studio) {
+            Tab("设置", image: "StudioTabIcon", value: KIWITab.studio) {
                 tabContent(for: .studio)
             }
             Tab("倒计时", image: "CountdownTabIcon", value: KIWITab.tools) {
@@ -141,6 +152,26 @@ struct MainTabView: View {
             }
             store.pendingDeepLinkTab = nil
         }
+        #if DEBUG
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            if let idx = args.firstIndex(of: "-kiwiTab"), idx + 1 < args.count {
+                switch args[idx + 1].lowercased() {
+                case "folders": selectedTab = .folders
+                case "quota": selectedTab = .quota
+                case "studio": selectedTab = .studio
+                case "tools": selectedTab = .tools
+                default: selectedTab = .gallery
+                }
+            }
+            if let idx = args.firstIndex(of: "-kiwiFolderLayout"),
+               idx + 1 < args.count,
+               let layout = FolderGridLayout(rawValue: args[idx + 1]),
+               !store.folders.isEmpty {
+                store.folders[0].gridLayout = layout
+            }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -179,6 +210,7 @@ struct MainTabView: View {
                 content()
                     .environment(\.kiwiIsWideCanvas, isWide)
                     .environment(\.kiwiContentWidth, effectiveContentWidth)
+                    .environment(\.kiwiContentSize, CGSize(width: effectiveContentWidth, height: geo.size.height))
                     .padding(.trailing, trailingRailInset)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }

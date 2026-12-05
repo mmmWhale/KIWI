@@ -1032,11 +1032,9 @@ public struct KIWILiveDotMatrixClockText: View {
         self.alignment = alignment
     }
 
-    /// Builds a live-ticking `HH:mm:ss` WidgetKit `Text` whose zero-padding is exact across all 24 hours.
-    /// SwiftUI's `Text(timerInterval:countsDown:false, showsHours:true)` omits the hour component when
-    /// elapsed time is `< 1h` (e.g., `00:48:00` renders `"48:00"` and `00:05:12` renders `"5:12"`).
-    /// Clamping each regime's upper bound to its boundary second (`00:09:59`, `00:59:59`, `09:59:59`, `23:59:59`)
-    /// also prevents brief digit-overflow flashes if WidgetKit switches timeline entries slightly late.
+    /// Builds a continuous live-ticking `HH:mm:ss` WidgetKit `Text` powered by `Text(anchorMidnight, style: .timer)`.
+    /// Unlike `Text(timerInterval:countsDown:false)` (which can freeze or drop seconds >1h on iOS 18–27 SpringBoard),
+    /// `style: .timer` ticks natively EVERY SINGLE SECOND at 0% CPU across Home Screen & Lock Screen!
     public static func liveClockText(for now: Date) -> Text {
         let cal = Calendar.current
         let comps = cal.dateComponents([.hour, .minute, .second], from: now)
@@ -1049,25 +1047,15 @@ public struct KIWILiveDotMatrixClockText: View {
         let anchorMidnight = floorSecond.addingTimeInterval(-secsSinceMidnight)
 
         let prefix: String
-        let segmentEndOffset: TimeInterval
         if hour == 0 {
-            if minute < 10 {
-                prefix = "00:0"
-                segmentEndOffset = 10 * 60 - 1     // 00:09:59
-            } else {
-                prefix = "00:"
-                segmentEndOffset = 60 * 60 - 1     // 00:59:59
-            }
+            prefix = (minute < 10) ? "00:0" : "00:"
         } else if hour < 10 {
             prefix = "0"
-            segmentEndOffset = 10 * 3600 - 1       // 09:59:59
         } else {
             prefix = ""
-            segmentEndOffset = 24 * 3600 - 1       // 23:59:59
         }
 
-        let segmentEnd = anchorMidnight.addingTimeInterval(segmentEndOffset)
-        let timer = Text(timerInterval: anchorMidnight...segmentEnd, countsDown: false, showsHours: true)
+        let timer = Text(anchorMidnight, style: .timer)
         return prefix.isEmpty ? timer : (Text(prefix) + timer)
     }
 
@@ -1581,33 +1569,52 @@ public struct DotTextMatrixContentView: View {
 
             GeometryReader { geo in
                 let maxChars = max(1, renderedLines.map(\.count).max() ?? 4)
-                // Each 5×7 character + gap occupies ~7.45 * dot horizontally
-                let horizUnits = max(20.0, CGFloat(maxChars) * 7.45)
-                let vertUnits = CGFloat(renderedLines.count) * 9.2 + CGFloat(max(0, renderedLines.count - 1)) * 2.8
-                let dotByW = (geo.size.width * 0.90) / horizUnits
-                let dotByH = (geo.size.height * (showHeader ? 0.84 : 0.72)) / vertUnits
-                let capDot: CGFloat = (size == .small) ? 4.4 : 5.8
-                let dot = max(1.85, min(dotByW, dotByH, capDot))
-                let gap = dot * 0.36
+                let containsCJK = renderedLines.contains { !KIWICJKTitleGlyphs.isPureASCII($0) }
+                if containsCJK {
+                    let dotByW = (geo.size.width * 0.88) / max(18.0, CGFloat(maxChars) * 18.5)
+                    let dotByH = (geo.size.height * (showHeader ? 0.82 : 0.70)) / (CGFloat(renderedLines.count) * 18.0)
+                    let rawDot = max(1.3, min(dotByW, dotByH, 2.8))
+                    let dot = floor(rawDot * 2.0) / 2.0
+                    let gap = max(0.75, dot * 0.45)
 
-                VStack(alignment: .center, spacing: dot * 2.2) {
-                    ForEach(Array(renderedLines.enumerated()), id: \.offset) { _, line in
-                        DotMatrixText(
-                            line,
-                            dotSize: dot,
-                            dotSpacing: gap,
-                            activeColor: activeCol,
-                            accentPunctuationColor: punctCol,
-                            glowColor: glowCol,
-                            glowIntensity: theme.resolvedGlowMultiplier,
-                            inactiveOpacity: inactiveOp,
-                            enabled: theme.useDotMatrixDigits,
-                            glow: true
-                        )
-                        .fixedSize()
+                    VStack(alignment: .center, spacing: dot * 3.0) {
+                        ForEach(Array(renderedLines.enumerated()), id: \.offset) { _, line in
+                            KIWIDotMatrixTitle(line, theme: theme)
+                                .scaleEffect(min(1.4, max(0.75, (dot + gap) / 2.14)))
+                        }
                     }
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                } else {
+                    // Pixel-snapped dot diameter + wider air gap (0.48×) + controlled bloom for razor-sharp readability!
+                    let horizUnits = max(20.0, CGFloat(maxChars) * 8.1)
+                    let vertUnits = CGFloat(renderedLines.count) * 10.2 + CGFloat(max(0, renderedLines.count - 1)) * 3.2
+                    let dotByW = (geo.size.width * 0.90) / horizUnits
+                    let dotByH = (geo.size.height * (showHeader ? 0.84 : 0.72)) / vertUnits
+                    let capDot: CGFloat = (size == .small) ? 4.0 : 5.0
+                    let rawDot = max(1.5, min(dotByW, dotByH, capDot))
+                    let dot = max(1.5, floor(rawDot * 2.0) / 2.0)
+                    let gap = max(1.0, (dot * 0.48 * 2.0).rounded() / 2.0)
+                    let crispGlow = min(0.48, theme.resolvedGlowMultiplier * 0.44)
+
+                    VStack(alignment: .center, spacing: dot * 2.4) {
+                        ForEach(Array(renderedLines.enumerated()), id: \.offset) { _, line in
+                            DotMatrixText(
+                                line,
+                                dotSize: dot,
+                                dotSpacing: gap,
+                                activeColor: activeCol,
+                                accentPunctuationColor: punctCol,
+                                glowColor: glowCol,
+                                glowIntensity: crispGlow,
+                                inactiveOpacity: inactiveOp,
+                                enabled: theme.useDotMatrixDigits,
+                                glow: true
+                            )
+                            .fixedSize()
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                 }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             }
         }
     }
@@ -1878,6 +1885,91 @@ public struct MinimalBatteryContentView: View {
 
 // MARK: - 3F. 9-Hour Work Countdown Widget (Tap to Start 9H · Live Ticking Readout + Reset)
 
+// MARK: - Clear / Tinted Mode Safe Colored Action Capsule Pill (Never Bleaches to White!)
+
+private struct KIWIWidgetActionCapsule: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    var title: String
+    var systemImage: String?
+    var fontSize: CGFloat
+    var iconSize: CGFloat
+    var horizontalPadding: CGFloat
+    var verticalPadding: CGFloat
+    var fillColor: Color
+    var foregroundColor: Color = Color.black.opacity(0.92)
+    var expandFullWidth: Bool = false
+    var shadowColor: Color? = nil
+
+    var body: some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            if expandFullWidth {
+                GeometryReader { geo in
+                    let rendered = KIWIWidgetBitmapRenderer.renderActionCapsule(
+                        title: title,
+                        systemImage: systemImage,
+                        fontSize: fontSize,
+                        iconSize: iconSize,
+                        horizontalPadding: horizontalPadding,
+                        verticalPadding: verticalPadding,
+                        fillColor: fillColor,
+                        foregroundColor: foregroundColor,
+                        minWidth: max(60, geo.size.width)
+                    )
+                    Image(uiImage: rendered.image)
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .frame(width: geo.size.width, height: rendered.size.height, alignment: .center)
+                }
+                .frame(height: max(22, fontSize + verticalPadding * 2 + 2))
+            } else {
+                let rendered = KIWIWidgetBitmapRenderer.renderActionCapsule(
+                    title: title,
+                    systemImage: systemImage,
+                    fontSize: fontSize,
+                    iconSize: iconSize,
+                    horizontalPadding: horizontalPadding,
+                    verticalPadding: verticalPadding,
+                    fillColor: fillColor,
+                    foregroundColor: foregroundColor
+                )
+                Image(uiImage: rendered.image)
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .frame(width: rendered.size.width, height: rendered.size.height)
+            }
+        } else {
+            nativePill
+        }
+        #else
+        nativePill
+        #endif
+    }
+
+    private var nativePill: some View {
+        HStack(spacing: title.isEmpty ? 0 : 4.5) {
+            if let systemImage, !systemImage.isEmpty {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: .bold))
+            }
+            if !title.isEmpty {
+                Text(title)
+                    .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(foregroundColor)
+        .frame(maxWidth: expandFullWidth ? .infinity : nil)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .background(
+            Capsule()
+                .fill(fillColor)
+                .shadow(color: shadowColor ?? .clear, radius: shadowColor == nil ? 0 : 8)
+        )
+    }
+}
+
 public struct WorkTimerContentView: View {
     public var workTimer: WorkTimerState
     public var theme: KIWIThemeConfiguration
@@ -1911,7 +2003,8 @@ public struct WorkTimerContentView: View {
         let isPure = (theme.style == .dotMatrixPure)
         let isCounting = workTimer.isActivelyCounting(at: now)
         let isDone = workTimer.isFinished(at: now)
-        let remFraction = workTimer.remainingFraction(at: now)
+        let progFraction = workTimer.progressFraction(at: now)
+        let pctInt = workTimer.completionPercentInt(at: now)
 
         switch size {
         case .small:
@@ -1941,11 +2034,16 @@ public struct WorkTimerContentView: View {
 
                     if isCounting {
                         Button(intent: ResetWorkTimerIntent()) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(secondaryTextCol)
-                                .padding(4.5)
-                                .background(Circle().fill(Color.white.opacity(0.10)))
+                            KIWIWidgetActionCapsule(
+                                title: "",
+                                systemImage: "arrow.counterclockwise",
+                                fontSize: 9.5,
+                                iconSize: 9.5,
+                                horizontalPadding: 5,
+                                verticalPadding: 4.5,
+                                fillColor: accentCol.opacity(0.22),
+                                foregroundColor: accentCol
+                            )
                         }
                         .buttonStyle(.plain)
                     } else {
@@ -1992,32 +2090,30 @@ public struct WorkTimerContentView: View {
 
                     HStack(spacing: 6) {
                         KIWIWidgetCapsuleBar(
-                            fraction: remFraction,
+                            fraction: progFraction,
                             height: theme.style == .materialYou ? 5.5 : 4,
                             activeColor: accentCol,
                             trackColor: theme.style == .materialYou ? theme.resolvedMD3Secondary : Color.white.opacity(0.12)
                         )
 
-                        if let endStr = workTimer.endClockText {
-                            KIWIWidgetTintedText(
-                                endStr,
-                                size: 9.5,
-                                weight: .semibold,
-                                design: .monospaced,
-                                color: secondaryTextCol,
-                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                            )
-                        }
+                        KIWIWidgetTintedText(
+                            "\(pctInt)%",
+                            size: 9.5,
+                            weight: .bold,
+                            design: .monospaced,
+                            color: secondaryTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
                 } else {
                     DotMatrixText(
-                        isDone ? "00:00" : workTimer.initialFormattedHM,
+                        isDone ? "100%" : workTimer.initialFormattedHM,
                         dotSize: 2.85,
                         dotSpacing: 1.0,
-                        activeColor: activeCol.opacity(isDone ? 0.95 : 0.78),
+                        activeColor: activeCol.opacity(isDone ? 0.96 : 0.78),
                         accentPunctuationColor: punctCol,
                         glowColor: glowCol,
-                        glowIntensity: glowStrength * 0.80,
+                        glowIntensity: glowStrength * (isDone ? 0.95 : 0.80),
                         inactiveOpacity: 0.07,
                         enabled: theme.useDotMatrixDigits
                     )
@@ -2025,18 +2121,27 @@ public struct WorkTimerContentView: View {
 
                     Spacer(minLength: 0)
 
+                    if isDone {
+                        KIWIWidgetCapsuleBar(
+                            fraction: 1.0,
+                            height: theme.style == .materialYou ? 5.0 : 3.5,
+                            activeColor: accentCol,
+                            trackColor: theme.style == .materialYou ? theme.resolvedMD3Secondary : Color.white.opacity(0.12)
+                        )
+                    }
+
                     Button(intent: StartWorkTimerIntent()) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text(isDone ? "再来 \(workTimer.durationLabelShort)" : "点击开始 \(workTimer.durationLabelShort)")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(.black.opacity(0.9))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5.5)
-                        .background(Capsule().fill(accentCol))
+                        KIWIWidgetActionCapsule(
+                            title: isDone ? "再来 \(workTimer.durationLabelShort)" : "点击开始 \(workTimer.durationLabelShort)",
+                            systemImage: isDone ? "arrow.clockwise" : "play.fill",
+                            fontSize: 11,
+                            iconSize: 9.5,
+                            horizontalPadding: 8,
+                            verticalPadding: 5.5,
+                            fillColor: accentCol,
+                            foregroundColor: .black.opacity(0.92),
+                            expandFullWidth: true
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -2070,43 +2175,35 @@ public struct WorkTimerContentView: View {
                     Spacer(minLength: 4)
 
                     if isCounting {
-                        if let endStr = workTimer.endClockText {
-                            KIWIWidgetTintedText(
-                                "下班 \(endStr)",
-                                size: 12,
-                                weight: .semibold,
-                                design: .monospaced,
-                                color: accentCol,
-                                minimumScaleFactor: 0.75,
-                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                            )
-                        }
+                        KIWIWidgetTintedText(
+                            workTimer.endClockText.map { "下班 \($0) · \(pctInt)%" } ?? "\(pctInt)%",
+                            size: 11.5,
+                            weight: .semibold,
+                            design: .monospaced,
+                            color: accentCol,
+                            minimumScaleFactor: 0.75,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                         Button(intent: ResetWorkTimerIntent()) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.counterclockwise")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                KIWIWidgetTintedText(
-                                    "重置",
-                                    size: 10.5,
-                                    weight: .semibold,
-                                    design: .rounded,
-                                    color: primaryTextCol.opacity(0.82),
-                                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                                )
-                            }
-                            .foregroundStyle(primaryTextCol.opacity(0.82))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                            KIWIWidgetActionCapsule(
+                                title: "重置",
+                                systemImage: "arrow.counterclockwise",
+                                fontSize: 10.5,
+                                iconSize: 9.5,
+                                horizontalPadding: 7.5,
+                                verticalPadding: 3.5,
+                                fillColor: accentCol.opacity(0.22),
+                                foregroundColor: accentCol
+                            )
                         }
                         .buttonStyle(.plain)
                     } else {
                         KIWIWidgetTintedText(
-                            workTimer.initialFormattedHMS,
-                            size: 12,
+                            isDone ? "已完成 · 100%" : "0% · \(workTimer.initialFormattedHM)",
+                            size: 11.5,
                             weight: .semibold,
                             design: .monospaced,
-                            color: mutedTextCol,
+                            color: isDone ? accentCol : mutedTextCol,
                             preserveColorInClearMode: theme.hasCustomChromaticDotColor
                         )
                     }
@@ -2151,7 +2248,7 @@ public struct WorkTimerContentView: View {
 
                             if theme.style == .materialYou {
                                 KIWIProgressBar(
-                                    progress: remFraction,
+                                    progress: progFraction,
                                     theme: theme,
                                     tint: activeCol,
                                     height: 12
@@ -2159,7 +2256,7 @@ public struct WorkTimerContentView: View {
                                 .frame(width: rightW, alignment: .leading)
                             } else {
                                 FullSpanWeeklyDotMatrix(
-                                    remainingFraction: remFraction,
+                                    remainingFraction: progFraction,
                                     dotSize: KIWIDesignTokens.stdDotSize,
                                     dotSpacing: KIWIDesignTokens.stdDotGap,
                                     activeColor: activeCol,
@@ -2175,13 +2272,13 @@ public struct WorkTimerContentView: View {
                 } else {
                     HStack(alignment: .center, spacing: 14) {
                         DotMatrixText(
-                            isDone ? "00:00" : workTimer.initialFormattedHM,
+                            isDone ? "100%" : workTimer.initialFormattedHM,
                             dotSize: KIWIDesignTokens.stdDotSize,
                             dotSpacing: KIWIDesignTokens.stdDotGap,
-                            activeColor: activeCol.opacity(0.84),
+                            activeColor: activeCol.opacity(isDone ? 0.96 : 0.84),
                             accentPunctuationColor: punctCol,
                             glowColor: glowCol,
-                            glowIntensity: glowStrength * 0.85,
+                            glowIntensity: glowStrength * (isDone ? 0.95 : 0.85),
                             inactiveOpacity: 0.08,
                             enabled: theme.useDotMatrixDigits
                         )
@@ -2190,20 +2287,16 @@ public struct WorkTimerContentView: View {
                         Spacer(minLength: 6)
 
                         Button(intent: StartWorkTimerIntent()) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text(isDone ? "重新开始 \(workTimer.durationLabelCN)" : "点击开始 \(workTimer.durationLabelCN)")
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.black.opacity(0.92))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(
-                                Capsule()
-                                    .fill(accentCol)
-                                    .shadow(color: accentCol.opacity(0.45), radius: 8)
+                            KIWIWidgetActionCapsule(
+                                title: isDone ? "重新开始 \(workTimer.durationLabelCN)" : "点击开始 \(workTimer.durationLabelCN)",
+                                systemImage: isDone ? "arrow.clockwise" : "play.fill",
+                                fontSize: 13,
+                                iconSize: 11,
+                                horizontalPadding: 14,
+                                verticalPadding: 9,
+                                fillColor: accentCol,
+                                foregroundColor: .black.opacity(0.92),
+                                shadowColor: accentCol.opacity(0.45)
                             )
                         }
                         .buttonStyle(.plain)
@@ -2218,6 +2311,9 @@ public struct WorkTimerContentView: View {
 // MARK: - 4. Luminous Dot-Matrix Weather Widget
 
 public struct WeatherMatrixContentView: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
     public var weather: WeatherSnapshot
     public var theme: KIWIThemeConfiguration
     public var size: KIWICardSize
@@ -2233,20 +2329,29 @@ public struct WeatherMatrixContentView: View {
         let gap: CGFloat = (size == .small) ? KIWIDesignTokens.smallDotGap : KIWIDesignTokens.stdDotGap
         let activeCol = theme.resolvedDotColor
         let glowCol = theme.resolvedDotGlowColor
+        let accentCol = theme.resolvedAccentColor
         let isPure = (theme.style == .dotMatrixPure)
-        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.94)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText.opacity(0.95)
         let textGlow: Color? = theme.hasCustomChromaticDotColor
             ? glowCol.opacity(0.30 * theme.dotGlowIntensity)
             : nil
+        let hiLoText: String = weather.hasValidReading
+            ? (size == .small
+                ? "高\(weather.highTemp)° 低\(weather.lowTemp)°"
+                : "最高 \(weather.highTemp)° · 最低 \(weather.lowTemp)°")
+            : "高--° 低--°"
+        let rainText: String = weather.hasValidReading
+            ? "降雨概率 \(weather.precipitationProbability)%"
+            : "降雨概率 --%"
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: size == .small ? 9 : 11) {
             HStack(alignment: .center, spacing: 7) {
                 KIWIWidgetStatusIndicator(
                     isCapsule: theme.style == .materialYou,
                     width: theme.style == .materialYou ? 10 : 6,
                     height: theme.style == .materialYou ? 5 : 6,
-                    color: theme.resolvedAccentColor,
-                    glowColor: theme.resolvedAccentColor.opacity(0.75),
+                    color: accentCol,
+                    glowColor: accentCol.opacity(0.75),
                     glowRadius: theme.style == .dotMatrixPure ? 2 : 4
                 )
 
@@ -2269,7 +2374,8 @@ public struct WeatherMatrixContentView: View {
 
             Spacer(minLength: 0)
 
-            HStack(alignment: .center) {
+            // Current Temperature & 1:1 Matched Dot-Matrix Weather Glyph (aligned above footer, non-centered)
+            HStack(alignment: .center, spacing: 8) {
                 DotMatrixText(
                     weather.hasValidReading ? "\(weather.temperature)°" : "--°",
                     dotSize: dot,
@@ -2280,7 +2386,10 @@ public struct WeatherMatrixContentView: View {
                     inactiveOpacity: theme.style == .dotMatrixPure ? 0.11 : 0.075,
                     enabled: theme.useDotMatrixDigits
                 )
-                Spacer()
+                .fixedSize()
+
+                Spacer(minLength: 4)
+
                 DotMatrixWeatherGlyph(
                     condition: weather.condition,
                     accentColor: glowCol,
@@ -2290,7 +2399,74 @@ public struct WeatherMatrixContentView: View {
                     glowIntensity: theme.resolvedGlowMultiplier
                 )
             }
+
+            // Dedicated Full-Width Footer Row: High/Low Temp (+ Rain Probability on horizontal medium/large)
+            if size == .small {
+                KIWIWidgetTintedText(
+                    hiLoText,
+                    size: 13,
+                    weight: .bold,
+                    design: isPure ? .monospaced : .rounded,
+                    color: primaryTextCol.opacity(0.90),
+                    monospacedDigits: true,
+                    minimumScaleFactor: 0.80,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    KIWIWidgetTintedText(
+                        hiLoText,
+                        size: 14,
+                        weight: .bold,
+                        design: isPure ? .monospaced : .rounded,
+                        color: primaryTextCol.opacity(0.92),
+                        monospacedDigits: true,
+                        minimumScaleFactor: 0.78,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+
+                    Spacer(minLength: 6)
+
+                    HStack(alignment: .center, spacing: 3.5) {
+                        rainDropGlyph(color: accentCol)
+                        KIWIWidgetTintedText(
+                            rainText,
+                            size: 13,
+                            weight: .bold,
+                            design: isPure ? .monospaced : .rounded,
+                            color: accentCol,
+                            monospacedDigits: true,
+                            minimumScaleFactor: 0.78,
+                            preserveColorInClearMode: theme.dotColor != .pureWhite
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    @ViewBuilder
+    private func rainDropGlyph(color: Color) -> some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor,
+           let img = KIWIWidgetBitmapRenderer.renderSymbol(
+               systemName: "drop.fill",
+               pointSize: 11,
+               weight: .bold,
+               color: color
+           ) {
+            Image(uiImage: img)
+                .widgetAccentedRenderingMode(.fullColor)
+        } else {
+            Image(systemName: "drop.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(color)
+        }
+        #else
+        Image(systemName: "drop.fill")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(color)
+        #endif
     }
 
     @ViewBuilder
@@ -2457,19 +2633,26 @@ public struct CalendarMatrixContentView: View {
     }
 
     private func todoRowView(_ ev: CalendarEventSummary, compact: Bool) -> some View {
-        let dotColor = theme.hasCustomChromaticDotColor ? theme.resolvedAccentColor : Color(kiwiHex: ev.colorHex)
-        return HStack(alignment: .center, spacing: 5) {
-            Image(systemName: (ev.isReminder || ev.isManualTodo) ? "circle" : "circle.fill")
-                .font(.system(size: compact ? 6.5 : 7.5, weight: .bold))
-                .foregroundStyle(dotColor)
+        let preserveChromatic = (theme.dotColor != .pureWhite)
+        let dotColor: Color = (theme.dotColor == .pureWhite) ? .white : theme.resolvedAccentColor
+        let dotSide: CGFloat = compact ? 5.5 : 6.5
+        return HStack(alignment: .center, spacing: 5.5) {
+            KIWIWidgetStatusIndicator(
+                isCapsule: false,
+                width: dotSide,
+                height: dotSide,
+                color: ev.isCompleted ? dotColor.opacity(0.38) : dotColor,
+                glowColor: ev.isCompleted ? nil : dotColor.opacity(0.70),
+                glowRadius: 2.6
+            )
 
             KIWIWidgetTintedText(
                 ev.timeText,
                 size: compact ? 9 : 10.5,
                 weight: .semibold,
                 design: .monospaced,
-                color: dotColor.opacity(0.92),
-                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                color: ev.isCompleted ? dotColor.opacity(0.48) : dotColor.opacity(0.95),
+                preserveColorInClearMode: preserveChromatic
             )
             .fixedSize(horizontal: true, vertical: false)
 
@@ -2478,7 +2661,7 @@ public struct CalendarMatrixContentView: View {
                 size: compact ? 10 : 11.5,
                 weight: .medium,
                 design: .default,
-                color: theme.resolvedWidgetPrimaryText.opacity(0.90),
+                color: theme.resolvedWidgetPrimaryText.opacity(ev.isCompleted ? 0.42 : 0.90),
                 preserveColorInClearMode: theme.hasCustomChromaticDotColor
             )
         }
@@ -2541,73 +2724,79 @@ public struct LargeFolderContentView: View {
     }
 
     private var effectiveCols: Int {
+        folder.gridLayout.columns
+    }
+
+    private var effectiveRows: Int {
         switch size {
-        case .small: return 2
-        case .medium: return 4
-        case .large: return folder.gridLayout.columns
-        case .extraLarge: return 4
+        case .medium:
+            return min(folder.gridLayout.rows, 2)
+        case .small, .large, .extraLarge:
+            return folder.gridLayout.rows
         }
     }
 
     private var effectiveMaxItems: Int {
-        switch size {
-        case .small: return 4
-        case .medium: return 8
-        case .large: return folder.gridLayout.maxItems
-        case .extraLarge: return min(16, max(8, folder.apps.count))
+        max(1, effectiveCols * effectiveRows)
+    }
+
+    /// Theme-synchronized accent/dot color used for folder title and default theme-matched icons.
+    private func syncedFolderThemeColor(for fTheme: KIWIThemeConfiguration) -> Color {
+        switch fTheme.dotColor {
+        case .pureWhite:
+            return Color(red: 0.99, green: 0.995, blue: 1.0)
+        case .auto:
+            return fTheme.accent.primaryColor
+        default:
+            return fTheme.resolvedDotColor
         }
     }
 
     public var body: some View {
         let fTheme = effectiveTheme
         let items = Array(folder.apps.prefix(effectiveMaxItems))
+        let useDotStyle = folder.styleSettings.useDotMatrixFont
+        let themeColor = syncedFolderThemeColor(for: fTheme)
 
-        if fitContainer {
-            // Adaptive container-fitting mode for WidgetKit Home Screen & System Widget Gallery Picker:
-            // dynamically sizes icon boxes & spacing so Small/Medium/Large/ExtraLarge NEVER clip!
+        if folder.gridLayout == .grid1x1 {
+            // Item #5: 1×1 — Zero icon border, icon fills the entire widget edge-to-edge!
+            fullBleedSingleLayout(item: items.first, fTheme: fTheme, themeColor: themeColor, useDotStyle: useDotStyle)
+        } else if folder.gridLayout == .grid1x2 {
+            // Item #6: 1×2 — Vertical stack (top & bottom) of 2 full-bleed rectangular tiles filling all 4 edges!
+            verticalStackedPairLayout(items: items, fTheme: fTheme, themeColor: themeColor, useDotStyle: useDotStyle)
+        } else if fitContainer {
             GeometryReader { geo in
                 let cols = max(1, effectiveCols)
-                let rows = max(1, (items.count + cols - 1) / cols)
+                let targetRows = max(1, effectiveRows)
+                let actualRows = max(1, min(targetRows, (max(1, items.count) + cols - 1) / cols))
+                let layoutRows = max(actualRows, targetRows)
                 let showHeader = folder.styleSettings.showFolderHeader
-                let showLabels = folder.showAppLabels && size != .small
+                let showLabels = folder.showAppLabels && cols <= 4 && !(size == .small && layoutRows >= 3)
                 let headerH: CGFloat = showHeader ? 17 : 0
-                let headerGap: CGFloat = showHeader ? (size == .small ? 6 : 7) : 0
-                let rowGap: CGFloat = (size == .large && rows <= 3) ? 10 : 6
-                let colGap: CGFloat = (size == .small) ? 8 : 10
+                let headerGap: CGFloat = showHeader ? (size == .small ? 5 : 7) : 0
+                let rowGap: CGFloat = layoutRows == 1 ? 0 : (cols >= 6 ? 6 : (layoutRows <= 2 ? 9 : 7))
+                let colGap: CGFloat = cols == 1 ? 0 : (cols >= 6 ? 5.5 : (size == .small ? 8 : 10))
                 let labelBlockH: CGFloat = showLabels ? 14 : 0
 
-                let availGridH = max(44, geo.size.height - headerH - headerGap)
-                let maxBoxByH = (availGridH - CGFloat(rows - 1) * rowGap) / CGFloat(rows) - labelBlockH
-                let maxBoxByW = (geo.size.width - CGFloat(cols - 1) * colGap) / CGFloat(cols)
-                let capBox: CGFloat = (size == .small) ? 44 : (size == .medium ? 40 : 52)
-                let boxSize = max(24, min(capBox, min(maxBoxByH, maxBoxByW)))
+                let availGridH = max(36, geo.size.height - headerH - headerGap)
+                let maxBoxByH = (availGridH - CGFloat(max(0, layoutRows - 1)) * rowGap) / CGFloat(layoutRows) - labelBlockH
+                let maxBoxByW = (geo.size.width - CGFloat(max(0, cols - 1)) * colGap) / CGFloat(cols)
+                let maxCap: CGFloat = cols == 2 ? 108 : 84
+                let boxSize = max(16, min(maxCap, min(maxBoxByH, maxBoxByW)))
                 let columns = Array(repeating: GridItem(.flexible(), spacing: colGap), count: cols)
 
                 VStack(alignment: .leading, spacing: headerGap) {
                     if showHeader {
-                        KIWIHeaderBadge(
-                            title: folder.title,
-                            theme: fTheme,
-                            trailingLabel: nil,
-                            trailingText: nil
-                        )
+                        folderHeaderView(fTheme: fTheme, themeColor: themeColor, useDotStyle: useDotStyle)
                     }
 
                     LazyVGrid(columns: columns, spacing: rowGap) {
                         ForEach(items) { app in
                             Link(destination: app.widgetRelayLaunchURL) {
                                 VStack(spacing: showLabels ? 3 : 0) {
-                                    appGlassSquircle(app: app, fTheme: fTheme, boxSize: boxSize)
+                                    appGlassSquircle(app: app, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
                                     if showLabels {
-                                        KIWIWidgetTintedText(
-                                            app.name,
-                                            size: boxSize < 36 ? 9.5 : 10.5,
-                                            weight: .medium,
-                                            design: .rounded,
-                                            color: fTheme.resolvedWidgetPrimaryText.opacity(0.86),
-                                            minimumScaleFactor: 0.72,
-                                            preserveColorInClearMode: fTheme.hasCustomChromaticDotColor
-                                        )
+                                        folderAppLabel(app.name, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
                                     }
                                 }
                             }
@@ -2618,88 +2807,340 @@ public struct LargeFolderContentView: View {
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
         } else {
-            let defaultBox: CGFloat = effectiveCols >= 5 ? 40 : (size == .small ? 42 : (size == .medium ? 42 : 46))
-            let colSpacing: CGFloat = effectiveCols >= 5 ? 8 : 11
-            let columns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: effectiveCols)
+            let cols = max(1, effectiveCols)
+            let defaultBox: CGFloat = cols == 2 ? 58 : (cols >= 6 ? 32 : (size == .small ? 42 : 46))
+            let colSpacing: CGFloat = cols >= 6 ? 6 : 10
+            let columns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: cols)
+            let showLabels = folder.showAppLabels && cols <= 4 && size != .small
 
-            VStack(alignment: .leading, spacing: size == .small ? 12 : 14) {
+            VStack(alignment: .leading, spacing: size == .small ? 10 : 12) {
                 if folder.styleSettings.showFolderHeader {
-                    KIWIHeaderBadge(
-                        title: folder.title,
-                        theme: fTheme,
-                        trailingLabel: nil,
-                        trailingText: nil
-                    )
+                    folderHeaderView(fTheme: fTheme, themeColor: themeColor, useDotStyle: useDotStyle)
                 }
 
-                LazyVGrid(columns: columns, spacing: size == .large ? 14 : 11) {
+                LazyVGrid(columns: columns, spacing: cols >= 6 ? 8 : (size == .large ? 12 : 10)) {
                     ForEach(items) { app in
                         Link(destination: app.launchURL) {
-                            VStack(spacing: 5) {
-                                appGlassSquircle(app: app, fTheme: fTheme, boxSize: defaultBox)
-                                if folder.showAppLabels && size != .small {
-                                    KIWIWidgetTintedText(
-                                        app.name,
-                                        size: 11,
-                                        weight: .medium,
-                                        design: .rounded,
-                                        color: fTheme.resolvedWidgetPrimaryText.opacity(0.84),
-                                        minimumScaleFactor: 0.75,
-                                        preserveColorInClearMode: fTheme.hasCustomChromaticDotColor
-                                    )
+                            VStack(spacing: showLabels ? 4 : 0) {
+                                appGlassSquircle(app: app, fTheme: fTheme, themeColor: themeColor, boxSize: defaultBox, useDotStyle: useDotStyle)
+                                if showLabels {
+                                    folderAppLabel(app.name, fTheme: fTheme, themeColor: themeColor, boxSize: defaultBox, useDotStyle: useDotStyle)
                                 }
                             }
                         }
                     }
                 }
-                .frame(maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
-    private func appGlassSquircle(app: LauncherAppItem, fTheme: KIWIThemeConfiguration, boxSize: CGFloat) -> some View {
+    // MARK: - 1×1 Full-Bleed Borderless Single Icon (Fills Entire Widget Edge-to-Edge)
+
+    @ViewBuilder
+    private func fullBleedSingleLayout(
+        item: LauncherAppItem?,
+        fTheme: KIWIThemeConfiguration,
+        themeColor: Color,
+        useDotStyle: Bool
+    ) -> some View {
+        GeometryReader { geo in
+            if let app = item {
+                let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
+                    ? Color(kiwiHex: app.tintHex)
+                    : themeColor
+                let minSide = max(24, min(geo.size.width, geo.size.height))
+
+                Link(destination: fitContainer ? app.widgetRelayLaunchURL : app.launchURL) {
+                    ZStack {
+                        if useDotStyle {
+                            DotMatrixFolderSymbolGlyph(
+                                app: app,
+                                side: minSide * 0.80,
+                                color: glyphColor,
+                                glowIntensity: fTheme.resolvedGlowMultiplier,
+                                showDimBackdrop: true
+                            )
+                        } else {
+                            #if canImport(UIKit)
+                            if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
+                                #if KIWI_WIDGET_EXTENSION
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .widgetAccentedRenderingMode(.fullColor)
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                                #else
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                                #endif
+                            } else {
+                                fullBleedSymbol(symbolName: app.symbolName, pointSize: minSide * 0.56, color: glyphColor)
+                            }
+                            #else
+                            fullBleedSymbol(symbolName: app.symbolName, pointSize: minSide * 0.56, color: glyphColor)
+                            #endif
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                    .contentShape(Rectangle())
+                }
+            } else {
+                VStack(spacing: 6) {
+                    Image(systemName: "plus.app")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(themeColor.opacity(0.65))
+                    KIWIWidgetTintedText(
+                        "添加应用",
+                        size: 11.5,
+                        weight: .semibold,
+                        design: .rounded,
+                        color: themeColor.opacity(0.75),
+                        preserveColorInClearMode: fTheme.dotColor != .pureWhite
+                    )
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fullBleedSymbol(symbolName: String, pointSize: CGFloat, color: Color) -> some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor,
+           let symImg = KIWIWidgetBitmapRenderer.renderSymbol(
+               systemName: symbolName,
+               pointSize: pointSize,
+               weight: .semibold,
+               color: color
+           ) {
+            Image(uiImage: symImg)
+                .widgetAccentedRenderingMode(.fullColor)
+        } else {
+            Image(systemName: symbolName)
+                .font(.system(size: pointSize, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        #else
+        Image(systemName: symbolName)
+            .font(.system(size: pointSize, weight: .semibold))
+            .foregroundStyle(color)
+        #endif
+    }
+
+    // MARK: - 1×2 Vertical Top-Bottom Full-Edge Rectangular Tiles
+
+    @ViewBuilder
+    private func verticalStackedPairLayout(
+        items: [LauncherAppItem],
+        fTheme: KIWIThemeConfiguration,
+        themeColor: Color,
+        useDotStyle: Bool
+    ) -> some View {
+        GeometryReader { geo in
+            let pair = Array(items.prefix(2))
+            let gap: CGFloat = 6
+            let tileH = max(28, (geo.size.height - gap) * 0.5)
+            let isCompactW = geo.size.width < 190
+            let iconSide = max(20, min(tileH * 0.62, isCompactW ? 34 : 44))
+            let cornerR: CGFloat = min(18, tileH * 0.30)
+
+            VStack(spacing: gap) {
+                ForEach(0..<2, id: \.self) { slot in
+                    if slot < pair.count {
+                        let app = pair[slot]
+                        let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
+                            ? Color(kiwiHex: app.tintHex)
+                            : themeColor
+                        let rectFill: Color = {
+                            switch fTheme.style {
+                            case .liquidGlass: return glyphColor.opacity(0.055)
+                            case .frostedBlur: return glyphColor.opacity(0.095)
+                            case .materialYou: return fTheme.resolvedMD3Secondary.opacity(0.58)
+                            case .dotMatrixPure: return Color.white.opacity(0.048)
+                            }
+                        }()
+
+                        Link(destination: fitContainer ? app.widgetRelayLaunchURL : app.launchURL) {
+                            HStack(spacing: isCompactW ? 10 : 14) {
+                                Group {
+                                    if useDotStyle {
+                                        DotMatrixFolderSymbolGlyph(
+                                            app: app,
+                                            side: iconSide,
+                                            color: glyphColor,
+                                            glowIntensity: fTheme.resolvedGlowMultiplier,
+                                            showDimBackdrop: false
+                                        )
+                                    } else {
+                                        #if canImport(UIKit)
+                                        if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
+                                            #if KIWI_WIDGET_EXTENSION
+                                            Image(uiImage: uiImg)
+                                                .resizable()
+                                                .widgetAccentedRenderingMode(.fullColor)
+                                                .scaledToFill()
+                                                .frame(width: iconSide, height: iconSide)
+                                                .clipShape(RoundedRectangle(cornerRadius: iconSide * 0.24, style: .continuous))
+                                            #else
+                                            Image(uiImage: uiImg)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: iconSide, height: iconSide)
+                                                .clipShape(RoundedRectangle(cornerRadius: iconSide * 0.24, style: .continuous))
+                                            #endif
+                                        } else {
+                                            fullBleedSymbol(symbolName: app.symbolName, pointSize: iconSide * 0.72, color: glyphColor)
+                                                .frame(width: iconSide, height: iconSide)
+                                        }
+                                        #else
+                                        Image(systemName: app.symbolName)
+                                            .font(.system(size: iconSide * 0.72, weight: .semibold))
+                                            .foregroundStyle(glyphColor)
+                                            .frame(width: iconSide, height: iconSide)
+                                        #endif
+                                    }
+                                }
+
+                                if folder.showAppLabels {
+                                    KIWIWidgetTintedText(
+                                        app.name,
+                                        size: isCompactW ? 12.5 : 15,
+                                        weight: .bold,
+                                        design: useDotStyle ? .monospaced : .rounded,
+                                        color: glyphColor.opacity(0.95),
+                                        minimumScaleFactor: 0.72,
+                                        preserveColorInClearMode: fTheme.dotColor != .pureWhite
+                                    )
+                                }
+
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, isCompactW ? 12 : 18)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                                    .fill(rectFill)
+                            )
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    @ViewBuilder
+    private func folderHeaderView(
+        fTheme: KIWIThemeConfiguration,
+        themeColor: Color,
+        useDotStyle: Bool
+    ) -> some View {
+        let preserveColor = (fTheme.dotColor != .pureWhite)
+        HStack(spacing: 6) {
+            KIWIWidgetStatusIndicator(
+                isCapsule: fTheme.style == .materialYou,
+                width: fTheme.style == .materialYou ? 9 : 6,
+                height: fTheme.style == .materialYou ? 5 : 6,
+                color: themeColor,
+                glowColor: themeColor.opacity(0.75),
+                glowRadius: 3
+            )
+            KIWIWidgetTintedText(
+                folder.title,
+                size: useDotStyle ? 12.5 : 13,
+                weight: .bold,
+                design: useDotStyle ? .monospaced : .rounded,
+                color: themeColor,
+                glowColor: preserveColor ? themeColor.opacity(0.32 * fTheme.dotGlowIntensity) : nil,
+                glowRadius: preserveColor ? 2.6 : 0,
+                minimumScaleFactor: 0.74,
+                preserveColorInClearMode: preserveColor
+            )
+            Spacer(minLength: 2)
+        }
+    }
+
+    @ViewBuilder
+    private func folderAppLabel(
+        _ name: String,
+        fTheme: KIWIThemeConfiguration,
+        themeColor: Color,
+        boxSize: CGFloat,
+        useDotStyle: Bool
+    ) -> some View {
+        let labelSize: CGFloat = boxSize >= 72 ? 12 : (boxSize < 34 ? 9 : 10.5)
+        let preserveColor = (fTheme.dotColor != .pureWhite)
+        KIWIWidgetTintedText(
+            name,
+            size: labelSize,
+            weight: useDotStyle ? .semibold : .medium,
+            design: useDotStyle ? .monospaced : .rounded,
+            color: themeColor.opacity(0.90),
+            minimumScaleFactor: 0.70,
+            preserveColorInClearMode: preserveColor
+        )
+    }
+
+    /// Apple Shortcuts-style clean borderless squircle tile (zero `strokeBorder`, theme-synced by default).
+    private func appGlassSquircle(
+        app: LauncherAppItem,
+        fTheme: KIWIThemeConfiguration,
+        themeColor: Color,
+        boxSize: CGFloat,
+        useDotStyle: Bool
+    ) -> some View {
         let ratio = folder.styleSettings.useIndependentStyle && !ignoreFolderStyleOverride
             ? CGFloat(folder.styleSettings.iconCornerRatio)
-            : (fTheme.style == .materialYou ? 0.46 : (fTheme.style == .dotMatrixPure ? 0.22 : 0.28))
+            : (fTheme.style == .materialYou ? 0.44 : 0.24)
         let radius: CGFloat = boxSize * ratio
+        let appTint = Color(kiwiHex: app.tintHex)
         let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
-            ? Color(kiwiHex: app.tintHex)
-            : fTheme.resolvedDotColor
+            ? appTint
+            : themeColor
 
         let tileFill: Color = {
-            switch fTheme.style {
-            case .liquidGlass: return Color.white.opacity(0.065)
-            case .frostedBlur: return Color.white.opacity(0.18)
-            case .materialYou: return fTheme.resolvedMD3Secondary
-            case .dotMatrixPure: return Color(red: 0.085, green: 0.090, blue: 0.105)
+            if !forceGlyphTint && folder.styleSettings.coloredGlyphs {
+                switch fTheme.style {
+                case .liquidGlass: return appTint.opacity(0.065)
+                case .frostedBlur: return appTint.opacity(0.10)
+                case .materialYou: return fTheme.resolvedMD3Secondary.opacity(0.58)
+                case .dotMatrixPure: return Color.white.opacity(0.045)
+                }
+            } else {
+                switch fTheme.style {
+                case .liquidGlass: return themeColor.opacity(0.045)
+                case .frostedBlur: return themeColor.opacity(0.08)
+                case .materialYou: return fTheme.resolvedMD3Secondary.opacity(0.58)
+                case .dotMatrixPure: return Color.white.opacity(0.042)
+                }
             }
         }()
 
-        let tileStroke: Color = {
-            switch fTheme.style {
-            case .liquidGlass: return Color.white.opacity(0.45)
-            case .frostedBlur: return Color.white.opacity(0.46)
-            case .materialYou: return fTheme.resolvedAccentColor.opacity(0.44)
-            case .dotMatrixPure: return Color.white.opacity(0.24)
-            }
-        }()
+        let showPhotoDirect = (!useDotStyle && app.customIconData != nil)
 
         return ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(tileFill)
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [tileStroke, tileStroke.opacity(0.22)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: fTheme.style == .materialYou ? 1.15 : 0.9
-                        )
-                )
+            if !showPhotoDirect {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tileFill)
+            }
 
-            appSquircleIconContent(app: app, boxSize: boxSize, radius: radius, glyphColor: glyphColor)
+            appSquircleIconContent(
+                app: app,
+                fTheme: fTheme,
+                boxSize: boxSize,
+                radius: radius,
+                glyphColor: glyphColor,
+                useDotStyle: useDotStyle
+            )
         }
         .frame(width: boxSize, height: boxSize)
     }
@@ -2707,63 +3148,1697 @@ public struct LargeFolderContentView: View {
     @ViewBuilder
     private func appSquircleIconContent(
         app: LauncherAppItem,
+        fTheme: KIWIThemeConfiguration,
         boxSize: CGFloat,
         radius: CGFloat,
-        glyphColor: Color
+        glyphColor: Color,
+        useDotStyle: Bool
     ) -> some View {
-        #if canImport(UIKit)
-        if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
-            #if KIWI_WIDGET_EXTENSION
-            Image(uiImage: uiImg)
-                .resizable()
-                .widgetAccentedRenderingMode(.fullColor)
-                .scaledToFill()
-                .frame(width: boxSize, height: boxSize)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
-                )
-            #else
-            Image(uiImage: uiImg)
-                .resizable()
-                .scaledToFill()
-                .frame(width: boxSize, height: boxSize)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
-                )
-            #endif
+        // When Dot-Matrix Style is enabled, ALL icons — including App Store searched icons with `customIconData` —
+        // automatically render as glowing 11×11 LED dot-matrix icons (auto-drawn from the original icon)!
+        if useDotStyle {
+            DotMatrixFolderSymbolGlyph(
+                app: app,
+                side: boxSize * 0.68,
+                color: glyphColor,
+                glowIntensity: fTheme.resolvedGlowMultiplier,
+                showDimBackdrop: false
+            )
         } else {
-            #if KIWI_WIDGET_EXTENSION
-            if widgetRenderingMode != .fullColor,
-               let symImg = KIWIWidgetBitmapRenderer.renderSymbol(
-                   systemName: app.symbolName,
-                   pointSize: boxSize * 0.38,
-                   weight: .medium,
-                   color: glyphColor
-               ) {
-                Image(uiImage: symImg)
+            #if canImport(UIKit)
+            if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
+                #if KIWI_WIDGET_EXTENSION
+                Image(uiImage: uiImg)
+                    .resizable()
                     .widgetAccentedRenderingMode(.fullColor)
+                    .scaledToFill()
+                    .frame(width: boxSize, height: boxSize)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                #else
+                Image(uiImage: uiImg)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: boxSize, height: boxSize)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                #endif
             } else {
-                Image(systemName: app.symbolName)
-                    .font(.system(size: boxSize * 0.38, weight: .medium))
-                    .foregroundStyle(glyphColor)
-                    .shadow(color: glyphColor.opacity(0.28), radius: 4)
+                fullBleedSymbol(symbolName: app.symbolName, pointSize: boxSize * 0.42, color: glyphColor)
             }
             #else
             Image(systemName: app.symbolName)
-                .font(.system(size: boxSize * 0.38, weight: .medium))
+                .font(.system(size: boxSize * 0.42, weight: .semibold))
                 .foregroundStyle(glyphColor)
-                .shadow(color: glyphColor.opacity(0.28), radius: 4)
             #endif
         }
-        #else
-        Image(systemName: app.symbolName)
-            .font(.system(size: boxSize * 0.38, weight: .medium))
-            .foregroundStyle(glyphColor)
-            .shadow(color: glyphColor.opacity(0.28), radius: 4)
+    }
+}
+
+// MARK: - 6B. 11×11 High-Definition LED Dot-Matrix Folder Icon Renderer (45+ Iconic Glyphs + Auto Icon Rasterizer!)
+
+private struct DotMatrixFolderSymbolGlyph: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    var app: LauncherAppItem
+    var side: CGFloat
+    var color: Color
+    var glowIntensity: Double
+    var showDimBackdrop: Bool = false
+
+    private static let gridSize = 11
+
+    /// Resolves `11×11` LED activation weights (`0.0...1.0`):
+    /// 1. If the app has a real App Store / custom photo icon (`customIconData`), automatically draws an 11×11
+    ///    dot-matrix silhouette directly from the original app icon!
+    /// 2. Otherwise matches our expanded 45+ hand-crafted 11×11 pixel-art app glyph library!
+    private var resolvedWeights: [Float] {
+        #if canImport(UIKit)
+        if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
+            let key = "\(app.id.uuidString)-\(data.count)"
+            return KIWIWidgetBitmapRenderer.rasterizeIconToDotWeights(
+                image: uiImg,
+                cacheKey: key,
+                grid: Self.gridSize
+            )
+        }
         #endif
+        return Self.weightsFromPattern(Self.handCrafted11x11(name: app.name, symbolName: app.symbolName))
+    }
+
+    private static func weightsFromPattern(_ rows: [String]) -> [Float] {
+        var raw = [Float](repeating: 0, count: gridSize * gridSize)
+        var minR = gridSize, maxR = -1, minC = gridSize, maxC = -1
+        for r in 0..<min(gridSize, rows.count) {
+            let chars = Array(rows[r])
+            for c in 0..<min(gridSize, chars.count) {
+                let val: Float
+                switch chars[c] {
+                case "#": val = 1.0
+                case "+": val = 0.55
+                default: val = 0
+                }
+                if val > 0 {
+                    raw[r * gridSize + c] = val
+                    minR = min(minR, r); maxR = max(maxR, r)
+                    minC = min(minC, c); maxC = max(maxC, c)
+                }
+            }
+        }
+        guard maxR >= minR && maxC >= minC else { return raw }
+        let spanR = maxR - minR + 1
+        let spanC = maxC - minC + 1
+        let shiftR = ((gridSize - spanR) / 2) - minR
+        let shiftC = ((gridSize - spanC) / 2) - minC
+        if shiftR == 0 && shiftC == 0 { return raw }
+
+        var centered = [Float](repeating: 0, count: gridSize * gridSize)
+        for r in minR...maxR {
+            for c in minC...maxC {
+                let nr = r + shiftR
+                let nc = c + shiftC
+                if nr >= 0 && nr < gridSize && nc >= 0 && nc < gridSize {
+                    centered[nr * gridSize + nc] = raw[r * gridSize + c]
+                }
+            }
+        }
+        return centered
+    }
+
+    private static func handCrafted11x11(name: String, symbolName: String) -> [String] {
+        let n = name.lowercased()
+        let s = symbolName.lowercased()
+
+        // App-Specific Recognizable 11×11 Iconic Silhouettes
+        if n.contains("微信") || n.contains("wechat") {
+            return [
+                ".######....",
+                "########...",
+                "##+##+##...",
+                "########...",
+                ".###.#####.",
+                "..#.#######",
+                "....##+#+##",
+                "....#######",
+                ".....#####.",
+                "........##.",
+                "..........."
+            ]
+        } else if n.contains("支付宝") || n.contains("alipay") {
+            return [
+                ".....#.....",
+                "..#######..",
+                ".....#.....",
+                ".#########.",
+                ".....#.....",
+                "..#######..",
+                "......#....",
+                "..####+#...",
+                ".##....##..",
+                "..####..##.",
+                "..........."
+            ]
+        } else if n.contains("扫一扫") || s.contains("qrcode") {
+            return [
+                "###.....###",
+                "#.#.....#.#",
+                "###.....###",
+                "...........",
+                ".#########.",
+                "...........",
+                "###..#..###",
+                "#.#.#.#.#.#",
+                "###..#..###",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("抖音") || n.contains("tiktok") {
+            return [
+                "......##...",
+                "......###..",
+                "......#.##.",
+                "......#..##",
+                "......#....",
+                "..###.#....",
+                ".##..##....",
+                ".#....#....",
+                ".##..##....",
+                "..####.....",
+                "..........."
+            ]
+        } else if n.contains("哔哩") || n.contains("bilibili") || s.contains("play.tv") {
+            return [
+                "..#.....#..",
+                "...#...#...",
+                ".#########.",
+                "#.........#",
+                "#..##.##..#",
+                "#.........#",
+                "#...###...#",
+                "#.........#",
+                ".#########.",
+                "..#.....#..",
+                "..........."
+            ]
+        } else if n.contains("小红书") || s.contains("book.closed") {
+            return [
+                "..#######..",
+                ".##.....##.",
+                ".#.##.##.#.",
+                ".#.#...#.#.",
+                ".#..#.#..#.",
+                ".#...#...#.",
+                ".#.......#.",
+                ".##.....##.",
+                "..#######..",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("淘宝") || n.contains("购物") || s.contains("cart") {
+            return [
+                "#..........",
+                ".##........",
+                "..#########",
+                "..#.......#",
+                "...#.....#.",
+                "...#######.",
+                "...#.....#.",
+                "....#####..",
+                "...........",
+                "....#...#..",
+                "..........."
+            ]
+        } else if n.contains("美团") || n.contains("京东") || s.contains("bag") || s.contains("shippingbox") {
+            return [
+                "...#####...",
+                "..#.....#..",
+                ".#########.",
+                ".#.......#.",
+                ".#.##.##.#.",
+                ".#.......#.",
+                ".#..###..#.",
+                ".#.......#.",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("闲鱼") || s.contains("fish") {
+            return [
+                "...........",
+                "....###....",
+                "..#######..",
+                ".##.#.####.",
+                "##########.",
+                ".########.#",
+                "..#######..",
+                "....###....",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("拼多多") || s.contains("tag") {
+            return [
+                ".####......",
+                ".#..##.....",
+                ".#.#.##....",
+                ".#....##...",
+                "..##...##..",
+                "...##...##.",
+                "....##.##..",
+                ".....###...",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("米家") || s.contains("home") {
+            return [
+                ".....#.....",
+                "....###....",
+                "...#####...",
+                "..##...##..",
+                ".##.....##.",
+                ".#.##.##.#.",
+                ".#.#.#.#.#.",
+                ".#.#...#.#.",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("chatgpt") || n.contains("openai") {
+            return [
+                "...#####...",
+                "..#..#..#..",
+                ".#..###..#.",
+                ".###...###.",
+                ".#.#...#.#.",
+                ".###...###.",
+                ".#..###..#.",
+                "..#..#..#..",
+                "...#####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("claude") || s.contains("sparkles") {
+            return [
+                ".....#.....",
+                "..#..#..#..",
+                "...#.#.#...",
+                "....###....",
+                ".#########.",
+                "....###....",
+                "...#.#.#...",
+                "..#..#..#..",
+                ".....#.....",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("deepseek") || s.contains("waveform") {
+            return [
+                ".....#.....",
+                ".....#.....",
+                "..#..#..#..",
+                "..#..#..#..",
+                "#.#..#..#.#",
+                "#.#..#..#.#",
+                "#.#..#..#.#",
+                "..#..#..#..",
+                ".....#.....",
+                ".....#.....",
+                "..........."
+            ]
+        } else if n.contains("kimi") || s.contains("moon") {
+            return [
+                "....####...",
+                "..###..#...",
+                ".###....#..",
+                ".##.....#..",
+                ".##........",
+                ".##......#.",
+                ".###....#..",
+                "..####.##..",
+                "....####...",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("github") || s.contains("chevron") {
+            return [
+                "......#....",
+                "..#...#.#..",
+                ".#...#...#.",
+                "#....#....#",
+                ".#..#....#.",
+                "..#.#...#..",
+                "....#......",
+                "...........",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("termius") || s.contains("terminal") {
+            return [
+                ".#########.",
+                "#.........#",
+                "#.#.......#",
+                "#..#......#",
+                "#...#.....#",
+                "#..#......#",
+                "#.#..####.#",
+                "#.........#",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("飞书") || n.contains("telegram") || s.contains("paperplane") {
+            return [
+                ".........##",
+                ".......####",
+                ".....######",
+                "...#####.##",
+                ".#####..##.",
+                "...##..##..",
+                "....#.###..",
+                "....###....",
+                ".....#.....",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("钉钉") || s.contains("bolt") {
+            return [
+                "......###..",
+                ".....###...",
+                "....###....",
+                "...#######.",
+                "..#######..",
+                ".....###...",
+                "....###....",
+                "...###.....",
+                "..##.......",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("x") && n.count <= 2 {
+            return [
+                ".##.....##.",
+                "..##...##..",
+                "...##.##...",
+                "....###....",
+                "....###....",
+                "...##.##...",
+                "..##...##..",
+                ".##.....##.",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("youtube") || s.contains("play.rectangle") {
+            return [
+                "...........",
+                ".#########.",
+                "###########",
+                "###.##.####",
+                "###.####.##",
+                "###.####.##",
+                "###.##.####",
+                "###########",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("网易云") || n.contains("音乐") || n.contains("music") || s.contains("headphones") || s.contains("music") {
+            return [
+                "....#######",
+                "....#.....#",
+                "....#######",
+                "....#.....#",
+                "....#.....#",
+                "..###...###",
+                ".####..####",
+                "..###...###",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("spotify") {
+            return [
+                "..#######..",
+                ".#########.",
+                "##.......##",
+                "#.#######.#",
+                "#.........#",
+                "#.#######.#",
+                "##.......##",
+                ".#.#####.#.",
+                "..#######..",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("camera") {
+            return [
+                "...#####...",
+                "..#######..",
+                ".#########.",
+                "#...###...#",
+                "#..#...#..#",
+                "#..#.#.#..#",
+                "#..#...#..#",
+                "#...###...#",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if n.contains("照片") || n.contains("相册") || s.contains("photo") {
+            // Crisp Apple Photos iconic 8-petal flower rosette — 100% symmetrical across full 11×11 grid!
+            return [
+                "....###....",
+                ".##.###.##.",
+                ".##.###.##.",
+                "....###....",
+                "###..+..###",
+                "###+...+###",
+                "###..+..###",
+                "....###....",
+                ".##.###.##.",
+                ".##.###.##.",
+                "....###...."
+            ]
+        } else if s.contains("gear") {
+            return [
+                "....###....",
+                ".#..###..#.",
+                ".#########.",
+                "..##...##..",
+                "###..#..###",
+                "###..#..###",
+                "..##...##..",
+                ".#########.",
+                ".#..###..#.",
+                "....###....",
+                "..........."
+            ]
+        } else if s.contains("calendar") {
+            return [
+                "..#.....#..",
+                ".#########.",
+                ".#########.",
+                ".#.......#.",
+                ".#.##.##.#.",
+                ".#.##.##.#.",
+                ".#.##.##.#.",
+                ".#.......#.",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("alarm") || s.contains("clock") {
+            return [
+                ".##.....##.",
+                "...#####...",
+                "..#..#..#..",
+                ".#...#...#.",
+                ".#...###.#.",
+                ".#.......#.",
+                "..#.....#..",
+                "...#####...",
+                "..#.....#..",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("cloud") || s.contains("sun") {
+            return [
+                "......#....",
+                "....#.#.#..",
+                ".....###...",
+                "..####.....",
+                ".######....",
+                "#########..",
+                "##########.",
+                ".########..",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("location") || s.contains("map") || s.contains("safari") || s.contains("globe") {
+            return [
+                "...#####...",
+                "..#.....#..",
+                ".#...#...#.",
+                ".#..###..#.",
+                ".#...#...#.",
+                "..#.....#..",
+                "...#...#...",
+                "....#.#....",
+                ".....#.....",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("car") || s.contains("tram") || s.contains("airplane") {
+            return [
+                ".....#.....",
+                ".....#.....",
+                "....###....",
+                ".#########.",
+                "###########",
+                "....###....",
+                "....###....",
+                "...#####...",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("phone") {
+            return [
+                ".###.......",
+                "####.......",
+                "###........",
+                ".##........",
+                "..##.......",
+                "...##......",
+                "....##..###",
+                ".....######",
+                ".......###.",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("envelope") {
+            return [
+                "...........",
+                ".#########.",
+                "##.......##",
+                "#.##...##.#",
+                "#...#.#...#",
+                "#....#....#",
+                "#.........#",
+                "#.........#",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("checklist") || s.contains("checkmark") {
+            return [
+                ".........#.",
+                "........##.",
+                ".......##..",
+                "......##...",
+                ".#...##....",
+                ".##.##.....",
+                "..###......",
+                "...#.......",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("note") || s.contains("doc") {
+            return [
+                "..#######..",
+                "..#.....##.",
+                "..#.##...#.",
+                "..#......#.",
+                "..#.####.#.",
+                "..#......#.",
+                "..#.####.#.",
+                "..#......#.",
+                "..########.",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("folder") {
+            return [
+                ".####......",
+                ".#####.....",
+                ".#########.",
+                ".#.......#.",
+                ".#.......#.",
+                ".#.......#.",
+                ".#.......#.",
+                ".#.......#.",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("creditcard") || s.contains("banknote") || s.contains("wallet") {
+            return [
+                "...........",
+                ".#########.",
+                "###########",
+                "#.........#",
+                "###########",
+                "#.........#",
+                "#..###....#",
+                "#.........#",
+                ".#########.",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("message") || s.contains("bubble") {
+            return [
+                "..#######..",
+                ".#########.",
+                "##.......##",
+                "#..#.#.#..#",
+                "##.......##",
+                ".#########.",
+                "...##......",
+                "..##.......",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("video") {
+            return [
+                "...........",
+                ".######....",
+                "########.#.",
+                "########.##",
+                "##########.",
+                "########.##",
+                "########.#.",
+                ".######....",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("scissors") {
+            return [
+                ".##.....##.",
+                ".##....##..",
+                "...##.##...",
+                "....###....",
+                "...##.##...",
+                "..##...##..",
+                ".##.....##.",
+                "...........",
+                "...........",
+                "...........",
+                "..........."
+            ]
+        } else if s.contains("heart") {
+            return [
+                "..##...##..",
+                ".####.####.",
+                "###########",
+                "###########",
+                ".#########.",
+                "..#######..",
+                "...#####...",
+                "....###....",
+                ".....#.....",
+                "...........",
+                "..........."
+            ]
+        } else {
+            // Crisp centered 5×7 ASCII initial inside 11×11 frame if ASCII, else diamond emblem
+            if let ch = name.uppercased().first, ch.isASCII && (ch.isLetter || ch.isNumber) {
+                let g5 = DotMatrixGlyphs.bitmap(for: ch)
+                var rows = Array(repeating: "...........", count: 11)
+                for r in 0..<7 {
+                    var line = Array("...........")
+                    let mask = g5[r]
+                    for c in 0..<5 {
+                        if ((mask >> (4 - c)) & 1) == 1 {
+                            line[3 + c] = "#"
+                        }
+                    }
+                    rows[2 + r] = String(line)
+                }
+                return rows
+            }
+            return [
+                ".....#.....",
+                "....###....",
+                "...##.##...",
+                "..##...##..",
+                ".##..#..##.",
+                "..##...##..",
+                "...##.##...",
+                "....###....",
+                ".....#.....",
+                "...........",
+                "..........."
+            ]
+        }
+    }
+
+    var body: some View {
+        let clampedSide = max(12, side)
+        let weights = resolvedWeights
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let rendered = KIWIWidgetBitmapRenderer.renderSquareDotMatrix(
+                weights: weights,
+                grid: Self.gridSize,
+                side: clampedSide,
+                color: color,
+                glowIntensity: glowIntensity,
+                showDimBackdrop: showDimBackdrop
+            )
+            Image(uiImage: rendered.image)
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: rendered.size.width, height: rendered.size.height)
+                .padding(-rendered.pad)
+        } else {
+            canvasBody(side: clampedSide, weights: weights)
+        }
+        #else
+        canvasBody(side: clampedSide, weights: weights)
+        #endif
+    }
+
+    private func canvasBody(side: CGFloat, weights: [Float]) -> some View {
+        let g = Self.gridSize
+        let gap = max(0.75, side * 0.032)
+        let dotD = max(1.3, (side - CGFloat(g - 1) * gap) / CGFloat(g))
+        let pitch = dotD + gap
+        let gridSpan = CGFloat(g) * dotD + CGFloat(g - 1) * gap
+        return Canvas { context, canvasSize in
+            let originX = (canvasSize.width - gridSpan) * 0.5
+            let originY = (canvasSize.height - gridSpan) * 0.5
+            var strongPath = Path()
+            var softPath = Path()
+            var dimPath = Path()
+            for r in 0..<g {
+                for c in 0..<g {
+                    let w = weights[r * g + c]
+                    let rect = CGRect(x: originX + CGFloat(c) * pitch, y: originY + CGFloat(r) * pitch, width: dotD, height: dotD)
+                    if w >= 0.70 {
+                        strongPath.addEllipse(in: rect)
+                    } else if w >= 0.30 {
+                        softPath.addEllipse(in: rect)
+                    } else if showDimBackdrop {
+                        dimPath.addEllipse(in: rect)
+                    }
+                }
+            }
+            if !dimPath.isEmpty {
+                context.fill(dimPath, with: .color(.white.opacity(0.075)))
+            }
+            if !softPath.isEmpty {
+                context.fill(softPath, with: .color(color.opacity(0.62)))
+            }
+            if !strongPath.isEmpty {
+                // Single drawLayer(.shadow) pass complying with AGENTS.md
+                context.drawLayer { glowCtx in
+                    glowCtx.addFilter(.shadow(color: color.opacity(min(0.70, 0.48 * glowIntensity)), radius: max(1.6, dotD * 1.15)))
+                    glowCtx.fill(strongPath, with: .color(color))
+                }
+            }
+        }
+        .frame(width: side, height: side)
+    }
+}
+
+// MARK: - 7. Full Month Calendar Grid Widget (System Calendar Style — All Days of Current Month!)
+
+public struct MonthCalendarMatrixContentView: View {
+    public var events: [CalendarEventSummary]
+    public var theme: KIWIThemeConfiguration
+    public var size: KIWICardSize
+    public var now: Date
+
+    private static let weekdayHeadersCN = ["一", "二", "三", "四", "五", "六", "日"]
+
+    public init(
+        events: [CalendarEventSummary] = [],
+        theme: KIWIThemeConfiguration,
+        size: KIWICardSize,
+        now: Date = Date()
+    ) {
+        self.events = events
+        self.theme = theme
+        self.size = size
+        self.now = now
+    }
+
+    public var body: some View {
+        let cells = CalendarService.generateMonthGrid(for: now)
+        let rowCount = max(5, cells.count / 7)
+        let comps = Calendar.current.dateComponents([.year, .month, .day], from: now)
+        let monthInt = comps.month ?? 12
+        let yearInt = comps.year ?? 2026
+        let dayInt = comps.day ?? 1
+        let accentCol: Color = (theme.dotColor == .pureWhite) ? .white : theme.resolvedAccentColor
+        let dotCol = theme.resolvedDotColor
+        let primaryTextCol = theme.resolvedWidgetPrimaryText
+        let mutedTextCol = theme.resolvedWidgetMutedText
+        let preserveColor = (theme.dotColor != .pureWhite)
+
+        if size == .medium {
+            HStack(alignment: .top, spacing: 14) {
+                monthGridColumn(
+                    cells: cells,
+                    rowCount: rowCount,
+                    monthTitle: "\(monthInt)月",
+                    trailingYear: "\(yearInt)",
+                    accentCol: accentCol,
+                    primaryTextCol: primaryTextCol,
+                    mutedTextCol: mutedTextCol,
+                    preserveColor: preserveColor,
+                    compact: true
+                )
+                .frame(maxWidth: .infinity)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: 0.8)
+                    .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        KIWIDotMatrixClockHMText(
+                            timeText: "\(dayInt)",
+                            fontSize: 30,
+                            activeColor: dotCol,
+                            accentPunctuationColor: accentCol,
+                            glowColor: theme.resolvedDotGlowColor,
+                            glowIntensity: theme.resolvedGlowMultiplier,
+                            useDotMatrixDigits: true,
+                            alignment: .leading
+                        )
+                        .frame(height: 30, alignment: .leading)
+
+                        Spacer(minLength: 2)
+
+                        KIWIWidgetTintedText(
+                            CalendarService.weekdayCNTitle(for: now),
+                            size: 11.5,
+                            weight: .semibold,
+                            design: .rounded,
+                            color: accentCol,
+                            preserveColorInClearMode: preserveColor
+                        )
+                    }
+
+                    Spacer(minLength: 0)
+
+                    let upcoming = Array(events.filter { !$0.isCompleted }.prefix(3))
+                    if upcoming.isEmpty {
+                        KIWIWidgetTintedText(
+                            "本月共 \(CalendarService.computeTimeProgress(for: now).totalDaysInMonth) 天\n今日暂无日程安排",
+                            size: 10.5,
+                            weight: .medium,
+                            design: .rounded,
+                            color: mutedTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(upcoming) { ev in
+                                HStack(spacing: 5) {
+                                    KIWIWidgetStatusIndicator(
+                                        isCapsule: false,
+                                        width: 5.5,
+                                        height: 5.5,
+                                        color: accentCol,
+                                        glowColor: accentCol.opacity(0.65),
+                                        glowRadius: 2.2
+                                    )
+                                    KIWIWidgetTintedText(
+                                        ev.title,
+                                        size: 10.5,
+                                        weight: .medium,
+                                        design: .rounded,
+                                        color: primaryTextCol.opacity(0.90),
+                                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(width: 112, alignment: .topLeading)
+            }
+        } else {
+            monthGridColumn(
+                cells: cells,
+                rowCount: rowCount,
+                monthTitle: size == .large ? "\(yearInt)年 \(monthInt)月" : "\(monthInt)月",
+                trailingYear: size == .large ? CalendarService.weekdayCNTitle(for: now) : "\(yearInt)",
+                accentCol: accentCol,
+                primaryTextCol: primaryTextCol,
+                mutedTextCol: mutedTextCol,
+                preserveColor: preserveColor,
+                compact: size == .small
+            )
+        }
+    }
+
+    private func monthGridColumn(
+        cells: [CalendarGridCell],
+        rowCount: Int,
+        monthTitle: String,
+        trailingYear: String,
+        accentCol: Color,
+        primaryTextCol: Color,
+        mutedTextCol: Color,
+        preserveColor: Bool,
+        compact: Bool
+    ) -> some View {
+        GeometryReader { geo in
+            let headerH: CGFloat = compact ? 15 : 22
+            let weekdayH: CGFloat = compact ? 12 : 16
+            let topGap: CGFloat = compact ? 3 : 6
+            let availRowsH = max(48, geo.size.height - headerH - weekdayH - topGap * 2)
+            let cellH = availRowsH / CGFloat(max(5, rowCount))
+            let badgeD = min(compact ? 15.5 : 24.0, cellH * 0.92)
+            let dayFont: CGFloat = compact ? (rowCount >= 6 ? 9.2 : 9.8) : 12.5
+
+            VStack(alignment: .leading, spacing: topGap) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    KIWIWidgetTintedText(
+                        monthTitle,
+                        size: compact ? 12 : 15,
+                        weight: .bold,
+                        design: .rounded,
+                        color: accentCol,
+                        preserveColorInClearMode: preserveColor
+                    )
+                    Spacer(minLength: 2)
+                    KIWIWidgetTintedText(
+                        trailingYear,
+                        size: compact ? 9.5 : 11.5,
+                        weight: .semibold,
+                        design: .monospaced,
+                        color: mutedTextCol,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                }
+                .frame(height: headerH)
+
+                // Weekday Header Row (一 二 三 四 五 六 日)
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { wIdx in
+                        KIWIWidgetTintedText(
+                            Self.weekdayHeadersCN[wIdx],
+                            size: compact ? 8.5 : 10.5,
+                            weight: .semibold,
+                            design: .rounded,
+                            color: wIdx >= 5 ? mutedTextCol.opacity(0.68) : mutedTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: weekdayH)
+
+                // Full Month Days Matrix
+                VStack(spacing: 0) {
+                    ForEach(0..<rowCount, id: \.self) { r in
+                        HStack(spacing: 0) {
+                            ForEach(0..<7, id: \.self) { c in
+                                let idx = r * 7 + c
+                                if idx < cells.count, let d = cells[idx].dayNumber {
+                                    let cell = cells[idx]
+                                    ZStack {
+                                        if cell.isToday {
+                                            KIWIWidgetStatusIndicator(
+                                                isCapsule: false,
+                                                width: badgeD,
+                                                height: badgeD,
+                                                color: accentCol,
+                                                glowColor: accentCol.opacity(0.55),
+                                                glowRadius: compact ? 2.2 : 3.5
+                                            )
+                                            Text("\(d)")
+                                                .font(.system(size: dayFont, weight: .heavy, design: .rounded))
+                                                .monospacedDigit()
+                                                .foregroundStyle(Color.black.opacity(0.92))
+                                        } else {
+                                            KIWIWidgetTintedText(
+                                                "\(d)",
+                                                size: dayFont,
+                                                weight: cell.isPastInMonth ? .regular : .semibold,
+                                                design: .rounded,
+                                                color: cell.isWeekend
+                                                    ? primaryTextCol.opacity(cell.isPastInMonth ? 0.42 : 0.62)
+                                                    : primaryTextCol.opacity(cell.isPastInMonth ? 0.56 : 0.92),
+                                                monospacedDigits: true,
+                                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                                            )
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: cellH)
+                                } else {
+                                    Color.clear
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: cellH)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+    }
+}
+
+// MARK: - 8. Interactive TODO Checklist Widget (Direct Home Screen Check-Off + Quick Add!)
+
+public struct TodoListMatrixContentView: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    public var events: [CalendarEventSummary]
+    public var theme: KIWIThemeConfiguration
+    public var size: KIWICardSize
+    public var pageIndex: Int
+
+    public init(
+        events: [CalendarEventSummary],
+        theme: KIWIThemeConfiguration,
+        size: KIWICardSize,
+        pageIndex: Int = 0
+    ) {
+        self.events = events
+        self.theme = theme
+        self.size = size
+        self.pageIndex = max(0, pageIndex)
+    }
+
+    private var orderedTodos: [CalendarEventSummary] {
+        // Show manual & reminder todos first (uncompleted on top, completed below)
+        let todoFirst = events.sorted { lhs, rhs in
+            if lhs.isCompleted != rhs.isCompleted {
+                return !lhs.isCompleted
+            }
+            if lhs.isManualTodo != rhs.isManualTodo {
+                return lhs.isManualTodo
+            }
+            return false
+        }
+        return todoFirst
+    }
+
+    public var body: some View {
+        let items = orderedTodos
+        let pendingCount = items.filter { !$0.isCompleted }.count
+        let completedCount = items.filter(\.isCompleted).count
+        let pageSize: Int = (size == .large) ? 7 : 3
+        let totalPages: Int = max(1, (items.count + pageSize - 1) / pageSize)
+        let safePage: Int = min(max(0, pageIndex), totalPages - 1)
+        let visibleItems = Array(items.dropFirst(safePage * pageSize).prefix(pageSize))
+        let accentCol: Color = (theme.dotColor == .pureWhite) ? .white : theme.resolvedAccentColor
+        let preserveChromatic = (theme.dotColor != .pureWhite)
+        let primaryTextCol = theme.resolvedWidgetPrimaryText
+        let mutedTextCol = theme.resolvedWidgetMutedText
+        let addURL = URL(string: "kiwi://open?tab=studio&action=addTodo")!
+
+        VStack(alignment: .leading, spacing: size == .small ? 6 : 8) {
+            // Header with pending count + Interactive Paging (when overflowing) + Quick Add (+) button
+            HStack(alignment: .center, spacing: 5) {
+                KIWIWidgetStatusIndicator(
+                    isCapsule: false,
+                    width: 6.5,
+                    height: 6.5,
+                    color: accentCol,
+                    glowColor: accentCol.opacity(0.75),
+                    glowRadius: 3
+                )
+
+                KIWIWidgetTintedText(
+                    size == .small ? "TODO·\(pendingCount)" : "待办清单 · 剩余 \(pendingCount) 项",
+                    size: size == .small ? 11.5 : 12.5,
+                    weight: .bold,
+                    design: .rounded,
+                    color: primaryTextCol,
+                    minimumScaleFactor: 0.76,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+
+                Spacer(minLength: 2)
+
+                if totalPages > 1 {
+                    HStack(spacing: 3) {
+                        Button(intent: PageTodoWidgetIntent(delta: -1, totalPages: totalPages)) {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(accentCol)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(accentCol.opacity(0.16)))
+                        }
+                        .buttonStyle(.plain)
+
+                        KIWIWidgetTintedText(
+                            "\(safePage + 1)/\(totalPages)",
+                            size: 9.5,
+                            weight: .bold,
+                            design: .monospaced,
+                            color: mutedTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Button(intent: PageTodoWidgetIntent(delta: 1, totalPages: totalPages)) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(accentCol)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(accentCol.opacity(0.16)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else if size != .small && completedCount > 0 {
+                    Button(intent: ClearCompletedTodosIntent()) {
+                        KIWIWidgetActionCapsule(
+                            title: "清理",
+                            systemImage: nil,
+                            fontSize: 10,
+                            iconSize: 0,
+                            horizontalPadding: 6.5,
+                            verticalPadding: 3,
+                            fillColor: accentCol.opacity(0.18),
+                            foregroundColor: accentCol
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button(intent: RefreshTodoWidgetIntent()) {
+                    KIWIWidgetActionCapsule(
+                        title: "",
+                        systemImage: "arrow.clockwise",
+                        fontSize: 9.5,
+                        iconSize: 9.5,
+                        horizontalPadding: 5.5,
+                        verticalPadding: 4,
+                        fillColor: accentCol.opacity(0.20),
+                        foregroundColor: accentCol
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Link(destination: addURL) {
+                    KIWIWidgetActionCapsule(
+                        title: size == .small ? "" : "新增",
+                        systemImage: "plus",
+                        fontSize: 10.5,
+                        iconSize: 10,
+                        horizontalPadding: size == .small ? 6.5 : 8.5,
+                        verticalPadding: 4,
+                        fillColor: accentCol,
+                        foregroundColor: Color.black.opacity(0.92)
+                    )
+                }
+            }
+
+            if visibleItems.isEmpty {
+                Spacer(minLength: 0)
+                Link(destination: addURL) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        KIWIWidgetTintedText(
+                            "暂无待办事项",
+                            size: size == .small ? 12 : 13.5,
+                            weight: .semibold,
+                            design: .rounded,
+                            color: primaryTextCol.opacity(0.85),
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                        KIWIWidgetTintedText(
+                            "点击 + 新增事项，支持桌面直接勾选",
+                            size: size == .small ? 9.5 : 11,
+                            weight: .medium,
+                            design: .rounded,
+                            color: mutedTextCol,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+            } else {
+                VStack(alignment: .leading, spacing: size == .small ? 6 : 7.5) {
+                    ForEach(visibleItems) { item in
+                        Button(intent: ToggleTodoItemIntent(todoID: item.id)) {
+                            HStack(alignment: .center, spacing: 7) {
+                                todoCheckboxGlyph(isCompleted: item.isCompleted, color: accentCol)
+
+                                ZStack(alignment: .leading) {
+                                    KIWIWidgetTintedText(
+                                        item.title,
+                                        size: size == .small ? 11 : 12.5,
+                                        weight: item.isCompleted ? .regular : .medium,
+                                        design: .rounded,
+                                        color: primaryTextCol.opacity(item.isCompleted ? 0.42 : 0.94),
+                                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                                    )
+                                    if item.isCompleted {
+                                        Rectangle()
+                                            .fill(primaryTextCol.opacity(0.42))
+                                            .frame(height: 1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                if size != .small {
+                                    KIWIWidgetTintedText(
+                                        item.isCompleted ? "已完成" : item.timeText,
+                                        size: 10,
+                                        weight: .semibold,
+                                        design: .monospaced,
+                                        color: item.isCompleted ? mutedTextCol.opacity(0.6) : accentCol.opacity(0.92),
+                                        preserveColorInClearMode: preserveChromatic
+                                    )
+                                    .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func todoCheckboxGlyph(isCompleted: Bool, color: Color) -> some View {
+        let sym = isCompleted ? "checkmark.circle.fill" : "circle"
+        let pt: CGFloat = size == .small ? 13.5 : 15
+        let effectiveCol = isCompleted ? color.opacity(0.72) : color
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor,
+           let img = KIWIWidgetBitmapRenderer.renderSymbol(
+               systemName: sym,
+               pointSize: pt,
+               weight: .semibold,
+               color: effectiveCol
+           ) {
+            Image(uiImage: img)
+                .widgetAccentedRenderingMode(.fullColor)
+        } else {
+            Image(systemName: sym)
+                .font(.system(size: pt, weight: .semibold))
+                .foregroundStyle(effectiveCol)
+        }
+        #else
+        Image(systemName: sym)
+            .font(.system(size: pt, weight: .semibold))
+            .foregroundStyle(effectiveCol)
+        #endif
+    }
+}
+
+// MARK: - 9. Minimalist Current Day-of-Month Dot-Matrix Calendar Widget (e.g. Dec 5 -> "5")
+
+public struct DayNumberCalendarContentView: View {
+    public var theme: KIWIThemeConfiguration
+    public var size: KIWICardSize
+    public var now: Date
+
+    public init(theme: KIWIThemeConfiguration, size: KIWICardSize, now: Date = Date()) {
+        self.theme = theme
+        self.size = size
+        self.now = now
+    }
+
+    public var body: some View {
+        let cal = Calendar.current
+        let dayInt = cal.component(.day, from: now)
+        let monthInt = cal.component(.month, from: now)
+        // Strictly unpadded day number per user spec: e.g. Dec 5 displays "5", Dec 18 displays "18"
+        let dayString = "\(dayInt)"
+        let weekdayStr = CalendarService.weekdayCNTitle(for: now)
+        let activeCol = theme.resolvedDotColor
+        let accentCol: Color = (theme.dotColor == .pureWhite) ? .white : theme.resolvedAccentColor
+        let glowCol = theme.resolvedDotGlowColor
+        let preserveColor = (theme.dotColor != .pureWhite)
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 6) {
+                KIWIWidgetStatusIndicator(
+                    isCapsule: false,
+                    width: 6,
+                    height: 6,
+                    color: accentCol,
+                    glowColor: accentCol.opacity(0.75),
+                    glowRadius: 3
+                )
+                KIWIWidgetTintedText(
+                    "\(monthInt)月",
+                    size: size == .small ? 12.5 : 14,
+                    weight: .bold,
+                    design: .rounded,
+                    color: accentCol,
+                    preserveColorInClearMode: preserveColor
+                )
+                Spacer(minLength: 4)
+                KIWIWidgetTintedText(
+                    weekdayStr,
+                    size: size == .small ? 11.5 : 13,
+                    weight: .semibold,
+                    design: .rounded,
+                    color: theme.resolvedWidgetSecondaryText,
+                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                )
+            }
+
+            Spacer(minLength: 2)
+
+            GeometryReader { geo in
+                let maxFontByH = geo.size.height * 0.88
+                let charFactor: CGFloat = dayString.count == 1 ? 1.15 : 1.75
+                let maxFontByW = (geo.size.width * 0.90) / charFactor
+                let fitFont = max(34, min(maxFontByH, maxFontByW, size == .small ? 76 : 88))
+
+                KIWIDotMatrixClockHMText(
+                    timeText: dayString,
+                    fontSize: fitFont,
+                    activeColor: activeCol,
+                    accentPunctuationColor: accentCol,
+                    glowColor: glowCol,
+                    glowIntensity: theme.resolvedGlowMultiplier,
+                    useDotMatrixDigits: true,
+                    alignment: .center
+                )
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+            }
+        }
+    }
+}
+
+// MARK: - 10. Circular Radial LED Dot-Matrix Clock Widget (Full Color & Clear/Tinted Sync!)
+
+public struct CircularDotMatrixClockView: View {
+    #if KIWI_WIDGET_EXTENSION
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
+    #endif
+    public var theme: KIWIThemeConfiguration
+    public var size: KIWICardSize
+    public var now: Date
+
+    public init(theme: KIWIThemeConfiguration, size: KIWICardSize, now: Date = Date()) {
+        self.theme = theme
+        self.size = size
+        self.now = now
+    }
+
+    public var body: some View {
+        let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: now)
+        let hour = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+        let second = comps.second ?? 0
+        let activeCol = theme.resolvedDotColor
+        let accentCol: Color = (theme.dotColor == .pureWhite) ? .white : theme.resolvedAccentColor
+        let glowCol = theme.resolvedDotGlowColor
+        let glowStrength = theme.resolvedGlowMultiplier
+
+        GeometryReader { geo in
+            if size == .medium {
+                let dialSide = max(56, min(geo.size.height, geo.size.width * 0.44))
+                HStack(alignment: .center, spacing: 16) {
+                    circularDial(
+                        side: dialSide,
+                        hour: hour,
+                        minute: minute,
+                        second: second,
+                        activeCol: activeCol,
+                        accentCol: accentCol,
+                        glowCol: glowCol,
+                        glowStrength: glowStrength
+                    )
+                    .frame(width: dialSide, height: dialSide)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        KIWIHeaderBadge(
+                            title: CalendarService.fullDateHeaderTitle(for: now, compact: true),
+                            theme: theme,
+                            trailingText: CalendarService.weekdayCNTitle(for: now)
+                        )
+
+                        Spacer(minLength: 0)
+
+                        #if KIWI_WIDGET_EXTENSION
+                        if theme.showClockSeconds {
+                            KIWILiveDotMatrixClockText(
+                                now: now,
+                                fontSize: 24,
+                                activeColor: activeCol,
+                                glowColor: glowCol,
+                                glowIntensity: glowStrength,
+                                useDotMatrixDigits: theme.useDotMatrixDigits,
+                                alignment: .leading
+                            )
+                            .frame(height: 36, alignment: .leading)
+                        } else {
+                            KIWIDotMatrixClockHMText(
+                                timeText: CalendarService.clockTimeString(for: now),
+                                fontSize: 34,
+                                activeColor: activeCol,
+                                accentPunctuationColor: theme.resolvedPunctuationColor,
+                                glowColor: glowCol,
+                                glowIntensity: glowStrength,
+                                useDotMatrixDigits: theme.useDotMatrixDigits,
+                                alignment: .leading
+                            )
+                            .frame(height: 36, alignment: .leading)
+                        }
+                        #else
+                        KIWIDotMatrixClockHMText(
+                            timeText: theme.showClockSeconds
+                                ? CalendarService.clockTimeWithSecondsString(for: now)
+                                : CalendarService.clockTimeString(for: now),
+                            fontSize: theme.showClockSeconds ? 24 : 34,
+                            activeColor: activeCol,
+                            accentPunctuationColor: theme.resolvedPunctuationColor,
+                            glowColor: glowCol,
+                            glowIntensity: glowStrength,
+                            useDotMatrixDigits: theme.useDotMatrixDigits,
+                            alignment: .leading
+                        )
+                        .frame(height: 36, alignment: .leading)
+                        #endif
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+            } else {
+                let dialSide = max(48, min(geo.size.width, geo.size.height))
+                ZStack {
+                    circularDial(
+                        side: dialSide,
+                        hour: hour,
+                        minute: minute,
+                        second: second,
+                        activeCol: activeCol,
+                        accentCol: accentCol,
+                        glowCol: glowCol,
+                        glowStrength: glowStrength
+                    )
+
+                    // Continuous live-ticking seconds pill on small Circular Clock when `showClockSeconds == true`
+                    if theme.showClockSeconds {
+                        #if KIWI_WIDGET_EXTENSION
+                        KIWILiveDotMatrixClockText(
+                            now: now,
+                            fontSize: max(9.5, min(12.5, dialSide * 0.095)),
+                            activeColor: accentCol,
+                            glowColor: glowCol,
+                            glowIntensity: glowStrength * 0.5,
+                            useDotMatrixDigits: theme.useDotMatrixDigits,
+                            alignment: .center
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                        .fixedSize()
+                        .offset(y: dialSide * 0.21)
+                        #else
+                        KIWIDotMatrixClockHMText(
+                            timeText: CalendarService.clockTimeWithSecondsString(for: now),
+                            fontSize: max(9.5, min(12.5, dialSide * 0.095)),
+                            activeColor: accentCol,
+                            accentPunctuationColor: accentCol,
+                            glowColor: glowCol,
+                            glowIntensity: glowStrength * 0.5,
+                            useDotMatrixDigits: theme.useDotMatrixDigits,
+                            alignment: .center
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                        .fixedSize()
+                        .offset(y: dialSide * 0.21)
+                        #endif
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func circularDial(
+        side: CGFloat,
+        hour: Int,
+        minute: Int,
+        second: Int,
+        activeCol: Color,
+        accentCol: Color,
+        glowCol: Color,
+        glowStrength: Double
+    ) -> some View {
+        #if KIWI_WIDGET_EXTENSION && canImport(UIKit)
+        if widgetRenderingMode != .fullColor {
+            let rendered = KIWIWidgetBitmapRenderer.renderCircularDotClock(
+                diameter: side,
+                hour: hour,
+                minute: minute,
+                second: second,
+                showTicks: theme.showClockTicks,
+                showSeconds: theme.showClockSeconds,
+                activeColor: activeCol,
+                accentColor: accentCol,
+                glowColor: glowCol,
+                glowIntensity: glowStrength,
+                inactiveOpacity: theme.style == .dotMatrixPure ? 0.18 : 0.14
+            )
+            Image(uiImage: rendered.image)
+                .widgetAccentedRenderingMode(.fullColor)
+                .frame(width: rendered.size.width, height: rendered.size.height)
+                .padding(-rendered.pad)
+        } else {
+            liveCircularCanvas(
+                side: side,
+                hour: hour,
+                minute: minute,
+                second: second,
+                activeCol: activeCol,
+                accentCol: accentCol,
+                glowCol: glowCol,
+                glowStrength: glowStrength
+            )
+        }
+        #else
+        liveCircularCanvas(
+            side: side,
+            hour: hour,
+            minute: minute,
+            second: second,
+            activeCol: activeCol,
+            accentCol: accentCol,
+            glowCol: glowCol,
+            glowStrength: glowStrength
+        )
+        #endif
+    }
+
+    private func liveCircularCanvas(
+        side: CGFloat,
+        hour: Int,
+        minute: Int,
+        second: Int,
+        activeCol: Color,
+        accentCol: Color,
+        glowCol: Color,
+        glowStrength: Double
+    ) -> some View {
+        let inactiveAlpha: Double = theme.style == .dotMatrixPure ? 0.18 : 0.14
+        let showTicks = theme.showClockTicks
+        let showSeconds = theme.showClockSeconds
+        return Canvas { context, canvasSize in
+            let center = CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.5)
+            let outerR = side * 0.5 - max(2.2, side * 0.032)
+            let minDotD = max(1.7, side * 0.025)
+            let hourMarkerD = max(2.6, side * 0.042)
+            let handDotD = max(2.4, side * 0.038)
+
+            var dimPath = Path()
+            var activePath = Path()
+            var accentPath = Path()
+
+            // Classic 60-dot outer track ALWAYS visible (restored previous clock display!)
+            for idx in 0..<60 {
+                let angle = -Double.pi * 0.5 + (Double(idx) / 60.0) * Double.pi * 2.0
+                let isHourTick = (idx % 5 == 0)
+                let d = isHourTick ? hourMarkerD : minDotD
+                let cx = center.x + CGFloat(cos(angle)) * outerR
+                let cy = center.y + CGFloat(sin(angle)) * outerR
+                let rect = CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d)
+                if idx == minute {
+                    accentPath.addEllipse(in: rect.insetBy(dx: -0.35, dy: -0.35))
+                } else if idx < minute || (minute == 0 && idx == 0) {
+                    activePath.addEllipse(in: rect)
+                } else {
+                    dimPath.addEllipse(in: rect)
+                }
+            }
+
+            if !showTicks {
+                let cardinalR = outerR * 0.82
+                let cardD = max(1.8, side * 0.026)
+                for q in 0..<4 {
+                    let a = -Double.pi * 0.5 + Double(q) * (Double.pi * 0.5)
+                    let cx = center.x + CGFloat(cos(a)) * cardinalR
+                    let cy = center.y + CGFloat(sin(a)) * cardinalR
+                    dimPath.addEllipse(in: CGRect(x: cx - cardD * 0.5, y: cy - cardD * 0.5, width: cardD, height: cardD))
+                }
+            }
+
+            let hourFrac = (Double(hour % 12) + Double(minute) / 60.0) / 12.0
+            let hourAngle = -Double.pi * 0.5 + hourFrac * Double.pi * 2.0
+            let hourLen = outerR * (showTicks ? 0.44 : 0.50)
+            for s in 1...5 {
+                let r = hourLen * (CGFloat(s) / 5.0)
+                let d = handDotD * 1.06
+                let cx = center.x + CGFloat(cos(hourAngle)) * r
+                let cy = center.y + CGFloat(sin(hourAngle)) * r
+                activePath.addEllipse(in: CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d))
+            }
+
+            let minFrac = (Double(minute) + Double(second) / 60.0) / 60.0
+            let minAngle = -Double.pi * 0.5 + minFrac * Double.pi * 2.0
+            let minLen = outerR * (showTicks ? 0.62 : 0.74)
+            for s in 1...7 {
+                let r = minLen * (CGFloat(s) / 7.0)
+                let d = handDotD * 0.92
+                let cx = center.x + CGFloat(cos(minAngle)) * r
+                let cy = center.y + CGFloat(sin(minAngle)) * r
+                accentPath.addEllipse(in: CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d))
+            }
+
+            if showSeconds {
+                let secAngle = -Double.pi * 0.5 + (Double(second) / 60.0) * Double.pi * 2.0
+                let secLen = outerR * (showTicks ? 0.68 : 0.84)
+                for s in 1...8 {
+                    let r = secLen * (CGFloat(s) / 8.0)
+                    let d = max(1.35, handDotD * (s == 8 ? 0.78 : 0.52))
+                    let cx = center.x + CGFloat(cos(secAngle)) * r
+                    let cy = center.y + CGFloat(sin(secAngle)) * r
+                    accentPath.addEllipse(in: CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d))
+                }
+            }
+
+            let hubD = handDotD * 1.32
+            accentPath.addEllipse(in: CGRect(x: center.x - hubD * 0.5, y: center.y - hubD * 0.5, width: hubD, height: hubD))
+
+            context.fill(dimPath, with: .color(.white.opacity(inactiveAlpha)))
+            // Single drawLayer(.shadow) pass complying strictly with AGENTS.md Canvas offscreen budget!
+            if glowStrength > 0.05 {
+                context.drawLayer { glowCtx in
+                    glowCtx.addFilter(.shadow(color: glowCol.opacity(min(0.75, 0.50 * glowStrength)), radius: max(2.5, hourMarkerD * 1.35)))
+                    glowCtx.fill(activePath, with: .color(activeCol))
+                    glowCtx.fill(accentPath, with: .color(accentCol))
+                }
+            }
+            context.fill(activePath, with: .color(activeCol))
+            context.fill(accentPath, with: .color(accentCol))
+
+            // 1–12 hour numerals arranged cleanly inside the 60-dot perimeter ring when `showTicks` is ON
+            if showTicks {
+                let numR = outerR * 0.77
+                let numFontSize = max(6.8, min(11.5, side * 0.086))
+                for h in 1...12 {
+                    let a = -Double.pi * 0.5 + (Double(h) / 12.0) * Double.pi * 2.0
+                    let pt = CGPoint(x: center.x + CGFloat(cos(a)) * numR, y: center.y + CGFloat(sin(a)) * numR)
+                    let isMajor = (h % 3 == 0)
+                    let txt = Text("\(h)")
+                        .font(.system(size: numFontSize, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(activeCol.opacity(isMajor ? 0.92 : 0.64))
+                    context.draw(txt, at: pt, anchor: .center)
+                }
+            }
+        }
+        .frame(width: side, height: side)
     }
 }

@@ -9,6 +9,15 @@ struct QuotaConfigView: View {
     @EnvironmentObject private var store: KIWIStore
     @Environment(\.kiwiIsWideCanvas) private var isWideCanvas
     @Environment(\.kiwiContentWidth) private var contentWidth
+    private enum QuotaSubTab: String, CaseIterable, Identifiable {
+        case accounts = "账号配置"
+        case relayAndOverview = "中继与总览"
+
+        var id: String { rawValue }
+    }
+
+    @State private var activeSubTab: QuotaSubTab = .accounts
+    @State private var expandedAdvancedAccountIDs: Set<UUID> = []
     @State private var isSyncingAll = false
     @State private var isTestingRelay = false
     @State private var relayTestMessage: String = ""
@@ -25,8 +34,8 @@ struct QuotaConfigView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                headerSection
+            VStack(alignment: .leading, spacing: 14) {
+                quotaSegmentedHeader
 
                 if !KIWIStore.isAppGroupContainerAvailable {
                     KIWISurfaceCard(theme: store.theme, cornerRadius: 20, padding: 13) {
@@ -34,61 +43,69 @@ struct QuotaConfigView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                                 .font(.system(size: 13))
-                            Text("未检测到共享 App Group（\(KIWIStore.appGroupID)）。若使用免费个人 Apple ID 签名，主应用修改的天气与额度将无法同步到桌面小组件，请在 Xcode Signing & Capabilities 为主应用与 KIWIWidgets 开启同一 App Group。")
+                            Text("未检测到共享 App Group（\(KIWIStore.appGroupID)）。若使用免费个人 Apple ID 签名，请在 Xcode Signing & Capabilities 为主应用与 KIWIWidgets 开启同一 App Group。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.82))
                         }
                     }
                 }
 
-                if isWideCanvas {
-                    let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
-                    let indexedAccounts = Array(store.quotaAccounts.enumerated())
-                    // Unified 2-column masonry with exact pixel-locked equal column widths (immune to TextField expansion!)
-                    let leftAccounts = indexedAccounts.filter { $0.offset % 2 == 1 }.map(\.element)
-                    let rightAccounts = indexedAccounts.filter { $0.offset % 2 == 0 }.map(\.element)
-
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(spacing: 14) {
+                if activeSubTab == .relayAndOverview {
+                    if isWideCanvas {
+                        let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                        HStack(alignment: .top, spacing: 14) {
                             secureRemoteRelayCard
-                            ForEach(leftAccounts) { acc in
-                                if let binding = bindingForAccount(id: acc.id) {
-                                    platformCredentialCard(
-                                        account: binding,
-                                        samePlatformSlot: ordinalIndexForPlatform(accountID: acc.id, platform: acc.platform),
-                                        samePlatformTotal: store.quotaAccounts.filter { $0.platform == acc.platform }.count
-                                    )
-                                }
-                            }
-                        }
-                        .frame(width: colWidth, alignment: .top)
-
-                        VStack(spacing: 14) {
+                                .frame(width: colWidth, alignment: .top)
                             multiPlatformPreviewCard
-                            ForEach(rightAccounts) { acc in
-                                if let binding = bindingForAccount(id: acc.id) {
-                                    platformCredentialCard(
-                                        account: binding,
-                                        samePlatformSlot: ordinalIndexForPlatform(accountID: acc.id, platform: acc.platform),
-                                        samePlatformTotal: store.quotaAccounts.filter { $0.platform == acc.platform }.count
-                                    )
-                                }
-                            }
+                                .frame(width: colWidth, alignment: .top)
                         }
-                        .frame(width: colWidth, alignment: .top)
+                    } else {
+                        multiPlatformPreviewCard
+                        secureRemoteRelayCard
                     }
                 } else {
-                    secureRemoteRelayCard
+                    if isWideCanvas {
+                        let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                        let indexedAccounts = Array(store.quotaAccounts.enumerated())
+                        let leftAccounts = indexedAccounts.filter { $0.offset % 2 == 0 }.map(\.element)
+                        let rightAccounts = indexedAccounts.filter { $0.offset % 2 == 1 }.map(\.element)
 
-                    multiPlatformPreviewCard
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                ForEach(leftAccounts) { acc in
+                                    if let binding = bindingForAccount(id: acc.id) {
+                                        platformCredentialCard(
+                                            account: binding,
+                                            samePlatformSlot: ordinalIndexForPlatform(accountID: acc.id, platform: acc.platform),
+                                            samePlatformTotal: store.quotaAccounts.filter { $0.platform == acc.platform }.count
+                                        )
+                                    }
+                                }
+                            }
+                            .frame(width: colWidth, alignment: .top)
 
-                    ForEach(store.quotaAccounts) { acc in
-                        if let binding = bindingForAccount(id: acc.id) {
-                            platformCredentialCard(
-                                account: binding,
-                                samePlatformSlot: ordinalIndexForPlatform(accountID: acc.id, platform: acc.platform),
-                                samePlatformTotal: store.quotaAccounts.filter { $0.platform == acc.platform }.count
-                            )
+                            VStack(spacing: 14) {
+                                ForEach(rightAccounts) { acc in
+                                    if let binding = bindingForAccount(id: acc.id) {
+                                        platformCredentialCard(
+                                            account: binding,
+                                            samePlatformSlot: ordinalIndexForPlatform(accountID: acc.id, platform: acc.platform),
+                                            samePlatformTotal: store.quotaAccounts.filter { $0.platform == acc.platform }.count
+                                        )
+                                    }
+                                }
+                            }
+                            .frame(width: colWidth, alignment: .top)
+                        }
+                    } else {
+                        ForEach(store.quotaAccounts) { acc in
+                            if let binding = bindingForAccount(id: acc.id) {
+                                platformCredentialCard(
+                                    account: binding,
+                                    samePlatformSlot: ordinalIndexForPlatform(accountID: acc.id, platform: acc.platform),
+                                    samePlatformTotal: store.quotaAccounts.filter { $0.platform == acc.platform }.count
+                                )
+                            }
                         }
                     }
                 }
@@ -240,11 +257,38 @@ struct QuotaConfigView: View {
         relayE2EKeyDraft = KeychainVault.loadSecret(forKey: KeychainVault.remoteRelayE2EKey)
     }
 
-    private var headerSection: some View {
-        Text("支持添加多个同平台账号并各自绑定独立 Gist 或官方 API")
-            .font(.system(size: 12))
-            .foregroundStyle(.white.opacity(0.58))
-            .lineLimit(1)
+    private var quotaSegmentedHeader: some View {
+        HStack(spacing: 8) {
+            ForEach(QuotaSubTab.allCases) { tab in
+                let active = (activeSubTab == tab)
+                let badge: String = tab == .accounts
+                    ? "\(store.quotaAccounts.count)"
+                    : (store.quotaBridgeURL.isEmpty ? "未配" : "已连")
+                Button {
+                    KIWIKeyboard.dismiss()
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                        activeSubTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab == .accounts ? "person.crop.rectangle.stack.fill" : "lock.shield.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(tab.rawValue)
+                            .font(.system(size: 12.5, weight: active ? .bold : .medium, design: .rounded))
+                        Text(badge)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(active ? Color.black.opacity(0.14) : Color.white.opacity(0.10)))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5)
+                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
+                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     // MARK: - Global Default Secure Remote Relay & LAN Bridge Card
@@ -539,40 +583,15 @@ struct QuotaConfigView: View {
                     .tint(store.theme.accent.primaryColor)
                 }
 
-                // Optional Alias Field for Distinguishing Multiple Same-Platform Accounts
-                HStack(spacing: 8) {
-                    Image(systemName: "tag")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.45))
-                    TextField(
-                        samePlatformTotal > 1
-                            ? "账号备注名称（如：主号 / 工作号，对应组件序号 #\(samePlatformSlot)）"
-                            : "可选备注名称（添加多个同平台组件时便于区分）",
-                        text: Binding(
-                            get: { acc.accountAlias },
-                            set: { newAlias in
-                                account.wrappedValue.accountAlias = newAlias
-                                store.saveAndReloadWidgets()
-                            }
-                        )
-                    )
-                    .font(.system(size: 12))
-                    .submitLabel(.done)
-                    .onSubmit { KIWIKeyboard.dismiss() }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05)))
-
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     SinglePlatformQuotaView(account: acc, theme: store.theme, size: .medium, now: context.date)
                         .frame(height: store.theme.showQuotaResetTime ? 92 : 76)
                 }
-                .padding(15)
+                .padding(14)
                 .background(RoundedRectangle(cornerRadius: 22).fill(Color.white.opacity(0.04)))
                 .onTapGesture { KIWIKeyboard.dismiss() }
 
-                // Fold-Safe Single-Line Connection Mode Selector (Zero Wrapping on 5.4" Folded Outer Display!)
+                // Fold-Safe Single-Line Connection Mode Selector
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Text("接入方式")
@@ -580,11 +599,25 @@ struct QuotaConfigView: View {
                             .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1)
                         Spacer(minLength: 6)
-                        Text(acc.connectionMode.displayName)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.48))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                if expandedAdvancedAccountIDs.contains(acc.id) {
+                                    expandedAdvancedAccountIDs.remove(acc.id)
+                                } else {
+                                    expandedAdvancedAccountIDs.insert(acc.id)
+                                }
+                            }
+                        } label: {
+                            let isExpanded = expandedAdvancedAccountIDs.contains(acc.id)
+                            HStack(spacing: 3.5) {
+                                Text(isExpanded ? "收起备注与数值格式" : "备注 / 金额格式 (\(acc.valueDisplayMode.shortName))")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(store.theme.accent.primaryColor)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     HStack(spacing: 6) {
@@ -627,114 +660,131 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                // Value Display Mode Selector (% vs API Monetary Amount $/¥)
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("数值显示")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.72))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        if acc.isMonetaryAPIMode {
-                            HStack(spacing: 5) {
-                                ForEach(["$", "¥"], id: \.self) { sym in
-                                    let symActive = (acc.resolvedCurrencySymbol == sym)
-                                    Button {
-                                        KIWIKeyboard.dismiss()
-                                        account.wrappedValue.currencySymbol = sym
-                                        account.wrappedValue.unit = sym
-                                        store.saveAndReloadWidgets()
-                                    } label: {
-                                        Text(sym == "$" ? "$ USD" : "¥ CNY")
-                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(Capsule().fill(symActive ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
-                                            .foregroundStyle(symActive ? Color.black : Color.white.opacity(0.75))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        } else {
-                            Text(acc.valueDisplayMode.displayName)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.48))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        ForEach(QuotaValueDisplayMode.allCases) { vMode in
-                            let active = (acc.valueDisplayMode == vMode)
-                            Button {
-                                KIWIKeyboard.dismiss()
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    account.wrappedValue.valueDisplayMode = vMode
-                                    if vMode == .apiRemainingAmount || vMode == .apiUsedAmount {
-                                        if account.wrappedValue.unit == "%" {
-                                            account.wrappedValue.unit = account.wrappedValue.currencySymbol.isEmpty ? "$" : account.wrappedValue.currencySymbol
-                                        }
-                                        if account.wrappedValue.connectionMode == .manualOrPush && !account.wrappedValue.hasRealData {
-                                            account.wrappedValue.hasFiveHourData = false
-                                            account.wrappedValue.hasWeeklyData = true
-                                            account.wrappedValue.weeklyTotalLimit = 50
-                                            account.wrappedValue.weeklyUsedValue = 12.5
-                                            account.wrappedValue.syncState = .manual
-                                        }
-                                    } else if vMode == .percentage && account.wrappedValue.connectionMode == .manualOrPush {
-                                        account.wrappedValue.unit = "%"
-                                    }
-                                    store.saveAndReloadWidgets()
-                                }
-                            } label: {
-                                Text(vMode.shortName)
-                                    .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.76)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7.5)
-                                    .padding(.horizontal, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.07))
-                                    )
-                                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    if acc.isMonetaryAPIMode {
-                        HStack(spacing: 6) {
-                            Text("总额度上限")
+                if expandedAdvancedAccountIDs.contains(acc.id) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "tag")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.62))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            ForEach([10, 20, 50, 100, 200, 500], id: \.self) { presetCap in
-                                let currentCap = Int((acc.hasValidFiveHour ? acc.totalLimit : acc.weeklyTotalLimit).rounded())
-                                let capSelected = (currentCap == presetCap)
+                                .foregroundStyle(.white.opacity(0.45))
+                            TextField(
+                                samePlatformTotal > 1
+                                    ? "账号备注名称（如：主号 / 工作号，对应序号 #\(samePlatformSlot)）"
+                                    : "可选备注名称（添加多个同平台组件时便于区分）",
+                                text: Binding(
+                                    get: { acc.accountAlias },
+                                    set: { newAlias in
+                                        account.wrappedValue.accountAlias = newAlias
+                                        store.saveAndReloadWidgets()
+                                    }
+                                )
+                            )
+                            .font(.system(size: 12))
+                            .submitLabel(.done)
+                            .onSubmit { KIWIKeyboard.dismiss() }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05)))
+
+                        HStack {
+                            Text("数值显示格式")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.72))
+                            Spacer()
+                            if acc.isMonetaryAPIMode {
+                                HStack(spacing: 5) {
+                                    ForEach(["$", "¥"], id: \.self) { sym in
+                                        let symActive = (acc.resolvedCurrencySymbol == sym)
+                                        Button {
+                                            KIWIKeyboard.dismiss()
+                                            account.wrappedValue.currencySymbol = sym
+                                            account.wrappedValue.unit = sym
+                                            store.saveAndReloadWidgets()
+                                        } label: {
+                                            Text(sym == "$" ? "$ USD" : "¥ CNY")
+                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 3)
+                                                .background(Capsule().fill(symActive ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
+                                                .foregroundStyle(symActive ? Color.black : Color.white.opacity(0.75))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            ForEach(QuotaValueDisplayMode.allCases) { vMode in
+                                let active = (acc.valueDisplayMode == vMode)
                                 Button {
                                     KIWIKeyboard.dismiss()
-                                    if acc.hasValidFiveHour {
-                                        account.wrappedValue.totalLimit = Double(presetCap)
-                                    } else {
-                                        account.wrappedValue.weeklyTotalLimit = Double(presetCap)
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        account.wrappedValue.valueDisplayMode = vMode
+                                        if vMode == .apiRemainingAmount || vMode == .apiUsedAmount {
+                                            if account.wrappedValue.unit == "%" {
+                                                account.wrappedValue.unit = account.wrappedValue.currencySymbol.isEmpty ? "$" : account.wrappedValue.currencySymbol
+                                            }
+                                            if account.wrappedValue.connectionMode == .manualOrPush && !account.wrappedValue.hasRealData {
+                                                account.wrappedValue.hasFiveHourData = false
+                                                account.wrappedValue.hasWeeklyData = true
+                                                account.wrappedValue.weeklyTotalLimit = 50
+                                                account.wrappedValue.weeklyUsedValue = 12.5
+                                                account.wrappedValue.syncState = .manual
+                                            }
+                                        } else if vMode == .percentage && account.wrappedValue.connectionMode == .manualOrPush {
+                                            account.wrappedValue.unit = "%"
+                                        }
+                                        store.saveAndReloadWidgets()
                                     }
-                                    store.saveAndReloadWidgets()
                                 } label: {
-                                    Text("\(acc.resolvedCurrencySymbol)\(presetCap)")
-                                        .font(.system(size: 10, weight: capSelected ? .bold : .medium, design: .monospaced))
-                                        .padding(.horizontal, 6.5)
-                                        .padding(.vertical, 4)
-                                        .background(Capsule().fill(capSelected ? Color.white : Color.white.opacity(0.07)))
-                                        .foregroundStyle(capSelected ? Color.black : Color.white.opacity(0.78))
+                                    Text(vMode.shortName)
+                                        .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.07))
+                                        )
+                                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
+
+                        if acc.isMonetaryAPIMode {
+                            HStack(spacing: 6) {
+                                Text("总额度上限")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.white.opacity(0.62))
+                                Spacer(minLength: 4)
+                                ForEach([10, 20, 50, 100, 200, 500], id: \.self) { presetCap in
+                                    let currentCap = Int((acc.hasValidFiveHour ? acc.totalLimit : acc.weeklyTotalLimit).rounded())
+                                    let capSelected = (currentCap == presetCap)
+                                    Button {
+                                        KIWIKeyboard.dismiss()
+                                        if acc.hasValidFiveHour {
+                                            account.wrappedValue.totalLimit = Double(presetCap)
+                                        } else {
+                                            account.wrappedValue.weeklyTotalLimit = Double(presetCap)
+                                        }
+                                        store.saveAndReloadWidgets()
+                                    } label: {
+                                        Text("\(acc.resolvedCurrencySymbol)\(presetCap)")
+                                            .font(.system(size: 10, weight: capSelected ? .bold : .medium, design: .monospaced))
+                                            .padding(.horizontal, 6.5)
+                                            .padding(.vertical, 4)
+                                            .background(Capsule().fill(capSelected ? Color.white : Color.white.opacity(0.07)))
+                                            .foregroundStyle(capSelected ? Color.black : Color.white.opacity(0.78))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
                     }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.04)))
                 }
 
                 switch acc.connectionMode {

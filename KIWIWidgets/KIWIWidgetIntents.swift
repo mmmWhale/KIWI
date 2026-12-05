@@ -139,6 +139,20 @@ public enum WidgetSecondsOverride: String, AppEnum {
     ]
 }
 
+public enum WidgetClockTicksOverride: String, AppEnum {
+    case followApp = "followApp"
+    case show = "show"
+    case hide = "hide"
+
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "1–12点表盘刻度")
+
+    public static let caseDisplayRepresentations: [WidgetClockTicksOverride: DisplayRepresentation] = [
+        .followApp: "跟随 KIWI 主应用",
+        .show: "显示 1–12 点数字刻度",
+        .hide: "隐藏 1–12 点刻度"
+    ]
+}
+
 public enum WidgetQuotaValueOverride: String, AppEnum {
     case followAccount = "followAccount"
     case percentage = "percentage"
@@ -161,6 +175,7 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
     public var styleOverride: WidgetStyleOverride = .followApp
     public var dotColorOverride: WidgetDotColorOverride = .followApp
     public var secondsOverride: WidgetSecondsOverride = .followApp
+    public var ticksOverride: WidgetClockTicksOverride = .followApp
     public var customDotText: String = ""
     public var calendarTodoOverride: WidgetCalendarTodoOverride = .followApp
     public var quotaLayoutMode: WidgetQuotaLayoutMode = .multiPlatform
@@ -175,6 +190,7 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         styleOverride: WidgetStyleOverride = .followApp,
         dotColorOverride: WidgetDotColorOverride = .followApp,
         secondsOverride: WidgetSecondsOverride = .followApp,
+        ticksOverride: WidgetClockTicksOverride = .followApp,
         customDotText: String = "",
         calendarTodoOverride: WidgetCalendarTodoOverride = .followApp,
         quotaLayoutMode: WidgetQuotaLayoutMode = .multiPlatform,
@@ -188,6 +204,7 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         self.styleOverride = styleOverride
         self.dotColorOverride = dotColorOverride
         self.secondsOverride = secondsOverride
+        self.ticksOverride = ticksOverride
         self.customDotText = customDotText
         self.calendarTodoOverride = calendarTodoOverride
         self.quotaLayoutMode = quotaLayoutMode
@@ -238,6 +255,11 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         case .followApp: break
         case .show: copy.showClockSeconds = true
         case .hide: copy.showClockSeconds = false
+        }
+        switch ticksOverride {
+        case .followApp: break
+        case .show: copy.showClockTicks = true
+        case .hide: copy.showClockTicks = false
         }
         switch calendarTodoOverride {
         case .followApp: break
@@ -303,7 +325,10 @@ public struct KIWIAppearanceWidgetIntent: KIWIWidgetConfigurableIntent {
 
 public struct KIWIClockWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "时钟组件设置"
-    public static let description = IntentDescription("自定义时间秒数显示、UI 风格与点阵颜色")
+    public static let description = IntentDescription("自定义表盘刻度、秒数显示、UI 风格与点阵颜色")
+
+    @Parameter(title: "显示表盘刻度", default: .followApp)
+    public var ticksOverride: WidgetClockTicksOverride
 
     @Parameter(title: "时间显示秒数", default: .followApp)
     public var secondsOverride: WidgetSecondsOverride
@@ -320,7 +345,8 @@ public struct KIWIClockWidgetIntent: KIWIWidgetConfigurableIntent {
         KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
-            secondsOverride: secondsOverride
+            secondsOverride: secondsOverride,
+            ticksOverride: ticksOverride
         )
     }
 }

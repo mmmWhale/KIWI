@@ -279,3 +279,131 @@ public struct ToggleWorkTimerControlIntent: SetValueIntent {
         return .result()
     }
 }
+
+// MARK: - Interactive Home Screen TODO Checklist Intents
+
+public struct ToggleTodoItemIntent: AppIntent {
+    public static let title: LocalizedStringResource = "勾选/取消待办事项"
+    public static let description = IntentDescription("在桌面小组件上直接勾选完成或恢复待办事项")
+
+    @Parameter(title: "待办 ID")
+    public var todoID: String
+
+    public init() {}
+
+    public init(todoID: String) {
+        self.todoID = todoID
+    }
+
+    public func perform() async throws -> some IntentResult {
+        let updated = KIWIStore.toggleTodoItem(id: todoID)
+
+        // Synchronize completion status directly back to Apple's System Reminders app via EventKit!
+        if let toggledItem = updated.calendarEvents.first(where: { $0.id == todoID }),
+           todoID.hasPrefix("rem-") {
+            _ = await CalendarService.setSystemReminderCompletion(
+                itemID: todoID,
+                isCompleted: toggledItem.isCompleted
+            )
+        }
+
+        #if !KIWI_WIDGET_EXTENSION
+        await MainActor.run {
+            KIWIStore.shared.calendarEvents = updated.calendarEvents
+            KIWIStore.shared.todoCompletionOverrides = updated.todoCompletionOverrides
+        }
+        #endif
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWITodoWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWICalendarWidget")
+        #endif
+        return .result()
+    }
+}
+
+public struct PageTodoWidgetIntent: AppIntent {
+    public static let title: LocalizedStringResource = "翻页查看待办事项"
+    public static let description = IntentDescription("在桌面 TODO 小组件中切换上一页或下一页待办清单")
+
+    @Parameter(title: "翻页步长")
+    public var delta: Int
+
+    @Parameter(title: "总页数")
+    public var totalPages: Int
+
+    public init() {}
+
+    public init(delta: Int, totalPages: Int) {
+        self.delta = delta
+        self.totalPages = totalPages
+    }
+
+    public func perform() async throws -> some IntentResult {
+        let updated = KIWIStore.pageTodoWidget(delta: delta, totalPages: totalPages)
+
+        #if !KIWI_WIDGET_EXTENSION
+        await MainActor.run {
+            KIWIStore.shared.todoWidgetPage = updated.todoWidgetPage
+        }
+        #endif
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWITodoWidget")
+        #endif
+        return .result()
+    }
+}
+
+public struct ClearCompletedTodosIntent: AppIntent {
+    public static let title: LocalizedStringResource = "清理已完成待办"
+    public static let description = IntentDescription("一键移除所有已勾选完成的待办事项")
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        let updated = KIWIStore.clearCompletedTodos()
+
+        #if !KIWI_WIDGET_EXTENSION
+        await MainActor.run {
+            KIWIStore.shared.calendarEvents = updated.calendarEvents
+            KIWIStore.shared.todoCompletionOverrides = updated.todoCompletionOverrides
+            KIWIStore.shared.todoWidgetPage = updated.todoWidgetPage
+        }
+        #endif
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWITodoWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWICalendarWidget")
+        #endif
+        return .result()
+    }
+}
+
+public struct RefreshTodoWidgetIntent: AppIntent {
+    public static let title: LocalizedStringResource = "同步待办清单"
+    public static let description = IntentDescription("立即与系统「提醒事项」同步最新待办并刷新桌面待办小组件")
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        let initial = KIWIStore.loadSnapshot()
+        let events = await CalendarService.fetchUpcomingSystemEvents(
+            fallback: initial.calendarEvents,
+            requestAuthorizationIfNeeded: true
+        )
+        let merged = KIWIStore.mergeAndPersistRuntimeData(calendarEvents: events)
+
+        #if !KIWI_WIDGET_EXTENSION
+        await MainActor.run {
+            KIWIStore.shared.applyRuntimeFields(from: merged)
+        }
+        #endif
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWITodoWidget")
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWICalendarWidget")
+        #endif
+        return .result()
+    }
+}

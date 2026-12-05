@@ -94,7 +94,7 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         }
         switch systemTarget {
         case "clock": return "tools"
-        case "weather", "calendar": return "studio"
+        case "weather", "calendar", "reminders": return "studio"
         default: return nil
         }
     }
@@ -139,6 +139,10 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
             case "weather":
                 return [
                     URL(string: "weather://")
+                ].compactMap { $0 }
+            case "reminders":
+                return [
+                    URL(string: "x-apple-reminderkit://")
                 ].compactMap { $0 }
             case "clock":
                 return clockLaunchCandidates()
@@ -208,59 +212,8 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
     }
 }
 
-#if canImport(UIKit)
-final class KIWISceneDelegate: NSObject, UIWindowSceneDelegate {
-    func scene(
-        _ scene: UIScene,
-        willConnectTo session: UISceneSession,
-        options connectionOptions: UIScene.ConnectionOptions
-    ) {
-        if let windowScene = scene as? UIWindowScene {
-            let darkBg = UIColor(red: 0.020, green: 0.027, blue: 0.043, alpha: 1.0)
-            for window in windowScene.windows {
-                window.backgroundColor = darkBg
-            }
-        }
-        if let launchURL = connectionOptions.urlContexts.first?.url {
-            MainActor.assumeIsolated {
-                _ = KIWILaunchRelayCoordinator.shared.interceptIfNeeded(launchURL)
-            }
-        }
-    }
-
-    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        guard let incomingURL = URLContexts.first?.url else { return }
-        MainActor.assumeIsolated {
-            if !KIWILaunchRelayCoordinator.shared.interceptIfNeeded(incomingURL) {
-                KIWIStore.shared.handleIncomingURL(incomingURL)
-            }
-        }
-    }
-}
-
-final class KIWIAppDelegate: NSObject, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        configurationForConnecting connectingSceneSession: UISceneSession,
-        options: UIScene.ConnectionOptions
-    ) -> UISceneConfiguration {
-        if let launchURL = options.urlContexts.first?.url {
-            MainActor.assumeIsolated {
-                _ = KIWILaunchRelayCoordinator.shared.interceptIfNeeded(launchURL)
-            }
-        }
-        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        config.delegateClass = KIWISceneDelegate.self
-        return config
-    }
-}
-#endif
-
 @main
 struct KIWIApp: App {
-    #if canImport(UIKit)
-    @UIApplicationDelegateAdaptor(KIWIAppDelegate.self) private var appDelegate
-    #endif
     @StateObject private var store = KIWIStore.shared
     @StateObject private var relayCoordinator = KIWILaunchRelayCoordinator.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -268,12 +221,13 @@ struct KIWIApp: App {
     @State private var lastForegroundQuotaSyncAt: Date = .distantPast
     @State private var isQuotaSyncInFlight: Bool = false
     @State private var telemetryTickCount: Int = 0
+    @State private var hasUnsavedTelemetryForWidgets: Bool = false
     @State private var didPerformInitialSync: Bool = false
     @State private var hasLeftForegroundOnce: Bool = false
 
-    // Run on `.default` (NOT `.common`) so periodic telemetry sampling pauses cleanly during
-    // active scroll/pull-to-refresh tracking and never interrupts 120fps scrolling!
-    private let telemetryTimer = Timer.publish(every: 3.5, on: .main, in: .default).autoconnect()
+    // Run on `.default` (NOT `.common`) at a gentle 6s cadence so periodic telemetry sampling
+    // pauses during scrolling and never causes root TabView re-render storms on launch!
+    private let telemetryTimer = Timer.publish(every: 6.0, on: .main, in: .default).autoconnect()
     private let quotaPollTimer = Timer.publish(every: 30.0, on: .main, in: .default).autoconnect()
 
     var body: some Scene {
@@ -310,14 +264,24 @@ struct KIWIApp: App {
                             || latest.isCharging != previous.isCharging
                         if cpuChanged || ramChanged || batChanged {
                             store.telemetry = latest
+                            hasUnsavedTelemetryForWidgets = true
                         }
-                        if currentTick % 3 == 0 {
-                            KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: latest)
+                        if hasUnsavedTelemetryForWidgets && currentTick % 3 == 0 {
+                            KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: store.telemetry)
                         }
-                        if currentTick % 6 == 0 {
+                        if hasUnsavedTelemetryForWidgets && currentTick % 6 == 0 {
+                            let snapshotToSync = store.telemetry
+                            hasUnsavedTelemetryForWidgets = false
+                            KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: snapshotToSync)
                             #if canImport(WidgetKit)
-                            WidgetCenter.shared.reloadTimelines(ofKind: "KIWISystemWidget")
-                            WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
+                            Task(priority: .utility) {
+                                let active = await KIWIInstalledWidgetsCache.activeKinds(
+                                    among: KIWIInstalledWidgetsCache.telemetryKinds
+                                )
+                                for kind in active {
+                                    WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                                }
+                            }
                             #endif
                         }
                     }
@@ -338,10 +302,10 @@ struct KIWIApp: App {
                 let now = Date()
                 lastForegroundQuotaSyncAt = now
                 lastForegroundWeatherSyncAt = now
-                // Yield briefly so the initial SwiftUI frame & TabView render instantaneously before startup I/O
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                // Yield until the first Liquid Glass frame & Xcode debugger attach settle cleanly so launch never stalls!
+                try? await Task.sleep(nanoseconds: 650_000_000)
                 guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
-                await refreshAllDataDecoupled()
+                await refreshAllDataDecoupled(requestCalendarAuth: false)
             }
             .onChange(of: scenePhase) { _, newPhase in
                 relayCoordinator.completeOrRecoverIfNeeded(for: newPhase)
@@ -349,22 +313,48 @@ struct KIWIApp: App {
 
                 if newPhase == .inactive {
                     hasLeftForegroundOnce = true
-                    var exactCurrent = store.telemetry
-                    exactCurrent.sampledAt = Date()
-                    store.telemetry = exactCurrent
-                    KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: exactCurrent)
-                    #if canImport(WidgetKit)
-                    WidgetCenter.shared.reloadTimelines(ofKind: "KIWISystemWidget")
-                    WidgetCenter.shared.reloadTimelines(ofKind: "KIWIBatteryWidget")
-                    #endif
+                    if hasUnsavedTelemetryForWidgets {
+                        hasUnsavedTelemetryForWidgets = false
+                        var exactCurrent = store.telemetry
+                        exactCurrent.sampledAt = Date()
+                        store.telemetry = exactCurrent
+                        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: exactCurrent)
+                        #if canImport(WidgetKit)
+                        Task(priority: .utility) {
+                            let active = await KIWIInstalledWidgetsCache.activeKinds(
+                                among: KIWIInstalledWidgetsCache.telemetryKinds
+                            )
+                            for kind in active {
+                                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                            }
+                        }
+                        #endif
+                    }
                 } else if newPhase == .background {
                     hasLeftForegroundOnce = true
-                    var exactCurrent = store.telemetry
-                    exactCurrent.sampledAt = Date()
-                    store.telemetry = exactCurrent
-                    store.saveAndReloadWidgets()
+                    if hasUnsavedTelemetryForWidgets {
+                        hasUnsavedTelemetryForWidgets = false
+                        var exactCurrent = store.telemetry
+                        exactCurrent.sampledAt = Date()
+                        store.telemetry = exactCurrent
+                        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: exactCurrent)
+                        #if canImport(WidgetKit)
+                        Task(priority: .utility) {
+                            let active = await KIWIInstalledWidgetsCache.activeKinds(
+                                among: KIWIInstalledWidgetsCache.telemetryKinds
+                            )
+                            for kind in active {
+                                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                            }
+                        }
+                        #endif
+                    }
+                    store.flushPendingWidgetReloadsIfNeeded()
                 } else if newPhase == .active {
                     if hasLeftForegroundOnce {
+                        #if canImport(WidgetKit)
+                        KIWIInstalledWidgetsCache.invalidate()
+                        #endif
                         Task.detached(priority: .utility) {
                             let snap = KIWIStore.loadSnapshot()
                             await MainActor.run {
@@ -378,9 +368,9 @@ struct KIWIApp: App {
                         lastForegroundQuotaSyncAt = now
                         lastForegroundWeatherSyncAt = now
                         Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            try? await Task.sleep(nanoseconds: 650_000_000)
                             guard !relayCoordinator.isRelaying else { return }
-                            await refreshAllDataDecoupled()
+                            await refreshAllDataDecoupled(requestCalendarAuth: false)
                         }
                         return
                     }
@@ -395,7 +385,7 @@ struct KIWIApp: App {
                     if weatherStale && now.timeIntervalSince(lastForegroundWeatherSyncAt) > 25 {
                         lastForegroundWeatherSyncAt = now
                         Task { @MainActor in
-                            await refreshWeatherAndCalendarNow()
+                            await refreshWeatherAndCalendarNow(requestCalendarAuth: false)
                         }
                     }
                 }
@@ -404,14 +394,44 @@ struct KIWIApp: App {
     }
 
     @MainActor
-    private func refreshAllDataDecoupled() async {
-        let telemetry = await SystemTelemetryService.shared.sampleLiveAsync()
-        store.telemetry = telemetry
-        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: telemetry)
+    private func refreshAllDataDecoupled(requestCalendarAuth: Bool = false) async {
+        let initialAccounts = store.quotaAccounts
+        let bridgeURL = store.quotaBridgeURL
+        let initialWeather = store.weather
+        let initialEvents = store.calendarEvents
 
-        async let qDone: Void = refreshQuotasNow()
-        async let wcDone: Void = refreshWeatherAndCalendarNow()
-        _ = await (qDone, wcDone)
+        async let telemetryTask = SystemTelemetryService.shared.sampleLiveAsync()
+        async let quotasTask = QuotaMonitorService.refreshAccounts(
+            existing: initialAccounts,
+            bridgeURLString: bridgeURL
+        )
+        async let weatherTask = WeatherService.fetchWeather(
+            cityName: initialWeather.cityName,
+            latitude: initialWeather.latitude,
+            longitude: initialWeather.longitude,
+            fallback: initialWeather
+        )
+        async let eventsTask = CalendarService.fetchUpcomingSystemEvents(
+            fallback: initialEvents,
+            requestAuthorizationIfNeeded: requestCalendarAuth
+        )
+
+        let (telemetry, refreshedQuotas, weather, events) = await (
+            telemetryTask,
+            quotasTask,
+            weatherTask,
+            eventsTask
+        )
+
+        // Single coalesced runtime merge + debounced widget reload (zero multi-pass UI/XPC storm!)
+        store.applyRefreshedRuntimeData(
+            telemetry: telemetry,
+            refreshedQuotas: refreshedQuotas,
+            requestedBridgeURL: bridgeURL,
+            weather: weather,
+            weatherRequestedCity: initialWeather.cityName,
+            calendarEvents: events
+        )
     }
 
     @MainActor
@@ -433,7 +453,7 @@ struct KIWIApp: App {
     }
 
     @MainActor
-    private func refreshWeatherAndCalendarNow() async {
+    private func refreshWeatherAndCalendarNow(requestCalendarAuth: Bool = false) async {
         let initialWeather = store.weather
         let initialEvents = store.calendarEvents
 
@@ -443,15 +463,16 @@ struct KIWIApp: App {
             longitude: initialWeather.longitude,
             fallback: initialWeather
         )
-        async let eventsTask = CalendarService.fetchUpcomingSystemEvents(fallback: initialEvents)
+        async let eventsTask = CalendarService.fetchUpcomingSystemEvents(
+            fallback: initialEvents,
+            requestAuthorizationIfNeeded: requestCalendarAuth
+        )
 
-        let events = await eventsTask
-        store.applyRefreshedRuntimeData(calendarEvents: events)
-
-        let weather = await weatherTask
+        let (events, weather) = await (eventsTask, weatherTask)
         store.applyRefreshedRuntimeData(
             weather: weather,
-            weatherRequestedCity: initialWeather.cityName
+            weatherRequestedCity: initialWeather.cityName,
+            calendarEvents: events
         )
     }
 }
