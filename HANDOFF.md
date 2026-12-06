@@ -1,12 +1,10 @@
 # KIWI 账号切换交接班记录 (`HANDOFF.md`)
 
-- **更新时间**：2026-12-06 23:52 (+08:00)
-- **当前所处阶段**：已完成 `PLAN.md` 全部阶段任务（Task 0 ~ Task 10），包括：
-  1. 大文件夹接入 iOS 27 `RunSystemShortcutIntent` 混合直达槽位（方案 B）；
-  2. 修复窄屏/外屏/展开屏下 `ScrollView` 内卡片 UI 横向撑破变形超出屏幕的问题；
-  3. 在 iOS 27+ 下隐藏 iOS 18/26 以下的旧跳转设置与流程（UL 开关、Scheme/UL 编辑栏、旧时钟快捷指令桥接等）；
-  4. 实现 `KIWIWidgets` → `KIWI` 主应用的 App Group 原子同步文件 `kiwi_synced_shortcuts_v1.json`，应用内文件夹与首页 Duo 预览实时读取展示通过 `RunSystemShortcutIntent` 添加的应用；
-  5. 全部 21 个桌面/锁屏小组件统一接入 `launchShortcut: SystemShortcut?` + `RunSystemShortcutIntent`（保留各自默认对应应用，长按「编辑小组件」支持任意修改）。
+- **更新时间**：2026-12-07 00:49 (+08:00)
+- **当前所处阶段**：已完成 `PLAN.md` 全部阶段任务（Task 0 ~ Task 10）及本轮根因级 UI 防撑破修复：
+  1. **根因级修复 UI 变形超出屏幕**：定位并修复 `KIWIApp.swift` 根 `ZStack` 中常驻的 `KIWIRelayCamouflagePlaceholderView` 内部 `Image(uiImage: cachedBlur).resizable().scaledToFill()` 缺少 `GeometryReader` + `.frame(width:height:).clipped()` 导致的整窗体被本机壁纸按原比例撑破变形（并改为仅在未挂载主界面或中转态显示）；同步收紧 `MainTabView` `NavigationStack` 根视图稳定性与 `KIWIWidgetBundle` 含按钮小组件的 `.background` 透明点击层；
+  2. 已在 iOS 27.2 模拟器（iPhone 18 Pro 与 iPhone Duo 外屏）实机截取「主页」与「大文件夹」渲染画面验证边距与比例正常；
+  3. 双 Target (`iphoneos27.2`) 零错误零警告编译通过并已归档提交。
 - **接班账号直接入口**：工作区已提交归档，双 Target 零错误零警告构建通过，可直接真机安装验收上述 5 项能力。
 
 ---

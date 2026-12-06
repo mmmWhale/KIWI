@@ -279,21 +279,27 @@ private struct KIWINavigationTabHost<Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            if isMounted {
-                GeometryReader { geo in
-                    let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
-                    let effectiveContentWidth = max(0, geo.size.width - trailingRailInset)
-                    let isWide = effectiveContentWidth >= 560 || (horizontalSizeClass == .regular && geo.size.width >= 600)
+            GeometryReader { geo in
+                let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
+                let effectiveContentWidth = max(0, geo.size.width - trailingRailInset)
+                let isWide = effectiveContentWidth >= 560 || (horizontalSizeClass == .regular && geo.size.width >= 600)
 
-                    content()
-                        .environment(\.kiwiIsWideCanvas, isWide)
-                        .environment(\.kiwiContentWidth, effectiveContentWidth)
-                        .environment(\.kiwiContentSize, CGSize(width: effectiveContentWidth, height: geo.size.height))
-                        .padding(.trailing, trailingRailInset)
-                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                Group {
+                    if isMounted {
+                        content()
+                    } else {
+                        Color.clear
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background {
+                .environment(\.kiwiIsWideCanvas, isWide)
+                .environment(\.kiwiContentWidth, effectiveContentWidth)
+                .environment(\.kiwiContentSize, CGSize(width: effectiveContentWidth, height: geo.size.height))
+                .padding(.trailing, trailingRailInset)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if isMounted {
                     SimulatedHomeWallpaper(
                         presetIndex: wallpaperIndex,
                         useDeviceWallpaper: useDeviceWallpaper,
@@ -303,15 +309,13 @@ private struct KIWINavigationTabHost<Content: View>: View {
                     )
                     .equatable()
                     .ignoresSafeArea()
+                } else {
+                    Color(red: 0.024, green: 0.039, blue: 0.078)
+                        .ignoresSafeArea()
                 }
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-            } else {
-                Color(red: 0.024, green: 0.039, blue: 0.078)
-                    .ignoresSafeArea()
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         }
     }
 }

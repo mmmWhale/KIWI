@@ -388,14 +388,19 @@ private struct KIWIRelayCamouflagePlaceholderView: View {
 
             #if canImport(UIKit)
             if let cachedBlur = KIWIDeviceWallpaperManager.currentRelayBackdropImage() {
-                Image(uiImage: cachedBlur)
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
-                    .overlay(Color.black.opacity(0.18).ignoresSafeArea())
+                GeometryReader { geo in
+                    Image(uiImage: cachedBlur)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .overlay(Color.black.opacity(0.18))
+                }
+                .ignoresSafeArea()
             }
             #endif
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
     }
 }
@@ -466,7 +471,12 @@ private struct KIWIRootSceneView: View {
 
     var body: some View {
         ZStack {
-            KIWIRelayCamouflagePlaceholderView()
+            KIWIRelayCamouflagePlaceholderView.baseColor
+                .ignoresSafeArea()
+
+            if !relayCoordinator.hasMountedMainUI || relayCoordinator.isRelaying {
+                KIWIRelayCamouflagePlaceholderView()
+            }
 
             if relayCoordinator.hasMountedMainUI {
                 KIWIMainRootContainerView(

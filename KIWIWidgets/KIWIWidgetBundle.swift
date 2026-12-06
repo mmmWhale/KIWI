@@ -475,16 +475,15 @@ private extension View {
     ) -> some View {
         if #available(iOS 27.0, *), let launchShortcut = entry.configuration.launchShortcut {
             if hasInnerButtons {
-                ZStack {
-                    Button(intent: RunSystemShortcutIntent(shortcut: launchShortcut)) {
-                        Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
+                self
+                    .background {
+                        Button(intent: RunSystemShortcutIntent(shortcut: launchShortcut)) {
+                            Color.clear
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    self
-                }
-                .widgetURL(nil)
+                    .widgetURL(nil)
             } else {
                 Button(intent: RunSystemShortcutIntent(shortcut: launchShortcut)) {
                     self
