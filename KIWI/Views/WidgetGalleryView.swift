@@ -2001,7 +2001,12 @@ struct WidgetGalleryView: View {
     }
 
     private func canonicalLargeFolderCard(cardWidth: CGFloat, height: CGFloat) -> some View {
-        let folder = store.folders.first ?? KIWIStore.defaultSnapshot().folders[0]
+        let baseFolder = store.folders.first ?? KIWIStore.defaultSnapshot().folders[0]
+        let syncedState = store.syncedFolderShortcuts[baseFolder.id.uuidString]
+        let folder = baseFolder.applyingSyncedShortcuts(
+            syncedState,
+            presetLibrary: KIWIStore.presetAppLibrary
+        ).folder
         let folderTheme = folder.resolvedTheme(fallback: store.theme)
         let isTextOnly = folder.styleSettings.textOnlyDotMatrix
         let cardPad: CGFloat = (folder.gridLayout == .grid1x1 && !isTextOnly)
@@ -2020,7 +2025,7 @@ struct WidgetGalleryView: View {
         .frame(width: cardWidth, height: height)
         .contentShape(Rectangle())
         .onTapGesture {
-            folderRenameDraft = folder.title
+            folderRenameDraft = baseFolder.title
             showFolderQuickEditor = true
         }
     }

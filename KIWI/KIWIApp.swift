@@ -706,6 +706,7 @@ private struct KIWIMainRootContainerView: View {
                         }.value
                         guard !Task.isCancelled, scenePhase == .active, !relayCoordinator.isRelaying else { return }
                         store.applyRuntimeFields(from: snap)
+                        store.reloadSyncedFolderShortcutsAsync()
                     }
 
                     let now = Date()

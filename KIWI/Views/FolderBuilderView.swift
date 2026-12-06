@@ -46,6 +46,8 @@ struct FolderBuilderView: View {
 
     var body: some View {
         let safeIdx = min(max(0, selectedFolderIndex), max(0, store.folders.count - 1))
+        let safeContentW = contentWidth > 0 ? contentWidth : 362
+        let singleColW = max(240, safeContentW - 32)
 
         ScrollViewReader { scrollProxy in
         ScrollView(showsIndicators: false) {
@@ -54,15 +56,23 @@ struct FolderBuilderView: View {
 
                 if !store.folders.isEmpty {
                     let currentFolder = store.folders[safeIdx]
+                    let syncedState = store.syncedFolderShortcuts[currentFolder.id.uuidString]
+                    let syncedPreview = currentFolder.applyingSyncedShortcuts(
+                        syncedState,
+                        presetLibrary: KIWIStore.presetAppLibrary
+                    )
                     let previewTheme = currentFolder.resolvedTheme(fallback: store.theme)
+                    let totalDisplayCount = syncedPreview.folder.apps.count
 
                     if isWideCanvas {
-                        let colWidth = max(240, floor((contentWidth - 32 - 14) * 0.5))
+                        let colWidth = max(240, floor((safeContentW - 32 - 14) * 0.5))
                         HStack(alignment: .top, spacing: 14) {
                             VStack(spacing: 14) {
                                 heroPreviewAndRatioCard(
                                     safeIdx: safeIdx,
                                     currentFolder: currentFolder,
+                                    previewFolder: syncedPreview.folder,
+                                    syncedCount: syncedState?.items.count ?? 0,
                                     previewTheme: previewTheme,
                                     availableWidth: colWidth
                                 )
@@ -72,9 +82,16 @@ struct FolderBuilderView: View {
                             // Unified right workspace card whose top edge aligns pixel-flush with the left preview card!
                             KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                                 VStack(alignment: .leading, spacing: 12) {
-                                    subPanelSegmentedBar(appCount: currentFolder.apps.count)
-                                    activeSubPanelInnerContent(safeIdx: safeIdx, currentFolder: currentFolder)
+                                    subPanelSegmentedBar(appCount: totalDisplayCount)
+                                    activeSubPanelInnerContent(
+                                        safeIdx: safeIdx,
+                                        currentFolder: currentFolder,
+                                        syncedState: syncedState,
+                                        syncedAppIDs: syncedPreview.syncedAppIDs,
+                                        widgetOnlyItems: syncedPreview.widgetOnlyItems
+                                    )
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .frame(width: colWidth, alignment: .top)
                         }
@@ -82,26 +99,39 @@ struct FolderBuilderView: View {
                         heroPreviewAndRatioCard(
                             safeIdx: safeIdx,
                             currentFolder: currentFolder,
+                            previewFolder: syncedPreview.folder,
+                            syncedCount: syncedState?.items.count ?? 0,
                             previewTheme: previewTheme,
-                            availableWidth: max(240, contentWidth - 32)
+                            availableWidth: singleColW
                         )
+                        .frame(width: singleColW, alignment: .topLeading)
 
                         KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
                             VStack(alignment: .leading, spacing: 12) {
-                                subPanelSegmentedBar(appCount: currentFolder.apps.count)
-                                activeSubPanelInnerContent(safeIdx: safeIdx, currentFolder: currentFolder)
+                                subPanelSegmentedBar(appCount: totalDisplayCount)
+                                activeSubPanelInnerContent(
+                                    safeIdx: safeIdx,
+                                    currentFolder: currentFolder,
+                                    syncedState: syncedState,
+                                    syncedAppIDs: syncedPreview.syncedAppIDs,
+                                    widgetOnlyItems: syncedPreview.widgetOnlyItems
+                                )
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .frame(width: singleColW, alignment: .topLeading)
                         .id("folderSubPanelCard")
                     }
                 } else {
                     emptyFoldersPlaceholder
+                        .frame(width: singleColW, alignment: .topLeading)
                 }
 
                 Spacer(minLength: 24)
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
+            .frame(width: safeContentW, alignment: .topLeading)
             .background(
                 Color.clear
                     .contentShape(Rectangle())
@@ -174,6 +204,7 @@ struct FolderBuilderView: View {
             }
             #endif
             syncTitleDraft(index: safeIdx)
+            store.reloadSyncedFolderShortcutsAsync()
         }
         .onChange(of: activeSubPanel) { _, newPanel in
             guard newPanel == .add, !hasScannedDevice else { return }
@@ -315,6 +346,8 @@ struct FolderBuilderView: View {
     private func heroPreviewAndRatioCard(
         safeIdx: Int,
         currentFolder: LauncherFolder,
+        previewFolder: LauncherFolder,
+        syncedCount: Int,
         previewTheme: KIWIThemeConfiguration,
         availableWidth: CGFloat
     ) -> some View {
@@ -322,10 +355,11 @@ struct FolderBuilderView: View {
         let isStripAspect = (layout == .grid2x4 || layout == .grid2x8)
         let isCompactSingle = (layout == .grid1x1 || layout == .grid1x2 || layout == .grid2x2)
         let cardSize: KIWICardSize = isStripAspect ? .medium : (isCompactSingle ? .small : .large)
-        let previewW: CGFloat = isCompactSingle ? min(availableWidth, 184) : availableWidth
+        let innerMaxW = max(180, availableWidth - 28)
+        let previewW: CGFloat = isCompactSingle ? min(innerMaxW, 184) : innerMaxW
         let previewH: CGFloat = isStripAspect
             ? round(previewW / 2.08)
-            : (isCompactSingle ? previewW : min(availableWidth, 316))
+            : (isCompactSingle ? previewW : min(innerMaxW, 316))
         let previewPad: CGFloat = (layout == .grid1x1 && !currentFolder.styleSettings.textOnlyDotMatrix)
             ? 0
             : (layout == .grid1x2 ? 6 : (currentFolder.styleSettings.textOnlyDotMatrix || layout == .grid4x2 ? 12 : 16))
@@ -334,11 +368,35 @@ struct FolderBuilderView: View {
             // 1. True-Proportion Shortcuts-Style Borderless Preview Stage (Wrapped in flush-top card when wide so left/right cards align!)
             KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 14) {
                 VStack(spacing: 12) {
+                    if syncedCount > 0 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bolt.horizontal.circle.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(store.theme.accent.primaryColor)
+                            Text("已同步桌面 \(syncedCount) 个原生零闪直达应用")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Button {
+                                store.requestWidgetShortcutSync()
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(store.theme.accent.primaryColor)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.12)))
+                    }
+
                     HStack {
                         Spacer(minLength: 0)
                         KIWISurfaceCard(theme: previewTheme, cornerRadius: 24, padding: previewPad) {
                             LargeFolderContentView(
-                                folder: currentFolder,
+                                folder: previewFolder,
                                 theme: previewTheme,
                                 size: cardSize,
                                 fitContainer: true,
@@ -346,7 +404,7 @@ struct FolderBuilderView: View {
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .frame(width: min(previewW, availableWidth - 28), height: min(previewH, availableWidth - 28))
+                        .frame(width: previewW, height: previewH)
                         Spacer(minLength: 0)
                     }
 
@@ -502,10 +560,22 @@ struct FolderBuilderView: View {
     }
 
     @ViewBuilder
-    private func activeSubPanelInnerContent(safeIdx: Int, currentFolder: LauncherFolder) -> some View {
+    private func activeSubPanelInnerContent(
+        safeIdx: Int,
+        currentFolder: LauncherFolder,
+        syncedState: SyncedFolderShortcutState?,
+        syncedAppIDs: Set<UUID>,
+        widgetOnlyItems: [SyncedSystemShortcutItem]
+    ) -> some View {
         switch activeSubPanel {
         case .apps:
-            configuredAppsBody(safeIdx: safeIdx, currentFolder: currentFolder)
+            configuredAppsBody(
+                safeIdx: safeIdx,
+                currentFolder: currentFolder,
+                syncedState: syncedState,
+                syncedAppIDs: syncedAppIDs,
+                widgetOnlyItems: widgetOnlyItems
+            )
         case .add:
             VStack(alignment: .leading, spacing: 14) {
                 anyLocalAppSearchBody(safeIdx: safeIdx)
@@ -517,16 +587,39 @@ struct FolderBuilderView: View {
         }
     }
 
-    // MARK: - Panel 1: Configured Local Apps List
+    // MARK: - Panel 1: Configured Local Apps List (+ Live Synced iOS 27 RunSystemShortcutIntent Apps)
 
-    private func configuredAppsBody(safeIdx: Int, currentFolder: LauncherFolder) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("当前应用列表 · 最多展示前 \(currentFolder.gridLayout.maxItems) 项")
+    private func configuredAppsBody(
+        safeIdx: Int,
+        currentFolder: LauncherFolder,
+        syncedState: SyncedFolderShortcutState?,
+        syncedAppIDs: Set<UUID>,
+        widgetOnlyItems: [SyncedSystemShortcutItem]
+    ) -> some View {
+        let isIOS27OrNewer: Bool = {
+            if #available(iOS 27.0, *) { return true }
+            return false
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("当前应用列表 · 前 \(currentFolder.gridLayout.maxItems) 项")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.86))
                         .lineLimit(1)
-                    Spacer()
+                        .minimumScaleFactor(0.82)
+                    Spacer(minLength: 4)
+                    if isIOS27OrNewer {
+                        Button {
+                            store.requestWidgetShortcutSync()
+                        } label: {
+                            Label("同步小组件", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(store.theme.accent.primaryColor)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Button {
                         editingAppIndex = nil
                         universalLinkVerifyMessage = ""
@@ -539,14 +632,109 @@ struct FolderBuilderView: View {
                         )
                         showEditAppSheet = true
                     } label: {
-                        Label("手动新增", systemImage: "plus.circle.fill")
+                        Label("新增", systemImage: "plus.circle.fill")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(store.theme.accent.primaryColor)
+                            .lineLimit(1)
                     }
                     .buttonStyle(.plain)
                 }
 
-                if currentFolder.apps.isEmpty {
+                if isIOS27OrNewer {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "bolt.horizontal.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(store.theme.accent.primaryColor)
+                            .padding(.top, 1)
+                        Text(
+                            (syncedState?.items.isEmpty == false)
+                                ? "已读取桌面「零闪直达应用 / 快捷指令」\(syncedState?.items.count ?? 0) 项；下方标有「原生直达」的图标均通过 RunSystemShortcutIntent 零闪打开。"
+                                : "长按桌面「透明大文件夹」→「编辑小组件」→ 添加「零闪直达应用 / 快捷指令」，保存后会自动同步显示在此处并实现 100% 零闪直跳。"
+                        )
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(store.theme.accent.primaryColor.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(store.theme.accent.primaryColor.opacity(0.22), lineWidth: 0.7)
+                            )
+                    )
+                }
+
+                if !widgetOnlyItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("桌面小组件同步直达 (\(widgetOnlyItems.count))")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(store.theme.accent.primaryColor)
+
+                        ForEach(widgetOnlyItems) { item in
+                            let synthesized = KIWISystemShortcutNameMatcher.synthesizeAppItem(
+                                slotIndex: item.slotIndex,
+                                displayName: item.displayName,
+                                rawTitle: item.rawTitle,
+                                fallbackSymbolName: item.symbolName,
+                                fallbackTintHex: item.tintHex,
+                                presetLibrary: KIWIStore.presetAppLibrary
+                            )
+                            HStack(spacing: 8) {
+                                appThumbnail(app: synthesized)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(synthesized.name)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text("原生直达")
+                                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1.5)
+                                            .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.20)))
+                                            .foregroundStyle(store.theme.accent.primaryColor)
+                                    }
+                                    Text("由桌面小组件同步 · 点击直接零闪打开")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.white.opacity(0.54))
+                                        .lineLimit(1)
+                                }
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                                Button {
+                                    guard safeIdx < store.folders.count else { return }
+                                    var copy = synthesized
+                                    copy.id = UUID()
+                                    store.folders[safeIdx].apps.append(copy)
+                                    store.saveAndReloadWidgets()
+                                } label: {
+                                    Text("自定义图标")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                                        .foregroundStyle(.white.opacity(0.9))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.04))
+                    )
+                }
+
+                if currentFolder.apps.isEmpty && widgetOnlyItems.isEmpty {
                     VStack(spacing: 8) {
                         Text("当前文件夹暂无应用")
                             .font(.system(size: 13, weight: .semibold))
@@ -554,18 +742,20 @@ struct FolderBuilderView: View {
                         Button {
                             activeSubPanel = .add
                         } label: {
-                            Text("去「添加应用」秒扫本机或搜索图标 →")
+                            Text("去「添加应用」添加图标，或在桌面编辑小组件直选 →")
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(store.theme.accent.primaryColor)
+                                .multilineTextAlignment(.center)
                         }
                         .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-                } else {
+                } else if !currentFolder.apps.isEmpty {
                     ForEach(Array(currentFolder.apps.enumerated()), id: \.element.id) { idx, app in
                         let hasTarget = app.hasConfiguredLaunchTarget
-                        HStack(spacing: 10) {
+                        let isSystemShortcutBound = syncedAppIDs.contains(app.id)
+                        HStack(spacing: 8) {
                             appThumbnail(app: app)
 
                             VStack(alignment: .leading, spacing: 2) {
@@ -576,28 +766,51 @@ struct FolderBuilderView: View {
                                         .lineLimit(1)
                                     if idx >= currentFolder.gridLayout.maxItems {
                                         Text("超出\(currentFolder.gridLayout.shortLabel)")
-                                            .font(.system(size: 9, weight: .semibold))
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .foregroundStyle(.orange)
                                     }
-                                    if currentFolder.styleSettings.preferUniversalLinks,
-                                       app.resolvedUniversalLinkURL != nil {
-                                        Text("UL 免中转")
+                                    if isSystemShortcutBound {
+                                        Text("原生直达")
                                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1.5)
-                                            .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.18)))
+                                            .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.20)))
                                             .foregroundStyle(store.theme.accent.primaryColor)
-                                    } else if hasTarget {
-                                        Text("Scheme 直连")
-                                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1.5)
-                                            .background(Capsule().fill(Color.white.opacity(0.09)))
-                                            .foregroundStyle(.white.opacity(0.62))
+                                    } else if !isIOS27OrNewer {
+                                        if currentFolder.styleSettings.preferUniversalLinks,
+                                           app.resolvedUniversalLinkURL != nil {
+                                            Text("UL 免中转")
+                                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                                .fixedSize(horizontal: true, vertical: false)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.18)))
+                                                .foregroundStyle(store.theme.accent.primaryColor)
+                                        } else if hasTarget {
+                                            Text("Scheme 直连")
+                                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                                                .fixedSize(horizontal: true, vertical: false)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(Color.white.opacity(0.09)))
+                                                .foregroundStyle(.white.opacity(0.62))
+                                        }
                                     }
                                 }
-                                if let uURL = app.resolvedUniversalLinkURL,
-                                   currentFolder.styleSettings.preferUniversalLinks {
+
+                                if isIOS27OrNewer {
+                                    Text(
+                                        isSystemShortcutBound
+                                            ? "已绑定桌面 RunSystemShortcutIntent · 零闪直跳"
+                                            : "已在文件夹就绪 · 桌面编辑小组件可绑定原生直达"
+                                    )
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(isSystemShortcutBound ? store.theme.accent.primaryColor.opacity(0.85) : .white.opacity(0.46))
+                                    .lineLimit(1)
+                                } else if let uURL = app.resolvedUniversalLinkURL,
+                                          currentFolder.styleSettings.preferUniversalLinks {
                                     Text(uURL.absoluteString)
                                         .font(.system(size: 10, design: .monospaced))
                                         .foregroundStyle(store.theme.accent.primaryColor.opacity(0.75))
@@ -619,15 +832,15 @@ struct FolderBuilderView: View {
                                         .lineLimit(1)
                                 }
                             }
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                            Spacer(minLength: 4)
-
-                            if hasTarget {
+                            if !isIOS27OrNewer && hasTarget {
                                 Button {
                                     openURL(app.launchURL)
                                 } label: {
                                     Text("测试")
                                         .font(.system(size: 10.5, weight: .semibold))
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
                                         .background(Capsule().fill(Color.white.opacity(0.10)))
@@ -642,9 +855,9 @@ struct FolderBuilderView: View {
                                 draftApp = app
                                 showEditAppSheet = true
                             } label: {
-                                Image(systemName: hasTarget ? "slider.horizontal.3" : "wrench.and.screwdriver.fill")
+                                Image(systemName: (isIOS27OrNewer || hasTarget) ? "slider.horizontal.3" : "wrench.and.screwdriver.fill")
                                     .font(.system(size: 12.5))
-                                    .foregroundStyle(hasTarget ? .white.opacity(0.75) : .orange)
+                                    .foregroundStyle((isIOS27OrNewer || hasTarget) ? .white.opacity(0.75) : .orange)
                             }
                             .buttonStyle(.plain)
 
@@ -707,13 +920,18 @@ struct FolderBuilderView: View {
     // MARK: - Panel 2A: Search ANY App & Auto-Bind Native URL Scheme
 
     private func anyLocalAppSearchBody(safeIdx: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let isIOS27OrNewer: Bool = {
+            if #available(iOS 27.0, *) { return true }
+            return false
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("搜索任意应用（点阵风格自动绘制）", systemImage: "magnifyingglass")
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
-                    Text("170+ 原生协议")
+                    Text(isIOS27OrNewer ? "自动点阵图标" : "170+ 原生协议")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(store.theme.accent.primaryColor)
                 }
@@ -731,6 +949,7 @@ struct FolderBuilderView: View {
                     } label: {
                         Text(isSearchingStore ? "搜索中" : "搜索")
                             .font(.system(size: 12, weight: .semibold))
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9.5)
                             .background(RoundedRectangle(cornerRadius: 11).fill(Color.white))
@@ -771,22 +990,24 @@ struct FolderBuilderView: View {
                                         .font(.system(size: 12.5, weight: .semibold))
                                         .lineLimit(1)
                                     Text(
-                                        matchedUL != nil
-                                            ? "✓ UL 免唤醒直连 · \(matchedScheme.isEmpty ? "Universal Link" : matchedScheme)"
-                                            : (matchedScheme.isEmpty ? "添加后可配置 URL Scheme 或已有快捷指令" : "✓ Scheme 直连 \(matchedScheme)")
+                                        isIOS27OrNewer
+                                            ? "自动提取 11×11 点阵图标 · 桌面小组件可绑原生直达"
+                                            : (matchedUL != nil
+                                                ? "✓ UL 免唤醒直连 · \(matchedScheme.isEmpty ? "Universal Link" : matchedScheme)"
+                                                : (matchedScheme.isEmpty ? "添加后可配置 URL Scheme 或已有快捷指令" : "✓ Scheme 直连 \(matchedScheme)"))
                                     )
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle((matchedUL != nil || !matchedScheme.isEmpty) ? store.theme.accent.primaryColor : .white.opacity(0.48))
+                                        .font(.system(size: 10, design: isIOS27OrNewer ? .rounded : .monospaced))
+                                        .foregroundStyle((isIOS27OrNewer || matchedUL != nil || !matchedScheme.isEmpty) ? store.theme.accent.primaryColor : .white.opacity(0.48))
                                         .lineLimit(1)
                                 }
-
-                                Spacer(minLength: 6)
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
                                 Button {
                                     addSearchedCandidate(candidate, folderIndex: safeIdx)
                                 } label: {
                                     Text(addingTrackID == candidate.trackId ? "添加中" : "添加")
                                         .font(.system(size: 11, weight: .semibold))
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(Color.white.opacity(0.16)))
@@ -825,7 +1046,9 @@ struct FolderBuilderView: View {
             if folderIndex < store.folders.count {
                 store.folders[folderIndex].apps.append(built)
                 store.saveAndReloadWidgets()
-                if let uURL = built.resolvedUniversalLinkURL {
+                if #available(iOS 27.0, *) {
+                    searchFeedback = "✓ 已添加「\(built.name)」图标；长按桌面小组件「编辑小组件」绑定即可 100% 零闪直跳"
+                } else if let uURL = built.resolvedUniversalLinkURL {
                     searchFeedback = "✓ 已添加「\(built.name)」并自动匹配免唤醒 Universal Link (\(uURL.host ?? "https"))"
                 } else if !built.urlScheme.isEmpty {
                     searchFeedback = "✓ 已添加「\(built.name)」并自动绑定极速中转协议 \(built.urlScheme)"
@@ -1034,23 +1257,46 @@ struct FolderBuilderView: View {
                 .font(.system(size: 12))
                 .tint(store.theme.accent.primaryColor)
 
-                Toggle(isOn: Binding(
-                    get: { safeIdx < store.folders.count ? store.folders[safeIdx].styleSettings.preferUniversalLinks : true },
-                    set: { newVal in
-                        guard safeIdx < store.folders.count else { return }
-                        store.folders[safeIdx].styleSettings.preferUniversalLinks = newVal
-                        store.saveAndReloadWidgets()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("优先使用 Universal Links 免唤起直跳 (iOS 18.1+)")
+                if #available(iOS 27.0, *) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "bolt.horizontal.circle.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                        Text("支持原生 AASA 的应用（Apple 原生、YouTube/Spotify/ChatGPT/X/Telegram、飞书/钉钉/知乎等）零中转直达；小红书/抖音/支付宝/微信等无通用 UL 首页的应用自动走原生 Scheme 避免跳浏览器")
+                            .foregroundStyle(store.theme.accent.primaryColor)
+                            .padding(.top, 1)
+                        Text("桌面长按「透明大文件夹」→「编辑小组件」→ 在「零闪直达应用 / 快捷指令」中添加微信、小红书、抖音、支付宝等任意应用，即可通过系统原生 RunSystemShortcutIntent 零闪直跳并自动同步至本页。")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.52))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(store.theme.accent.primaryColor.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(store.theme.accent.primaryColor.opacity(0.22), lineWidth: 0.7)
+                            )
+                    )
+                } else {
+                    Toggle(isOn: Binding(
+                        get: { safeIdx < store.folders.count ? store.folders[safeIdx].styleSettings.preferUniversalLinks : true },
+                        set: { newVal in
+                            guard safeIdx < store.folders.count else { return }
+                            store.folders[safeIdx].styleSettings.preferUniversalLinks = newVal
+                            store.saveAndReloadWidgets()
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("优先使用 Universal Links 免唤起直跳 (iOS 18.1+)")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text("支持原生 AASA 的应用（Apple 原生、Instagram/YouTube/Spotify/ChatGPT/X、飞书/钉钉/知乎等）零中转直达；小红书/抖音/支付宝/微信等无通用 UL 首页的应用默认走纯黑极速中转")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.52))
+                        }
+                    }
+                    .tint(store.theme.accent.primaryColor)
                 }
-                .tint(store.theme.accent.primaryColor)
 
                 Divider().overlay(Color.white.opacity(0.10))
 
@@ -1210,87 +1456,93 @@ struct FolderBuilderView: View {
     private func appEditorSheet(safeIdx: Int) -> some View {
         NavigationStack {
             Form {
-                Section("本机应用跳转配置") {
-                    TextField("显示名称 (如: 米家 / 滴答清单)", text: $draftApp.name)
-                    TextField("直接 URL Scheme (如: mihome://，不支持 UL 时走极速中转)", text: $draftApp.urlScheme)
+                Section("应用名称") {
+                    TextField("显示名称 (如: 微信 / 小红书 / 米家)", text: $draftApp.name)
+                    if #available(iOS 27.0, *) {
+                        Text("桌面长按小组件 →「编辑小组件」→「零闪直达应用 / 快捷指令」选择同名应用即可自动绑定此图标并零闪打开。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        TextField("直接 URL Scheme (如: mihome://，不支持 UL 时走极速中转)", text: $draftApp.urlScheme)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField(
+                            "Universal Link (可选 https://...，iOS 18.1+ 免唤起直跳)",
+                            text: Binding(
+                                get: { draftApp.isUniversalLinkExplicitlyDisabled ? "" : draftApp.universalLink },
+                                set: { draftApp.universalLink = $0 }
+                            )
+                        )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField(
-                        "Universal Link (可选 https://...，iOS 18.1+ 免唤起直跳)",
-                        text: Binding(
-                            get: { draftApp.isUniversalLinkExplicitlyDisabled ? "" : draftApp.universalLink },
-                            set: { draftApp.universalLink = $0 }
-                        )
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
+                        .keyboardType(.URL)
 
-                    if let builtInUL = draftApp.builtInUniversalLinkString {
-                        if draftApp.isUniversalLinkExplicitlyDisabled {
-                            HStack {
-                                Text("已禁用内置 Universal Link，当前强制走极速 Scheme 中转")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("恢复内置") {
-                                    draftApp.universalLink = ""
-                                }
-                                .font(.system(size: 12, weight: .semibold))
-                            }
-                        } else if draftApp.universalLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("已自动命中内置 Universal Link (免唤起宿主)")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(store.theme.accent.primaryColor)
-                                    Text(builtInUL)
-                                        .font(.system(size: 10.5, design: .monospaced))
+                        if let builtInUL = draftApp.builtInUniversalLinkString {
+                            if draftApp.isUniversalLinkExplicitlyDisabled {
+                                HStack {
+                                    Text("已禁用内置 Universal Link，当前强制走极速 Scheme 中转")
+                                        .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                    Spacer()
+                                    Button("恢复内置") {
+                                        draftApp.universalLink = ""
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
                                 }
-                                Spacer()
-                                Button("改用极速中转") {
-                                    draftApp.universalLink = LauncherAppItem.disabledUniversalLinkSentinel
+                            } else if draftApp.universalLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("已自动命中内置 Universal Link (免唤起宿主)")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(store.theme.accent.primaryColor)
+                                        Text(builtInUL)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button("改用极速中转") {
+                                        draftApp.universalLink = LauncherAppItem.disabledUniversalLinkSentinel
+                                    }
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.orange)
                                 }
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.orange)
                             }
                         }
-                    }
 
-                    if let resolvedUL = draftApp.resolvedUniversalLinkURL {
-                        #if canImport(UIKit)
-                        Button {
-                            universalLinkVerifyMessage = "正在通过系统 AASA 验证..."
-                            UIApplication.shared.open(resolvedUL, options: [.universalLinksOnly: true]) { ok in
-                                Task { @MainActor in
-                                    universalLinkVerifyMessage = ok
-                                        ? "✓ 本机 AASA 已命中，桌面点击可免唤醒宿主直达！"
-                                        : "未命中本机 AASA（可能未安装或路径变更），建议点上方「改用极速中转」避免跳浏览器"
+                        if let resolvedUL = draftApp.resolvedUniversalLinkURL {
+                            #if canImport(UIKit)
+                            Button {
+                                universalLinkVerifyMessage = "正在通过系统 AASA 验证..."
+                                UIApplication.shared.open(resolvedUL, options: [.universalLinksOnly: true]) { ok in
+                                    Task { @MainActor in
+                                        universalLinkVerifyMessage = ok
+                                            ? "✓ 本机 AASA 已命中，桌面点击可免唤醒宿主直达！"
+                                            : "未命中本机 AASA（可能未安装或路径变更），建议点上方「改用极速中转」避免跳浏览器"
+                                    }
                                 }
+                            } label: {
+                                Label("本机验证免唤醒直达 (Universal Link Only)", systemImage: "bolt.shield.fill")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            #endif
+                        }
+
+                        if !universalLinkVerifyMessage.isEmpty {
+                            Text(universalLinkVerifyMessage)
+                                .font(.system(size: 11))
+                                .foregroundStyle(universalLinkVerifyMessage.hasPrefix("✓") ? .green : .orange)
+                        }
+
+                        TextField("已创建的快捷指令名 (仅在手机「快捷指令」已建同名指令时填写)", text: $draftApp.shortcutName)
+                        Button {
+                            if let url = URL(string: "shortcuts://create-shortcut") {
+                                openURL(url)
                             }
                         } label: {
-                            Label("本机验证免唤醒直达 (Universal Link Only)", systemImage: "bolt.shield.fill")
-                                .font(.system(size: 12.5, weight: .semibold))
+                            Label("前往系统「快捷指令」创建打开 App 指令", systemImage: "square.stack.3d.up.fill")
+                                .font(.system(size: 13))
                         }
-                        #endif
-                    }
-
-                    if !universalLinkVerifyMessage.isEmpty {
-                        Text(universalLinkVerifyMessage)
-                            .font(.system(size: 11))
-                            .foregroundStyle(universalLinkVerifyMessage.hasPrefix("✓") ? .green : .orange)
-                    }
-
-                    TextField("已创建的快捷指令名 (仅在手机「快捷指令」已建同名指令时填写)", text: $draftApp.shortcutName)
-                    Button {
-                        if let url = URL(string: "shortcuts://create-shortcut") {
-                            openURL(url)
-                        }
-                    } label: {
-                        Label("前往系统「快捷指令」创建打开 App 指令", systemImage: "square.stack.3d.up.fill")
-                            .font(.system(size: 13))
                     }
                 }
 

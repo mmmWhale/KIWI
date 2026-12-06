@@ -1371,6 +1371,380 @@ public struct LauncherFolder: Codable, Identifiable, Equatable, Hashable, Sendab
         custom.glassOpacityLevel = styleSettings.backgroundOpacity
         return custom
     }
+
+    /// Merges `RunSystemShortcutIntent` apps synced from the Home Screen widget's "Edit Widget" sheet
+    /// into this folder using the exact same smart-hybrid / shortcuts-only rules as `KIWILargeFolderWidget`,
+    /// returning the display folder, the set of app IDs backed by `RunSystemShortcutIntent`, and any
+    /// widget-only synced items that aren't yet stored in `self.apps`.
+    public func applyingSyncedShortcuts(
+        _ syncedState: SyncedFolderShortcutState?,
+        presetLibrary: [LauncherAppItem]
+    ) -> (folder: LauncherFolder, syncedAppIDs: Set<UUID>, widgetOnlyItems: [SyncedSystemShortcutItem]) {
+        guard let syncedState, !syncedState.items.isEmpty else {
+            return (self, [], [])
+        }
+
+        if syncedState.modeRawValue == "shortcutsOnly" {
+            var builtApps: [LauncherAppItem] = []
+            var syncedIDs: Set<UUID> = []
+            var usedIndices: Set<Int> = []
+            var widgetOnly: [SyncedSystemShortcutItem] = []
+
+            for item in syncedState.items {
+                let candidates = KIWISystemShortcutNameMatcher.candidateNames(fromRawTitle: item.rawTitle, fallbackDisplayName: item.displayName)
+                if let matchIdx = self.apps.indices.first(where: {
+                    !usedIndices.contains($0) && KIWISystemShortcutNameMatcher.matchesApp(self.apps[$0], candidates: candidates)
+                }) {
+                    usedIndices.insert(matchIdx)
+                    var matched = self.apps[matchIdx]
+                    matched.id = KIWISystemShortcutNameMatcher.deterministicUUID(slotIndex: item.slotIndex, label: "\(matched.id.uuidString).\(item.slotIndex)")
+                    builtApps.append(matched)
+                    syncedIDs.insert(matched.id)
+                } else {
+                    let synthesized = KIWISystemShortcutNameMatcher.synthesizeAppItem(
+                        slotIndex: item.slotIndex,
+                        displayName: item.displayName,
+                        rawTitle: item.rawTitle,
+                        fallbackSymbolName: item.symbolName,
+                        fallbackTintHex: item.tintHex,
+                        presetLibrary: presetLibrary
+                    )
+                    builtApps.append(synthesized)
+                    syncedIDs.insert(synthesized.id)
+                    widgetOnly.append(item)
+                }
+            }
+
+            var updated = self
+            updated.apps = builtApps
+            return (updated, syncedIDs, widgetOnly)
+        } else {
+            var workingApps = self.apps
+            var syncedIDs: Set<UUID> = []
+            var boundIndices: Set<Int> = []
+            var unmatched: [SyncedSystemShortcutItem] = []
+
+            for item in syncedState.items {
+                let candidates = KIWISystemShortcutNameMatcher.candidateNames(fromRawTitle: item.rawTitle, fallbackDisplayName: item.displayName)
+                if let matchIdx = workingApps.indices.first(where: {
+                    !boundIndices.contains($0) && KIWISystemShortcutNameMatcher.matchesApp(workingApps[$0], candidates: candidates)
+                }) {
+                    boundIndices.insert(matchIdx)
+                    syncedIDs.insert(workingApps[matchIdx].id)
+                } else {
+                    unmatched.append(item)
+                }
+            }
+
+            if !unmatched.isEmpty {
+                let maxVisible = max(1, self.gridLayout.maxItems)
+                for item in unmatched {
+                    let synthesized = KIWISystemShortcutNameMatcher.synthesizeAppItem(
+                        slotIndex: item.slotIndex,
+                        displayName: item.displayName,
+                        rawTitle: item.rawTitle,
+                        fallbackSymbolName: item.symbolName,
+                        fallbackTintHex: item.tintHex,
+                        presetLibrary: presetLibrary
+                    )
+                    syncedIDs.insert(synthesized.id)
+
+                    if workingApps.count < maxVisible {
+                        boundIndices.insert(workingApps.count)
+                        workingApps.append(synthesized)
+                    } else {
+                        let visibleRange = 0..<min(workingApps.count, maxVisible)
+                        let preferredReplaceIdx = visibleRange.first(where: { idx in
+                            !boundIndices.contains(idx) && workingApps[idx].resolvedUniversalLinkURL == nil
+                        }) ?? visibleRange.first(where: { idx in
+                            !boundIndices.contains(idx)
+                        })
+
+                        if let replaceIdx = preferredReplaceIdx {
+                            workingApps[replaceIdx] = synthesized
+                            boundIndices.insert(replaceIdx)
+                        } else {
+                            workingApps.append(synthesized)
+                        }
+                    }
+                }
+            }
+
+            var updated = self
+            updated.apps = workingApps
+            return (updated, syncedIDs, unmatched)
+        }
+    }
+}
+
+// MARK: - 6B. Cross-Process Synced iOS 27 `RunSystemShortcutIntent` Models & Shared Bilingual Matcher
+
+public struct SyncedSystemShortcutItem: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var displayName: String
+    public var rawTitle: String
+    public var symbolName: String
+    public var tintHex: String
+    public var slotIndex: Int
+
+    public init(
+        id: String,
+        displayName: String,
+        rawTitle: String,
+        symbolName: String = "bolt.horizontal.circle.fill",
+        tintHex: String = "#5CE1F5",
+        slotIndex: Int
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.rawTitle = rawTitle
+        self.symbolName = symbolName
+        self.tintHex = tintHex
+        self.slotIndex = slotIndex
+    }
+}
+
+public struct SyncedFolderShortcutState: Codable, Equatable, Hashable, Sendable {
+    public var folderID: String
+    public var modeRawValue: String
+    public var items: [SyncedSystemShortcutItem]
+    public var updatedAt: Date
+
+    public init(
+        folderID: String,
+        modeRawValue: String,
+        items: [SyncedSystemShortcutItem],
+        updatedAt: Date = Date()
+    ) {
+        self.folderID = folderID
+        self.modeRawValue = modeRawValue
+        self.items = items
+        self.updatedAt = updatedAt
+    }
+}
+
+public enum KIWISystemShortcutNameMatcher {
+    private static let bilingualAliasGroups: [[String]] = [
+        ["微信", "wechat"],
+        ["企业微信", "wecom", "wxwork"],
+        ["支付宝", "alipay"],
+        ["小红书", "rednote", "xiaohongshu"],
+        ["抖音", "douyin"],
+        ["哔哩哔哩", "b站", "bilibili"],
+        ["淘宝", "taobao"],
+        ["闲鱼", "goofish"],
+        ["京东", "jd", "jdmobile"],
+        ["拼多多", "pinduoduo", "pdd"],
+        ["美团", "meituan"],
+        ["饿了么", "eleme"],
+        ["大众点评", "点评", "dianping"],
+        ["招商银行", "招行", "cmb"],
+        ["云闪付", "unionpay"],
+        ["米家", "mi home", "mihome"],
+        ["qq", "腾讯qq"],
+        ["微博", "weibo"],
+        ["知乎", "zhihu"],
+        ["飞书", "lark", "feishu"],
+        ["钉钉", "dingtalk"],
+        ["腾讯会议", "voov meeting", "wemeet"],
+        ["滴答清单", "ticktick"],
+        ["wps office", "wps"],
+        ["qq邮箱", "qq mail", "qqmail"],
+        ["百度网盘", "baidu netdisk"],
+        ["阿里云盘", "aliyun drive", "adrive"],
+        ["夸克", "quark"],
+        ["高德地图", "高德", "amap"],
+        ["百度地图", "baidu maps"],
+        ["滴滴出行", "滴滴", "didi"],
+        ["铁路12306", "12306"],
+        ["携程旅行", "携程", "ctrip", "trip.com"],
+        ["网易云音乐", "网易云", "cloudmusic", "netease music"],
+        ["qq音乐", "qq music", "qqmusic"],
+        ["酷狗音乐", "酷狗", "kugou"],
+        ["汽水音乐", "汽水", "soda music"],
+        ["小宇宙", "xiaoyuzhou"],
+        ["喜马拉雅", "ximalaya"],
+        ["芒果 tv", "芒果tv", "mango tv"],
+        ["腾讯视频", "tencent video"],
+        ["爱奇艺", "iqiyi"],
+        ["优酷", "youku"],
+        ["快手", "kwai", "kuaishou"],
+        ["剪映", "capcut"],
+        ["豆瓣", "douban"],
+        ["得物", "poizon", "dewu"],
+        ["瑞幸咖啡", "瑞幸", "luckin coffee", "luckin"],
+        ["instagram", "ins"],
+        ["x", "twitter"],
+        ["apple 地图", "地图", "maps", "apple maps"],
+        ["系统设置", "设置", "settings"],
+        ["相机", "camera"],
+        ["照片", "相册", "photos"],
+        ["快捷指令", "shortcuts"],
+        ["备忘录", "notes"],
+        ["日历", "calendar"],
+        ["提醒事项", "reminders"],
+        ["天气", "weather"],
+        ["时钟", "clock"],
+        ["电话", "phone"],
+        ["信息", "短信", "messages"],
+        ["邮件", "mail"],
+        ["文件", "files"],
+        ["播客", "podcasts"],
+        ["图书", "books", "apple books"],
+        ["健康", "health"],
+        ["钱包", "wallet"],
+        ["计算器", "calculator"],
+        ["翻译", "translate"],
+        ["无边记", "freeform"],
+        ["语音备忘录", "voice memos"],
+        ["查找", "find my", "findmy"],
+        ["家庭", "home"]
+    ]
+
+    private static let aliasLookup: [String: Set<String>] = {
+        var map: [String: Set<String>] = [:]
+        for group in bilingualAliasGroups {
+            let normalizedGroup = Set(group.map { normalizeToken($0) })
+            for key in normalizedGroup {
+                map[key, default: normalizedGroup].formUnion(normalizedGroup)
+            }
+        }
+        return map
+    }()
+
+    public static func normalizeToken(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "　", with: " ")
+    }
+
+    public static func canonicalTokens(for raw: String) -> Set<String> {
+        let norm = normalizeToken(raw)
+        guard !norm.isEmpty else { return [] }
+        let compact = norm.replacingOccurrences(of: " ", with: "")
+        var tokens: Set<String> = [norm, compact]
+        if let mapped = aliasLookup[norm] {
+            tokens.formUnion(mapped)
+        }
+        if let mappedCompact = aliasLookup[compact] {
+            tokens.formUnion(mappedCompact)
+        }
+        return tokens
+    }
+
+    public static func extractLabels(rawTitle: String, rawSubtitle: String = "") -> (cleaned: String, strippedCN: String?) {
+        let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSubtitle = rawSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let genericTitles: Set<String> = ["", "打开 app", "打开应用", "open app", "open", "运行快捷指令", "run shortcut"]
+        var base = trimmedTitle
+        if genericTitles.contains(normalizeToken(trimmedTitle)), !trimmedSubtitle.isEmpty {
+            base = trimmedSubtitle
+        }
+
+        let quotedPrefixes = [
+            "打开“", "打开「", "打开\"", "打开'", "打开 “", "打开 「", "打开 \"", "打开 '",
+            "Open “", "Open \"", "Open '", "open “", "open \"", "open '"
+        ]
+        let trailingQuotes: [Character] = ["”", "」", "\"", "'"]
+        for prefix in quotedPrefixes where base.hasPrefix(prefix) {
+            var trimmed = String(base.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let last = trimmed.last, trailingQuotes.contains(last) {
+                trimmed.removeLast()
+            }
+            let finalTrimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !finalTrimmed.isEmpty {
+                return (finalTrimmed, nil)
+            }
+        }
+
+        for spacePrefix in ["打开 ", "Open ", "open "] where base.hasPrefix(spacePrefix) {
+            let trimmed = String(base.dropFirst(spacePrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return (trimmed, nil)
+            }
+        }
+
+        let finalBase = base.isEmpty ? "快捷直达" : base
+        if finalBase.hasPrefix("打开"), finalBase.count > 2 {
+            let stripped = String(finalBase.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stripped.isEmpty {
+                return (finalBase, stripped)
+            }
+        }
+        return (finalBase, nil)
+    }
+
+    public static func candidateNames(fromRawTitle rawTitle: String, fallbackDisplayName: String) -> [String] {
+        let (cleaned, strippedCN) = extractLabels(rawTitle: rawTitle)
+        var list = [fallbackDisplayName, cleaned]
+        if let strippedCN { list.append(strippedCN) }
+        return list
+    }
+
+    public static func matchesApp(_ app: LauncherAppItem, candidates: [String]) -> Bool {
+        let appTokens = canonicalTokens(for: app.name)
+        guard !appTokens.isEmpty else { return false }
+        for candidate in candidates {
+            let candidateTokens = canonicalTokens(for: candidate)
+            if !appTokens.isDisjoint(with: candidateTokens) {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func deterministicUUID(slotIndex: Int, label: String) -> UUID {
+        let seed = "kiwi.sysshortcut.v1.\(slotIndex).\(normalizeToken(label))"
+        var h1: UInt64 = 0xcbf29ce484222325
+        var h2: UInt64 = 0x84222325cbf29ce4
+        for byte in seed.utf8 {
+            h1 ^= UInt64(byte)
+            h1 &*= 0x100000001b3
+            h2 ^= UInt64(byte ^ 0x5A)
+            h2 &*= 0x100000001b3
+        }
+        var bytes: uuid_t = (
+            UInt8((h1 >> 56) & 0xFF), UInt8((h1 >> 48) & 0xFF),
+            UInt8((h1 >> 40) & 0xFF), UInt8((h1 >> 32) & 0xFF),
+            UInt8((h1 >> 24) & 0xFF), UInt8((h1 >> 16) & 0xFF),
+            UInt8(((h1 >> 8) & 0x0F) | 0x50), UInt8(h1 & 0xFF),
+            UInt8(((h2 >> 56) & 0x3F) | 0x80), UInt8((h2 >> 48) & 0xFF),
+            UInt8((h2 >> 40) & 0xFF), UInt8((h2 >> 32) & 0xFF),
+            UInt8((h2 >> 24) & 0xFF), UInt8((h2 >> 16) & 0xFF),
+            UInt8((h2 >> 8) & 0xFF), UInt8(h2 & 0xFF)
+        )
+        return withUnsafePointer(to: &bytes) { ptr in
+            UUID(uuid: ptr.pointee)
+        }
+    }
+
+    public static func synthesizeAppItem(
+        slotIndex: Int,
+        displayName: String,
+        rawTitle: String,
+        fallbackSymbolName: String = "bolt.horizontal.circle.fill",
+        fallbackTintHex: String = "#5CE1F5",
+        presetLibrary: [LauncherAppItem]
+    ) -> LauncherAppItem {
+        let candidates = candidateNames(fromRawTitle: rawTitle, fallbackDisplayName: displayName)
+        if let preset = presetLibrary.first(where: { matchesApp($0, candidates: candidates) }) {
+            var copy = preset
+            copy.id = deterministicUUID(slotIndex: slotIndex, label: preset.name)
+            return copy
+        }
+        return LauncherAppItem(
+            id: deterministicUUID(slotIndex: slotIndex, label: displayName),
+            name: displayName,
+            urlScheme: "",
+            bundleIdentifier: "",
+            shortcutName: "",
+            universalLink: LauncherAppItem.disabledUniversalLinkSentinel,
+            symbolName: fallbackSymbolName,
+            tintHex: fallbackTintHex,
+            category: "快捷直达"
+        )
+    }
 }
 
 // MARK: - 7. 9-Hour Work Countdown Timer & Custom Dot-Matrix Text Banner Models

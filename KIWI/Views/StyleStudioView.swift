@@ -146,6 +146,7 @@ struct StyleStudioView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
+            .frame(width: contentWidth > 0 ? contentWidth : nil, alignment: .topLeading)
             .background(
                 Color.clear
                     .contentShape(Rectangle())
@@ -668,69 +669,83 @@ struct StyleStudioView: View {
 
                 Divider().overlay(Color.white.opacity(0.10))
 
-                // Optional Apple Shortcuts bridge for 100% reliable Clock launch on iOS 18+
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("系统时钟跳转桥接（快捷指令名称，可选）")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.86))
-
-                    TextField(
-                        "例如：打开时钟（在快捷指令中新建「打开 App → 时钟」）",
-                        text: Binding(
-                            get: { store.theme.clockShortcutName },
-                            set: { newVal in
-                                store.theme.clockShortcutName = newVal
-                                store.saveAndReloadWidgets()
-                            }
-                        )
-                    )
-                    .font(.system(size: 12))
-                    .submitLabel(.done)
-                    .onSubmit { KIWIKeyboard.dismiss() }
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
-
-                    HStack(spacing: 8) {
-                        Button {
-                            KIWIKeyboard.dismiss()
-                            store.theme.clockShortcutName = "打开时钟"
-                            store.saveAndReloadWidgets()
-                            clockJumpStatus = "已绑定快捷指令「打开时钟」，点击时间将优先通过快捷指令打开系统时钟。"
-                        } label: {
-                            Text("填入「打开时钟」")
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(Color.white.opacity(0.10)))
-                                .foregroundStyle(.white)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            KIWIKeyboard.dismiss()
-                            if let url = URL(string: "shortcuts://create-shortcut") {
-                                openURL(url)
-                            }
-                        } label: {
-                            Label("去快捷指令创建", systemImage: "square.stack.3d.up.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(store.theme.resolvedAccentColor.opacity(0.16)))
-                                .foregroundStyle(store.theme.resolvedAccentColor)
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer()
+                if #available(iOS 27.0, *) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "bolt.horizontal.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(store.theme.resolvedAccentColor)
+                            .padding(.top, 1)
+                        Text("桌面时钟、天气、日历、待办与磁带等小组件均默认对应系统/目标应用；长按桌面小组件 →「编辑小组件」→「点击直达应用」可修改为任意应用实现原生零闪直跳。")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    // Optional Apple Shortcuts bridge for 100% reliable Clock launch on pre-iOS 27
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("系统时钟跳转桥接（快捷指令名称，可选）")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.86))
 
-                    Text(
-                        clockJumpStatus.isEmpty
-                            ? "点击桌面或 App 内时间组件时会自动尝试唤起系统「时钟」；若当前 iOS 版本拦截了私有协议，在「快捷指令」建一个「打开 App → 时钟」并填入同名即可 100% 稳定直达。"
-                            : clockJumpStatus
-                    )
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(clockJumpStatus.isEmpty ? .white.opacity(0.48) : store.theme.resolvedAccentColor)
+                        TextField(
+                            "例如：打开时钟（在快捷指令中新建「打开 App → 时钟」）",
+                            text: Binding(
+                                get: { store.theme.clockShortcutName },
+                                set: { newVal in
+                                    store.theme.clockShortcutName = newVal
+                                    store.saveAndReloadWidgets()
+                                }
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .submitLabel(.done)
+                        .onSubmit { KIWIKeyboard.dismiss() }
+                        .padding(9)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+
+                        HStack(spacing: 8) {
+                            Button {
+                                KIWIKeyboard.dismiss()
+                                store.theme.clockShortcutName = "打开时钟"
+                                store.saveAndReloadWidgets()
+                                clockJumpStatus = "已绑定快捷指令「打开时钟」，点击时间将优先通过快捷指令打开系统时钟。"
+                            } label: {
+                                Text("填入「打开时钟」")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                KIWIKeyboard.dismiss()
+                                if let url = URL(string: "shortcuts://create-shortcut") {
+                                    openURL(url)
+                                }
+                            } label: {
+                                Label("去快捷指令创建", systemImage: "square.stack.3d.up.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(store.theme.resolvedAccentColor.opacity(0.16)))
+                                    .foregroundStyle(store.theme.resolvedAccentColor)
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer()
+                        }
+
+                        Text(
+                            clockJumpStatus.isEmpty
+                                ? "点击桌面或 App 内时间组件时会自动尝试唤起系统「时钟」；若当前 iOS 版本拦截了私有协议，在「快捷指令」建一个「打开 App → 时钟」并填入同名即可 100% 稳定直达。"
+                                : clockJumpStatus
+                        )
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(clockJumpStatus.isEmpty ? .white.opacity(0.48) : store.theme.resolvedAccentColor)
+                    }
                 }
             }
         }

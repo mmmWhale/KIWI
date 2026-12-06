@@ -2702,6 +2702,7 @@ public struct LargeFolderContentView: View {
     public var fitContainer: Bool
     public var ignoreFolderStyleOverride: Bool
     public var forceGlyphTint: Bool
+    private var systemShortcutLookup: (@Sendable (UUID) -> (any Sendable)?)?
 
     public init(
         folder: LauncherFolder,
@@ -2717,7 +2718,35 @@ public struct LargeFolderContentView: View {
         self.fitContainer = fitContainer
         self.ignoreFolderStyleOverride = ignoreFolderStyleOverride
         self.forceGlyphTint = forceGlyphTint
+        self.systemShortcutLookup = nil
     }
+
+    #if KIWI_WIDGET_EXTENSION
+    @available(iOS 27.0, *)
+    public init(
+        folder: LauncherFolder,
+        theme: KIWIThemeConfiguration,
+        size: KIWICardSize,
+        fitContainer: Bool = false,
+        ignoreFolderStyleOverride: Bool = false,
+        forceGlyphTint: Bool = false,
+        systemShortcutsByAppID: [UUID: SystemShortcut]
+    ) {
+        self.folder = folder
+        self.globalTheme = theme
+        self.size = size
+        self.fitContainer = fitContainer
+        self.ignoreFolderStyleOverride = ignoreFolderStyleOverride
+        self.forceGlyphTint = forceGlyphTint
+        if systemShortcutsByAppID.isEmpty {
+            self.systemShortcutLookup = nil
+        } else {
+            self.systemShortcutLookup = { id in
+                systemShortcutsByAppID[id]
+            }
+        }
+    }
+    #endif
 
     private var effectiveTheme: KIWIThemeConfiguration {
         ignoreFolderStyleOverride ? globalTheme : folder.resolvedTheme(fallback: globalTheme)
@@ -2811,6 +2840,7 @@ public struct LargeFolderContentView: View {
                                                 appGlassSquircle(app: app, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
                                                 if showLabels {
                                                     folderAppLabel(app.name, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
+                                                        .frame(maxWidth: max(20, maxBoxByW))
                                                 }
                                             }
                                             .frame(maxWidth: .infinity)
@@ -2856,7 +2886,7 @@ public struct LargeFolderContentView: View {
         }
     }
 
-    // MARK: - Unified Folder App Launch Trigger (100% Reliable Native Scheme Relay + Small Widget Per-Icon Intent)
+    // MARK: - Unified Folder App Launch Trigger (iOS 27 Native SystemShortcut + UL Direct + Pure-Black Relay)
 
     @ViewBuilder
     private func folderAppLaunchTrigger<Label: View>(
@@ -2864,22 +2894,33 @@ public struct LargeFolderContentView: View {
         @ViewBuilder label: () -> Label
     ) -> some View {
         #if KIWI_WIDGET_EXTENSION
-        if folder.styleSettings.preferUniversalLinks,
-           let universalURL = app.resolvedUniversalLinkURL {
+        if #available(iOS 27.0, *),
+           let rawShortcut = systemShortcutLookup?(app.id),
+           let shortcut = rawShortcut as? SystemShortcut {
+            // Priority 1: iOS 27 Native `RunSystemShortcutIntent` (`SystemIntent`) — SpringBoard opens ANY app
+            // (including WeChat/Alipay/Xiaohongshu/Douyin) or Shortcut directly with 0% host wakeup and 0% flash!
+            Button(intent: RunSystemShortcutIntent(shortcut: shortcut)) {
+                label()
+            }
+            .buttonStyle(.plain)
+        } else if folder.styleSettings.preferUniversalLinks,
+                  let universalURL = app.resolvedUniversalLinkURL {
+            // Priority 2: Universal Link apps via dual-target `KIWILaunchUniversalLinkIntent` (`OpensIntent`).
             // NOTE: Never pass `OpenURLIntent(externalURL)` directly to `Button(intent:)` — WidgetKit drops
-            // external domains not owned by the host app! Must return via `OpensIntent` in `KIWILaunchUniversalLinkIntent`.
+            // external domains not owned by the host app!
             Button(intent: KIWILaunchUniversalLinkIntent(urlString: universalURL.absoluteString)) {
                 label()
             }
             .buttonStyle(.plain)
         } else if size == .small {
-            // WidgetKit ignores multi-target `Link` on `.systemSmall`; `Button(intent:)` gives every
-            // 1×2 / 2×2 Small Folder icon an independent hit target with immediate foreground relay!
+            // Priority 3A: WidgetKit ignores multi-target `Link` on `.systemSmall`; `Button(intent:)` gives every
+            // 1×2 / 2×2 Small Folder icon an independent hit target with immediate foreground `#000000` relay!
             Button(intent: KIWILaunchAppRelayIntent(relayURLString: app.widgetRelayLaunchURL.absoluteString)) {
                 label()
             }
             .buttonStyle(.plain)
         } else {
+            // Priority 3B: Medium / Large / ExtraLarge `#000000` instant URL-scheme relay fallback.
             Link(destination: app.widgetRelayLaunchURL) {
                 label()
             }

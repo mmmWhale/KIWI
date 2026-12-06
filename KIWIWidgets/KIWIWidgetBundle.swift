@@ -163,6 +163,19 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
         var nextReloadSeconds: TimeInterval = 15 * 60
         var perWidgetOverrideAccount: AIQuotaAccount? = nil
 
+        // Sync Home Screen iOS 27 `RunSystemShortcutIntent` folder items back to the shared App Group
+        // so KIWI's in-app `FolderBuilderView` & `WidgetGalleryView` automatically read and display them!
+        if #available(iOS 27.0, *), !context.isPreview, configuration is KIWIFolderWidgetIntent {
+            let syncEntry = KIWITimelineEntry(date: now, snapshot: snap, configuration: resolvedConfig)
+            let targetFolder = syncEntry.resolvedFolder
+            let syncedItems = KIWISystemShortcutFolderResolver.syncedItems(from: resolvedConfig.systemShortcuts)
+            KIWIStore.saveSyncedFolderShortcuts(
+                folderID: targetFolder.id.uuidString,
+                modeRawValue: resolvedConfig.systemShortcutMode.rawValue,
+                items: syncedItems
+            )
+        }
+
         // On-demand cross-widget CPU/RAM & Battery piggyback refresh:
         // Only run Mach two-point sampling + disk write + targeted reload when the user actually has
         // `KIWISystemWidget` or `KIWIBatteryWidget` installed, avoiding wasted wakeups otherwise.
@@ -449,6 +462,42 @@ private func mapFamilyToSize(_ family: WidgetFamily) -> KIWICardSize {
     }
 }
 
+private extension View {
+    /// Unified iOS 27 `RunSystemShortcutIntent` widget launch trigger:
+    /// - When the user binds/modifies a `SystemShortcut` in "Edit Widget", runs `RunSystemShortcutIntent` natively
+    ///   with zero host-app wakeup and zero flash (layering behind interactive controls when `hasInnerButtons == true`).
+    /// - Otherwise falls back seamlessly to each widget's pre-configured default target app (`fallbackURL`).
+    @ViewBuilder
+    func kiwiWidgetLaunchTrigger(
+        entry: KIWITimelineEntry,
+        fallbackURL: URL?,
+        hasInnerButtons: Bool = false
+    ) -> some View {
+        if #available(iOS 27.0, *), let launchShortcut = entry.configuration.launchShortcut {
+            if hasInnerButtons {
+                ZStack {
+                    Button(intent: RunSystemShortcutIntent(shortcut: launchShortcut)) {
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    self
+                }
+                .widgetURL(nil)
+            } else {
+                Button(intent: RunSystemShortcutIntent(shortcut: launchShortcut)) {
+                    self
+                }
+                .buttonStyle(.plain)
+                .widgetURL(nil)
+            }
+        } else {
+            self.widgetURL(fallbackURL)
+        }
+    }
+}
+
 // MARK: - Reusable Single-Platform Widget Entry View (Home Screen + Full Lock Screen Families)
 
 struct StandalonePlatformWidgetEntryView: View {
@@ -520,6 +569,7 @@ struct StandalonePlatformWidgetEntryView: View {
 
 // MARK: - 1A. Dedicated Antigravity Standalone Widget
 
+@available(iOS 27.0, *)
 struct KIWIAntigravityWidget: Widget {
     let kind: String = "KIWIAntigravityWidget"
 
@@ -530,17 +580,18 @@ struct KIWIAntigravityWidget: Widget {
             provider: KIWITimelineProvider<KIWISinglePlatformQuotaIntent>(scope: .quota, fixedPlatform: .antigravity)
         ) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .antigravity)
-                .widgetURL(URL(string: "kiwi://open?tab=quota"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=quota"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Antigravity 独立控件")
-        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持桌面与锁屏。")
+        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
 // MARK: - 1B. Dedicated Codex Standalone Widget
 
+@available(iOS 27.0, *)
 struct KIWICodexWidget: Widget {
     let kind: String = "KIWICodexWidget"
 
@@ -551,17 +602,18 @@ struct KIWICodexWidget: Widget {
             provider: KIWITimelineProvider<KIWISinglePlatformQuotaIntent>(scope: .quota, fixedPlatform: .codex)
         ) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .codex)
-                .widgetURL(URL(string: "kiwi://open?tab=quota"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=quota"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Codex 独立控件")
-        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持桌面与锁屏。")
+        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
 // MARK: - 1C. Dedicated Claude Code Standalone Widget
 
+@available(iOS 27.0, *)
 struct KIWIClaudeWidget: Widget {
     let kind: String = "KIWIClaudeWidget"
 
@@ -572,11 +624,11 @@ struct KIWIClaudeWidget: Widget {
             provider: KIWITimelineProvider<KIWISinglePlatformQuotaIntent>(scope: .quota, fixedPlatform: .claudeCode)
         ) { entry in
             StandalonePlatformWidgetEntryView(entry: entry, fixedPlatform: .claudeCode)
-                .widgetURL(URL(string: "kiwi://open?tab=quota"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=quota"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Claude Code 独立控件")
-        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持桌面与锁屏。")
+        .description("支持添加多个组件分别选择不同账号序号或配置独立 Gist，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -598,6 +650,7 @@ struct KIWIMultiPlatformWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIMultiPlatformWidget: Widget {
     let kind: String = "KIWIMultiPlatformWidget"
 
@@ -608,11 +661,11 @@ struct KIWIMultiPlatformWidget: Widget {
             provider: KIWITimelineProvider<KIWIMultiPlatformQuotaIntent>(scope: .quota)
         ) { entry in
             KIWIMultiPlatformWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=quota"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=quota"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("多平台同屏聚合控件")
-        .description("在同一个小组件内同时显示多个 AI 平台或同平台多账号（中号 2 项、大号 3-4 项）。")
+        .description("在同一个小组件内同时显示多个 AI 平台或同平台多账号，支持自定义点击直达应用。")
         .supportedFamilies([.systemMedium, .systemLarge, .systemExtraLarge])
     }
 }
@@ -653,6 +706,7 @@ struct KIWIQuotaWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIQuotaWidget: Widget {
     let kind: String = "KIWIQuotaWidget"
 
@@ -663,11 +717,11 @@ struct KIWIQuotaWidget: Widget {
             provider: KIWITimelineProvider<KIWIFlexQuotaWidgetIntent>(scope: .quota)
         ) { entry in
             KIWIQuotaWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=quota"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=quota"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("AI 额度灵活控件（单/多平台）")
-        .description("支持多平台同屏或指定任一平台账号序号与独立 Gist，兼容桌面与锁屏。")
+        .description("支持多平台同屏或指定任一平台账号序号与独立 Gist，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -727,6 +781,7 @@ struct KIWIClockWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIClockWidget: Widget {
     let kind: String = "KIWIClockWidget"
 
@@ -737,11 +792,11 @@ struct KIWIClockWidget: Widget {
             provider: KIWITimelineProvider<KIWIClockWidgetIntent>(scope: .clock)
         ) { entry in
             KIWIClockWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=clock"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=clock"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵时钟组件")
-        .description("辉光 5×7 点阵实时时间（可开关秒数）、日期星期与今日进度，点击直达系统时钟。")
+        .description("辉光 5×7 点阵实时时间（可开关秒数）、日期星期与今日进度，默认直达系统时钟且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -788,6 +843,7 @@ struct KIWIPureTimeWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIPureTimeWidget: Widget {
     let kind: String = "KIWIPureTimeWidget"
 
@@ -798,11 +854,11 @@ struct KIWIPureTimeWidget: Widget {
             provider: KIWITimelineProvider<KIWIClockWidgetIntent>(scope: .clock)
         ) { entry in
             KIWIPureTimeWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=clock"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=clock"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("极简纯时间组件")
-        .description("辉光 5×7 点阵时间，支持秒数显示开关，点击直达系统时钟。")
+        .description("辉光 5×7 点阵时间，支持秒数显示开关，默认直达系统时钟且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -848,6 +904,7 @@ struct KIWIDotTextWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIDotTextWidget: Widget {
     let kind: String = "KIWIDotTextWidget"
 
@@ -858,11 +915,11 @@ struct KIWIDotTextWidget: Widget {
             provider: KIWITimelineProvider<KIWIDotTextWidgetIntent>(scope: .localOnly)
         ) { entry in
             KIWIDotTextWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=studio"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=studio"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵文字组件")
-        .description("辉光 5×7 点阵自定义文字标语，长按小组件可单独输入任意文字与点阵颜色。")
+        .description("辉光 5×7 点阵自定义文字标语，支持自定义点击直达应用、文字与点阵颜色。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -932,6 +989,7 @@ struct KIWICountdownWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWICountdownWidget: Widget {
     let kind: String = "KIWICountdownWidget"
 
@@ -942,11 +1000,11 @@ struct KIWICountdownWidget: Widget {
             provider: KIWITimelineProvider<KIWICountdownWidgetIntent>()
         ) { entry in
             KIWICountdownWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=tools"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵倒计时组件")
-        .description("点阵数字倒计时与月度圆点矩形点阵，支持桌面与锁屏。")
+        .description("点阵数字倒计时与月度圆点矩形点阵，支持桌面、锁屏与自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1077,6 +1135,7 @@ struct KIWIWorkTimerWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIWorkTimerWidget: Widget {
     let kind: String = "KIWIWorkTimerWidget"
 
@@ -1087,11 +1146,11 @@ struct KIWIWorkTimerWidget: Widget {
             provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .localOnly)
         ) { entry in
             KIWIWorkTimerWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=tools"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("工作倒计时")
-        .description("支持自定义工作时长，点击一键开启，桌面实时读秒，锁屏极简展示下班时间。")
+        .description("支持自定义工作时长，点击一键开启，桌面实时读秒，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1189,6 +1248,7 @@ struct KIWISystemWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWISystemWidget: Widget {
     let kind: String = "KIWISystemWidget"
 
@@ -1199,11 +1259,11 @@ struct KIWISystemWidget: Widget {
             provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .telemetry)
         ) { entry in
             KIWISystemWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=studio"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=studio"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("CPU / 内存性能组件")
-        .description("高频自动更新处理器与内存占用，点按右上角 RAM 胶囊即可即时采样。")
+        .description("高频自动更新处理器与内存占用，点按右上角 RAM 胶囊即可即时采样，支持自定义直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1259,6 +1319,7 @@ struct KIWIBatteryWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIBatteryWidget: Widget {
     let kind: String = "KIWIBatteryWidget"
 
@@ -1269,11 +1330,11 @@ struct KIWIBatteryWidget: Widget {
             provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .telemetry)
         ) { entry in
             KIWIBatteryWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=studio"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=studio"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("Minimal Battery 极简电量")
-        .description("充电状态、剩余续航预估与 0-50-100 柔光发光电量条，支持桌面与锁屏。")
+        .description("充电状态、剩余续航预估与 0-50-100 柔光发光电量条，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1326,21 +1387,22 @@ struct KIWIWeatherWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIWeatherWidget: Widget {
     let kind: String = "KIWIWeatherWidget"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
             kind: kind,
-            intent: KIWIAppearanceWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .weather)
+            intent: KIWIWeatherWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWIWeatherWidgetIntent>(scope: .weather)
         ) { entry in
             KIWIWeatherWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=weather"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=weather"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵天气组件")
-        .description("辉光点阵温度与点阵天气图标，支持锁屏，点击直达系统天气。")
+        .description("辉光点阵温度与点阵天气图标，默认直达系统天气且支持修改为任意天气应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1406,6 +1468,7 @@ struct KIWICalendarWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWICalendarWidget: Widget {
     let kind: String = "KIWICalendarWidget"
 
@@ -1416,39 +1479,190 @@ struct KIWICalendarWidget: Widget {
             provider: KIWITimelineProvider<KIWICalendarWidgetIntent>(scope: .calendar)
         ) { entry in
             KIWICalendarWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=calendar"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=calendar"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵日历组件")
-        .description("极简点阵日期、待办提醒与月度进度，支持锁屏，点击直达系统日历。")
+        .description("极简点阵日期、待办提醒与月度进度，默认直达系统日历且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
-// MARK: - 6. Independent Large Folder Widget (Zero-Flash Direct App Launch!)
+// MARK: - 6. Independent Large Folder Widget (iOS 27 RunSystemShortcutIntent Zero-Flash + Hybrid Fallback!)
 
+@available(iOS 27.0, *)
+enum KIWISystemShortcutFolderResolver {
+    struct ResolvedPresentation {
+        let folder: LauncherFolder
+        let shortcutsByAppID: [UUID: SystemShortcut]
+    }
+
+    private static func extractLabels(from shortcut: SystemShortcut) -> (rawTitle: String, cleaned: String, strippedCN: String?) {
+        let rawTitle = String(localized: shortcut.displayRepresentation.title)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawSubtitle = shortcut.displayRepresentation.subtitle
+            .map { String(localized: $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let (cleaned, strippedCN) = KIWISystemShortcutNameMatcher.extractLabels(
+            rawTitle: rawTitle,
+            rawSubtitle: rawSubtitle
+        )
+        return (rawTitle.isEmpty ? cleaned : rawTitle, cleaned, strippedCN)
+    }
+
+    static func syncedItems(from shortcuts: [SystemShortcut]) -> [SyncedSystemShortcutItem] {
+        shortcuts.enumerated().map { slotIdx, shortcut in
+            let (rawTitle, cleaned, strippedCN) = extractLabels(from: shortcut)
+            let candidates = strippedCN.map { [cleaned, $0] } ?? [cleaned]
+            if let preset = KIWIStore.presetAppLibrary.first(where: {
+                KIWISystemShortcutNameMatcher.matchesApp($0, candidates: candidates)
+            }) {
+                return SyncedSystemShortcutItem(
+                    id: "\(slotIdx)-\(KIWISystemShortcutNameMatcher.normalizeToken(preset.name))",
+                    displayName: preset.name,
+                    rawTitle: rawTitle,
+                    symbolName: preset.symbolName,
+                    tintHex: preset.tintHex,
+                    slotIndex: slotIdx
+                )
+            }
+            let displayName = strippedCN ?? cleaned
+            return SyncedSystemShortcutItem(
+                id: "\(slotIdx)-\(KIWISystemShortcutNameMatcher.normalizeToken(displayName))",
+                displayName: displayName,
+                rawTitle: rawTitle,
+                symbolName: "bolt.horizontal.circle.fill",
+                tintHex: "#5CE1F5",
+                slotIndex: slotIdx
+            )
+        }
+    }
+
+    private static func synthesizeAppItem(slotIndex: Int, shortcut: SystemShortcut) -> LauncherAppItem {
+        let (rawTitle, cleaned, strippedCN) = extractLabels(from: shortcut)
+        return KIWISystemShortcutNameMatcher.synthesizeAppItem(
+            slotIndex: slotIndex,
+            displayName: strippedCN ?? cleaned,
+            rawTitle: rawTitle,
+            presetLibrary: KIWIStore.presetAppLibrary
+        )
+    }
+
+    static func resolve(baseFolder: LauncherFolder, config: KIWIResolvedWidgetConfig) -> ResolvedPresentation {
+        let shortcuts = config.systemShortcuts
+        guard !shortcuts.isEmpty else {
+            return ResolvedPresentation(folder: baseFolder, shortcutsByAppID: [:])
+        }
+
+        switch config.systemShortcutMode {
+        case .shortcutsOnly:
+            var builtApps: [LauncherAppItem] = []
+            var shortcutMap: [UUID: SystemShortcut] = [:]
+            var usedFolderIndices: Set<Int> = []
+
+            for (sIdx, shortcut) in shortcuts.enumerated() {
+                let (_, cleaned, strippedCN) = extractLabels(from: shortcut)
+                let candidates = strippedCN.map { [cleaned, $0] } ?? [cleaned]
+
+                if let matchIdx = baseFolder.apps.indices.first(where: {
+                    !usedFolderIndices.contains($0) && KIWISystemShortcutNameMatcher.matchesApp(baseFolder.apps[$0], candidates: candidates)
+                }) {
+                    usedFolderIndices.insert(matchIdx)
+                    var matchedItem = baseFolder.apps[matchIdx]
+                    matchedItem.id = KIWISystemShortcutNameMatcher.deterministicUUID(slotIndex: sIdx, label: "\(matchedItem.id.uuidString).\(sIdx)")
+                    builtApps.append(matchedItem)
+                    shortcutMap[matchedItem.id] = shortcut
+                } else {
+                    let item = synthesizeAppItem(slotIndex: sIdx, shortcut: shortcut)
+                    builtApps.append(item)
+                    shortcutMap[item.id] = shortcut
+                }
+            }
+
+            var updatedFolder = baseFolder
+            updatedFolder.apps = builtApps
+            return ResolvedPresentation(folder: updatedFolder, shortcutsByAppID: shortcutMap)
+
+        case .smartHybrid:
+            var workingApps = baseFolder.apps
+            var shortcutMap: [UUID: SystemShortcut] = [:]
+            var boundIndices: Set<Int> = []
+            var unmatched: [(Int, SystemShortcut)] = []
+
+            for (sIdx, shortcut) in shortcuts.enumerated() {
+                let (_, cleaned, strippedCN) = extractLabels(from: shortcut)
+                let candidates = strippedCN.map { [cleaned, $0] } ?? [cleaned]
+
+                if let matchIdx = workingApps.indices.first(where: {
+                    !boundIndices.contains($0) && KIWISystemShortcutNameMatcher.matchesApp(workingApps[$0], candidates: candidates)
+                }) {
+                    boundIndices.insert(matchIdx)
+                    shortcutMap[workingApps[matchIdx].id] = shortcut
+                } else {
+                    unmatched.append((sIdx, shortcut))
+                }
+            }
+
+            if !unmatched.isEmpty {
+                let maxVisible = max(1, baseFolder.gridLayout.maxItems)
+                for (sIdx, shortcut) in unmatched {
+                    let synthesized = synthesizeAppItem(slotIndex: sIdx, shortcut: shortcut)
+                    shortcutMap[synthesized.id] = shortcut
+
+                    if workingApps.count < maxVisible {
+                        boundIndices.insert(workingApps.count)
+                        workingApps.append(synthesized)
+                    } else {
+                        let visibleRange = 0..<min(workingApps.count, maxVisible)
+                        let preferredReplaceIdx = visibleRange.first(where: { idx in
+                            !boundIndices.contains(idx) && workingApps[idx].resolvedUniversalLinkURL == nil
+                        }) ?? visibleRange.first(where: { idx in
+                            !boundIndices.contains(idx)
+                        })
+
+                        if let replaceIdx = preferredReplaceIdx {
+                            workingApps[replaceIdx] = synthesized
+                            boundIndices.insert(replaceIdx)
+                        } else {
+                            workingApps.append(synthesized)
+                        }
+                    }
+                }
+            }
+
+            var updatedFolder = baseFolder
+            updatedFolder.apps = workingApps
+            return ResolvedPresentation(folder: updatedFolder, shortcutsByAppID: shortcutMap)
+        }
+    }
+}
+
+@available(iOS 27.0, *)
 struct KIWILargeFolderWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
+    let resolvedPresentation: KIWISystemShortcutFolderResolver.ResolvedPresentation
 
     var body: some View {
-        let layout = entry.resolvedFolder.gridLayout
-        let isTextOnly = entry.resolvedFolder.styleSettings.textOnlyDotMatrix
+        let folder = resolvedPresentation.folder
+        let layout = folder.gridLayout
+        let isTextOnly = folder.styleSettings.textOnlyDotMatrix
         let pad: CGFloat = (layout == .grid1x1 && !isTextOnly)
             ? 0
             : (layout == .grid1x2 ? 6 : (isTextOnly || layout == .grid4x2 ? 10 : 14))
         LargeFolderContentView(
-            folder: entry.resolvedFolder,
+            folder: folder,
             theme: entry.resolvedFolderTheme,
             size: mapFamilyToSize(family),
             fitContainer: true,
             ignoreFolderStyleOverride: entry.configuration.styleOverride != .followApp,
-            forceGlyphTint: entry.configuration.dotColorOverride != .followApp
+            forceGlyphTint: entry.configuration.dotColorOverride != .followApp,
+            systemShortcutsByAppID: resolvedPresentation.shortcutsByAppID
         )
         .padding(pad)
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWILargeFolderWidget: Widget {
     let kind: String = "KIWILargeFolderWidget"
 
@@ -1458,9 +1672,16 @@ struct KIWILargeFolderWidget: Widget {
             intent: KIWIFolderWidgetIntent.self,
             provider: KIWITimelineProvider<KIWIFolderWidgetIntent>()
         ) { entry in
+            let presentation = KIWISystemShortcutFolderResolver.resolve(
+                baseFolder: entry.resolvedFolder,
+                config: entry.configuration
+            )
             let widgetTapURL: URL? = {
-                let folder = entry.resolvedFolder
+                let folder = presentation.folder
                 if folder.gridLayout == .grid1x1, let first = folder.apps.first {
+                    if presentation.shortcutsByAppID[first.id] != nil {
+                        return nil
+                    }
                     if folder.styleSettings.preferUniversalLinks, first.resolvedUniversalLinkURL != nil {
                         return nil
                     }
@@ -1468,12 +1689,12 @@ struct KIWILargeFolderWidget: Widget {
                 }
                 return URL(string: "kiwi://open?tab=folders")
             }()
-            KIWILargeFolderWidgetEntryView(entry: entry)
+            KIWILargeFolderWidgetEntryView(entry: entry, resolvedPresentation: presentation)
                 .widgetURL(widgetTapURL)
                 .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)
         }
         .configurationDisplayName("透明大文件夹")
-        .description("无边框快捷指令风格自适应文件夹，支持 1×1、1×2、2×8 等多比例与点阵风格图标。")
+        .description("无边框快捷指令风格自适应文件夹，支持 iOS 27 原生零闪直达任意应用，兼容 1×1、1×2、2×8 等多比例点阵图标。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
         .contentMarginsDisabled()
     }
@@ -1495,21 +1716,22 @@ struct KIWIMonthCalendarWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIMonthCalendarWidget: Widget {
     let kind: String = "KIWIMonthCalendarWidget"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
             kind: kind,
-            intent: KIWIAppearanceWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .calendar)
+            intent: KIWICalendarAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWICalendarAppearanceWidgetIntent>(scope: .calendar)
         ) { entry in
             KIWIMonthCalendarWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=calendar"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=calendar"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("月度日历组件")
-        .description("参考系统日历布局完整展示当月全部日期并高亮今日，点击跳转系统日历。")
+        .description("参考系统日历布局完整展示当月全部日期并高亮今日，默认直达系统日历且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -1545,21 +1767,22 @@ struct KIWIDayCalendarWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIDayCalendarWidget: Widget {
     let kind: String = "KIWIDayCalendarWidget"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
             kind: kind,
-            intent: KIWIAppearanceWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .calendar)
+            intent: KIWICalendarAppearanceWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWICalendarAppearanceWidgetIntent>(scope: .calendar)
         ) { entry in
             KIWIDayCalendarWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=calendar"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=calendar"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("当日点阵日历")
-        .description("点阵字体醒目展示当天的日数字（如 12月5日显示 5），点击直达系统日历。")
+        .description("点阵字体醒目展示当天的日数字（如 12月5日显示 5），默认直达系统日历且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
     }
 }
@@ -1606,21 +1829,22 @@ struct KIWITodoWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWITodoWidget: Widget {
     let kind: String = "KIWITodoWidget"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
             kind: kind,
-            intent: KIWIAppearanceWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .calendar)
+            intent: KIWITodoWidgetIntent.self,
+            provider: KIWITimelineProvider<KIWITodoWidgetIntent>(scope: .calendar)
         ) { entry in
             KIWITodoWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=reminders"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=reminders"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("TODO 待办事项")
-        .description("与系统「提醒事项」双向同步，支持桌面直接勾选完成，点击跳转系统提醒事项应用。")
+        .description("与系统「提醒事项」双向同步，支持桌面直接勾选完成，默认直达提醒事项且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
     }
 }
@@ -1655,6 +1879,7 @@ struct KIWICircularClockWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWICircularClockWidget: Widget {
     let kind: String = "KIWICircularClockWidget"
 
@@ -1665,11 +1890,11 @@ struct KIWICircularClockWidget: Widget {
             provider: KIWITimelineProvider<KIWIClockWidgetIntent>(scope: .clock)
         ) { entry in
             KIWICircularClockWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://launch?system=clock"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://launch?system=clock"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("圆形点阵时钟")
-        .description("可自定义表盘刻度与秒针/秒数的环形发光点阵时钟，支持颜色同步，点击跳转系统时钟。")
+        .description("可自定义表盘刻度与秒针/秒数的环形发光点阵时钟，默认直达系统时钟且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular])
     }
 }
@@ -1715,6 +1940,7 @@ struct KIWINowPlayingMatrixWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWINowPlayingMatrixWidget: Widget {
     let kind: String = "KIWINowPlayingMatrixWidget"
 
@@ -1724,12 +1950,20 @@ struct KIWINowPlayingMatrixWidget: Widget {
             intent: KIWINowPlayingWidgetIntent.self,
             provider: KIWITimelineProvider<KIWINowPlayingWidgetIntent>(scope: .nowPlaying)
         ) { entry in
+            let fallbackMusicURL: URL? = {
+                if entry.snapshot.nowPlaying.effectiveShowsSoundscape {
+                    return URL(string: "kiwi://open?tab=studio&action=musicCassette")
+                }
+                return entry.snapshot.nowPlaying.thirdPartyRelayURL(
+                    platformOverride: entry.configuration.musicPlatformOverride.toMusicPlatform
+                )
+            }()
             KIWINowPlayingMatrixWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=studio&action=musicCassette"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: fallbackMusicURL, hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵磁带与专注声景")
-        .description("支持 QQ音乐、网易云、Spotify、Apple Music 与内置专注声景的双转轮点阵磁带与频谱柱。")
+        .description("支持 QQ音乐、网易云、Spotify、Apple Music 与内置专注声景，默认直达音乐应用且支持修改。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1799,6 +2033,7 @@ struct KIWIAIPricingMatrixWidgetEntryView: View {
     }
 }
 
+@available(iOS 27.0, *)
 struct KIWIAIPricingMatrixWidget: Widget {
     let kind: String = "KIWIAIPricingMatrixWidget"
 
@@ -1809,11 +2044,11 @@ struct KIWIAIPricingMatrixWidget: Widget {
             provider: KIWITimelineProvider<KIWIAIPricingWidgetIntent>(scope: .aiPricing)
         ) { entry in
             KIWIAIPricingMatrixWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=quota&action=pricingMarket"))
+                .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=quota&action=pricingMarket"), hasInnerButtons: false)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("AI 订阅价格行情")
-        .description("实时追踪主流 AI 编程订阅档位、USD/CNY 实时汇率、全球模型 API 单价与个人月度总账本。")
+        .description("实时追踪主流 AI 编程订阅档位、USD/CNY 实时汇率、全球模型 API 单价与月度账本，支持自定义直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1823,27 +2058,29 @@ struct KIWIAIPricingMatrixWidget: Widget {
 @main
 struct KIWIWidgetBundle: WidgetBundle {
     var body: some Widget {
-        KIWIMultiPlatformWidget()
-        KIWIPureTimeWidget()
-        KIWIClockWidget()
-        KIWICircularClockWidget()
-        KIWIDotTextWidget()
-        KIWIBatteryWidget()
-        KIWIWorkTimerWidget()
         KIWIWorkTimerControl()
-        KIWIAntigravityWidget()
-        KIWICodexWidget()
-        KIWIClaudeWidget()
-        KIWIQuotaWidget()
-        KIWILargeFolderWidget()
-        KIWICountdownWidget()
-        KIWISystemWidget()
-        KIWIWeatherWidget()
-        KIWICalendarWidget()
-        KIWIMonthCalendarWidget()
-        KIWIDayCalendarWidget()
-        KIWITodoWidget()
-        KIWINowPlayingMatrixWidget()
-        KIWIAIPricingMatrixWidget()
+        if #available(iOS 27.0, *) {
+            KIWIMultiPlatformWidget()
+            KIWIPureTimeWidget()
+            KIWIClockWidget()
+            KIWICircularClockWidget()
+            KIWIDotTextWidget()
+            KIWIBatteryWidget()
+            KIWIWorkTimerWidget()
+            KIWIAntigravityWidget()
+            KIWICodexWidget()
+            KIWIClaudeWidget()
+            KIWIQuotaWidget()
+            KIWILargeFolderWidget()
+            KIWICountdownWidget()
+            KIWISystemWidget()
+            KIWIWeatherWidget()
+            KIWICalendarWidget()
+            KIWIMonthCalendarWidget()
+            KIWIDayCalendarWidget()
+            KIWITodoWidget()
+            KIWINowPlayingMatrixWidget()
+            KIWIAIPricingMatrixWidget()
+        }
     }
 }

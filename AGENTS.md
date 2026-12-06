@@ -56,11 +56,12 @@
    - **原因**：桌面磁带组件点击 `AudioPlaybackIntent` 刚写盘的 5 秒内，`KIWIWidgets` 独立扩展进程的 `TimelineProvider` 不得用滞后的 `MPMusicPlayerController` 状态反向覆盖 `nowPlaying`，否则会导致播放/暂停按钮状态来回跳变。
 7. **严禁将 `MainTabView` 改回自定义底部栏或破坏直属 `NavigationStack` 结构**：
    - **原因**：iOS 27 在 iPhone Duo 上依赖原生 `TabView` + `Tab(...)` 自动生成电量图标下方的系统级 Liquid Glass 右侧竖向侧栏（Vertical Rail），且每个 `Tab` 内直属单个 `NavigationStack` 才能保证顶部安全区与无胶囊大标题正常对齐。
-8. **严禁回退大文件夹“支持直跳走 UL、不支持走纯黑极速中转”双通道架构**：
+8. **严禁回退大文件夹“iOS 27 `RunSystemShortcutIntent` 优先 → 支持 UL 直跳 → 纯黑极速中转”三通道架构**：
    - **原因**：
-     1) **直跳通道（Universal Links）**：严禁在小组件 `Button(intent:)` 中直接传入系统 `OpenURLIntent(externalURL)`（WidgetKit 会静默丢弃非宿主域名的外部 URL 导致 Instagram 等点击无响应）！必须通过双 Target 共同编译注册的 `KIWILaunchUniversalLinkIntent`（`openAppWhenRun = false`，不加 `[.background]` 限制）在 `perform()` 中返回 `.result(opensIntent: OpenURLIntent(url))`；
-     2) **中转底色（纯黑关像素）**：`KIWI/Info.plist` 的 `UIUserInterfaceStyle = Dark`、`LaunchBackground.colorset`、`UIWindow.backgroundColor` 与 `KIWIRelayCamouflagePlaceholderView` 必须锁定为 **`#000000` 纯黑**（严禁设为 `#060A14` 等深海军蓝导致 OLED 屏出现“蓝屏跳转”），且中转退入 `.background` 时严禁预挂载带蓝色光学壁纸的 `MainTabView` 快照；
-     3) **冷启动时序**：`KIWIHostLaunchAppDelegate.configurationForConnecting` 仅允许调用 `prepareColdRelayBackdrop()` 预置纯黑遮罩（**严禁在 `UIScene` 未连接前调用 `UIApplication.shared.open` 或写入 `lastHandledKey`**，否则必触发 `open` 失败并锁死 `.onOpenURL` 造成 400ms 卡顿），且**严禁设置自定义 `UISceneConfiguration.delegateClass`**。
+     1) **iOS 27 原生零闪通道（`RunSystemShortcutIntent`）**：用户在桌面「编辑小组件」绑定的 `SystemShortcut` 槽位必须排在最高优先级，通过 `Button(intent: RunSystemShortcutIntent(shortcut: shortcut))` 由 SpringBoard 系统级直拉目标应用（微信、小红书、抖音、支付宝等均 100% 零唤醒宿主、零黑屏），且 `1×1` 模式已绑定 `SystemShortcut` 时整卡 `.widgetURL` 必须返回 `nil` 防拦截；由于 `IPHONEOS_DEPLOYMENT_TARGET = 18.0`，`KIWIResolvedWidgetConfig` 须保持类型擦除存储（`KIWIAnyEquatableSendableBox`）避免破坏双 Target 兼容性；
+     2) **直跳通道（Universal Links）**：未绑定 `SystemShortcut` 且支持根路径 AASA 的应用，严禁在小组件 `Button(intent:)` 中直接传入系统 `OpenURLIntent(externalURL)`（WidgetKit 会静默丢弃非宿主域名的外部 URL 导致 Instagram 等点击无响应）！必须通过双 Target 共同编译注册的 `KIWILaunchUniversalLinkIntent`（`openAppWhenRun = false`，不加 `[.background]` 限制）在 `perform()` 中返回 `.result(opensIntent: OpenURLIntent(url))`；
+     3) **中转底色（纯黑关像素）**：`KIWI/Info.plist` 的 `UIUserInterfaceStyle = Dark`、`LaunchBackground.colorset`、`UIWindow.backgroundColor` 与 `KIWIRelayCamouflagePlaceholderView` 必须锁定为 **`#000000` 纯黑**（严禁设为 `#060A14` 等深海军蓝导致 OLED 屏出现“蓝屏跳转”），且中转退入 `.background` 时严禁预挂载带蓝色光学壁纸的 `MainTabView` 快照；
+     4) **冷启动时序**：`KIWIHostLaunchAppDelegate.configurationForConnecting` 仅允许调用 `prepareColdRelayBackdrop()` 预置纯黑遮罩（**严禁在 `UIScene` 未连接前调用 `UIApplication.shared.open` 或写入 `lastHandledKey`**，否则必触发 `open` 失败并锁死 `.onOpenURL` 造成 400ms 卡顿），且**严禁设置自定义 `UISceneConfiguration.delegateClass`**。
 
 ---
 

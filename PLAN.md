@@ -148,3 +148,30 @@
     1. `LaunchBackground.colorset`、`UIWindow.backgroundColor` 与 `KIWIRelayCamouflagePlaceholderView` 全部改为 `#000000` 纯黑（OLED 像素物理关闭）；
     2. `configurationForConnecting` 改为只调 `prepareColdRelayBackdrop()`（不提前 `open`、不污染 `lastHandledKey`），让 `.onOpenURL` 在场景连接瞬间第 1 行直接发出 `open`，并增加 `35ms` 极速挂载期重试；
     3. 中转会话进入 `.background` 时保持 `#000000` 纯黑快照（不预挂载蓝色 `MainTabView`），仅当用户直接点开 KIWI 本体回到 `.active` 时即时挂载展示主界面。
+
+---
+
+### 阶段六：接入 iOS 27 `RunSystemShortcutIntent` 系统级零闪直达（方案 B）与全组件/UI 闭环
+- [x] **Task 9：在现有「透明大文件夹」接入 iOS 27 `RunSystemShortcutIntent` 混合直达槽位**
+  - **目标**：让微信、支付宝、小红书、抖音、淘宝、B站等无 Universal Link 的应用以及任意系统快捷指令，也能在小组件上通过 iOS 27 原生 `SystemIntent` 实现 **100% 零唤醒 KIWI 宿主、零黑屏中转、零闪屏直达**，同时无缝兼容主应用内配置的文件夹布局、点阵图标与未绑定回退通道。
+  - **涉及文件**：
+    - `KIWIWidgets/KIWIWidgetIntents.swift`
+    - `KIWIWidgets/KIWIWidgetBundle.swift`
+    - `Shared/WidgetViews/KIWIModuleViews.swift`
+    - `KIWI/Views/FolderBuilderView.swift`
+  - **修改方案**：
+    1. 在 `KIWIWidgetIntents.swift` 新增 `WidgetSystemShortcutMode`（`smartHybrid` 智能混合默认 / `shortcutsOnly` 仅展示所选直达项）与类型擦除安全容器 `KIWIAnyEquatableSendableBox`，并在 `@available(iOS 27.0, *)` 的 `KIWIFolderWidgetIntent` 中增加可选集合参数 `@Parameter(..., size: IntentCollectionSize(min: 0, max: 16)) var systemShortcuts: [SystemShortcut]?`；
+    2. 在 `KIWIWidgetBundle.swift` 实现 `SystemShortcut` 标题清洗（自动剥离 `"打开“...”"` / `"Open ..."` 前缀）、中英双语别名匹配与 `KIWIStore.presetAppLibrary` 预设图标自动合成（抽取为双 Target 共享的 `KIWISystemShortcutNameMatcher`）；
+    3. 在 `LargeFolderContentView.folderAppLaunchTrigger`（`KIWIModuleViews.swift`）最优先级分支接入 `Button(intent: RunSystemShortcutIntent(shortcut: shortcut))`，并修复 `1×1` 模式已绑定 `SystemShortcut` 时的 `.widgetURL(nil)` 防拦截。
+
+- [x] **Task 10：修复 UI 宽度溢出变形、隐藏 iOS 27 以下旧流程、主应用同步读取 `SystemShortcut` 应用、全部小组件统一接入可修改直达**
+  - **涉及文件**：
+    - `Shared/Models/KIWIModels.swift`、`Shared/Models/KIWIStore.swift`、`KIWI/KIWIApp.swift`
+    - `KIWIWidgets/KIWIWidgetIntents.swift`、`KIWIWidgets/KIWIWidgetBundle.swift`
+    - `KIWI/Views/FolderBuilderView.swift`、`KIWI/Views/WidgetGalleryView.swift`、`KIWI/Views/StyleStudioView.swift`、`KIWI/Views/QuotaConfigView.swift`、`KIWI/Views/CountdownAndToolsView.swift`
+    - `Shared/WidgetViews/KIWIModuleViews.swift`
+  - **已落地项**：
+    1. **彻底修复 UI 变形超出屏幕**：为 `FolderBuilderView`、`StyleStudioView`、`QuotaConfigView`、`CountdownAndToolsView` 的 `ScrollView` 内层 `VStack` 锁定 `.frame(width: contentWidth)`，单列模式卡片锁定 `singleColW = max(240, contentWidth - 32)`，修正大文件夹预览内宽计算与行内 `minWidth: 0, maxWidth: .infinity` 及小组件标签 `maxWidth: maxBoxByW`；
+    2. **隐藏 iOS 27 以下设置与流程**：在 iOS 27+ 下隐藏 `FolderBuilderView` 中的「优先使用 Universal Links (iOS 18.1+)」开关、`UL 免中转` / `Scheme 直连` 协议标签、应用编辑页的 URL Scheme / UL / AASA 验证 / 旧快捷指令创建流程，以及 `StyleStudioView` 中 iOS 18 时钟快捷指令桥接配置；
+    3. **应用内文件夹实时同步展示 `RunSystemShortcutIntent` 应用**：在 App Group 共享容器新增独立原子文件 `kiwi_synced_shortcuts_v1.json`，`KIWITimelineProvider` 刷新大文件夹时同步写入已绑定的 `SyncedSystemShortcutItem` 列表，主应用冷启异步加载 + 前台激活/进页刷新，在 `FolderBuilderView` 预览与列表（带「原生直达」徽章及「自定义图标」导入）和 `WidgetGalleryView` 首页 Duo 展示中实时呈现；
+    4. **全量 21 个小组件统一接入 `RunSystemShortcutIntent`（保留各自默认对应应用，支持编辑页修改）**：为时钟/天气/日历/月历/当日历/TODO/磁带机/电量/CPU/点阵文字/倒计时/工作计时/全部 AI 额度与价格行情小组件新增 `launchShortcut: SystemShortcut?` 参数及 `.kiwiWidgetLaunchTrigger`（含内置交互按钮小组件采用底层 `ZStack` 防拦截，确保刷新/播放/勾选按钮 100% 可点）。

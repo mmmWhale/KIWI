@@ -173,7 +173,9 @@ public final class KIWIStore: ObservableObject {
     // Bumped to v2 so legacy hardcoded fake demo numbers are cleanly replaced with honest unconfigured/live states
     nonisolated private static let snapshotKey = "kiwi.dashboard.snapshot.v2"
     nonisolated private static let snapshotFileName = "kiwi_dashboard_snapshot_v2.json"
+    nonisolated private static let syncedShortcutsFileName = "kiwi_synced_shortcuts_v1.json"
     nonisolated private static let snapshotLock = NSLock()
+    nonisolated private static let syncedShortcutsLock = NSLock()
     nonisolated private static let ioQueue = DispatchQueue(label: "com.eat5kiwis.store.io", qos: .userInitiated)
     private var reloadDebounceTask: Task<Void, Never>? = nil
     private var hasPendingAllWidgetReload: Bool = false
@@ -194,6 +196,9 @@ public final class KIWIStore: ObservableObject {
     @Published public var nowPlaying: NowPlayingSnapshot
     @Published public var aiPricing: AIPricingMarketSnapshot
     @Published public var deskHUD: DuoDeskHUDConfig
+    /// Cross-process mirror of iOS 27 `RunSystemShortcutIntent` items configured in Home Screen `KIWILargeFolderWidget`
+    /// keyed by `folder.id.uuidString`, synced atomically via `kiwi_synced_shortcuts_v1.json` inside the App Group container.
+    @Published public var syncedFolderShortcuts: [String: SyncedFolderShortcutState] = [:]
     @Published public var isPresentingDeskHUD: Bool = false
     @Published public var pendingDeepLinkTab: String? = nil
     @Published public var pendingQuickAction: String? = nil
@@ -260,6 +265,7 @@ public final class KIWIStore: ObservableObject {
         self.deskHUD = initial.deskHUD
         #if !KIWI_WIDGET_EXTENSION
         mirrorFastRelayHintsToLocalDefaults()
+        reloadSyncedFolderShortcutsAsync()
         #endif
 
         // Defer one-time legacy Keychain migration and initial snapshot promotion well past first-frame render
@@ -303,6 +309,87 @@ public final class KIWIStore: ObservableObject {
 
     nonisolated private static var sharedSnapshotFileURL: URL? {
         sharedContainerURL?.appendingPathComponent(snapshotFileName, isDirectory: false)
+    }
+
+    nonisolated private static var sharedSyncedShortcutsFileURL: URL? {
+        sharedContainerURL?.appendingPathComponent(syncedShortcutsFileName, isDirectory: false)
+    }
+
+    /// Reads the latest cross-process map of Home Screen `RunSystemShortcutIntent` items per folder ID.
+    nonisolated public static func loadSyncedFolderShortcuts() -> [String: SyncedFolderShortcutState] {
+        syncedShortcutsLock.lock()
+        defer { syncedShortcutsLock.unlock() }
+        guard let url = sharedSyncedShortcutsFileURL,
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: SyncedFolderShortcutState].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    /// Atomically updates synced iOS 27 `SystemShortcut` metadata for a specific folder from `KIWIWidgets`.
+    /// Skips redundant disk writes when the resolved item list & mode are unchanged.
+    nonisolated public static func saveSyncedFolderShortcuts(
+        folderID: String,
+        modeRawValue: String,
+        items: [SyncedSystemShortcutItem]
+    ) {
+        syncedShortcutsLock.lock()
+        defer { syncedShortcutsLock.unlock() }
+        guard let url = sharedSyncedShortcutsFileURL else { return }
+
+        var map: [String: SyncedFolderShortcutState] = {
+            guard let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode([String: SyncedFolderShortcutState].self, from: data) else {
+                return [:]
+            }
+            return decoded
+        }()
+
+        if items.isEmpty {
+            guard map[folderID] != nil else { return }
+            map.removeValue(forKey: folderID)
+        } else {
+            if let existing = map[folderID],
+               existing.modeRawValue == modeRawValue,
+               existing.items == items {
+                return
+            }
+            map[folderID] = SyncedFolderShortcutState(
+                folderID: folderID,
+                modeRawValue: modeRawValue,
+                items: items,
+                updatedAt: Date()
+            )
+        }
+
+        if let data = try? JSONEncoder().encode(map) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    @MainActor
+    public func reloadSyncedFolderShortcutsAsync() {
+        Self.ioQueue.async { [weak self] in
+            let loaded = Self.loadSyncedFolderShortcuts()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.syncedFolderShortcuts != loaded {
+                    self.syncedFolderShortcuts = loaded
+                }
+            }
+        }
+    }
+
+    @MainActor
+    public func requestWidgetShortcutSync() {
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")
+        #endif
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            self?.reloadSyncedFolderShortcutsAsync()
+        }
     }
 
     /// Serializes intra-process threads (`NSLock`) while relying on POSIX `.atomic` write-and-rename

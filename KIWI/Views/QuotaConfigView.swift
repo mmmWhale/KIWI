@@ -158,6 +158,7 @@ struct QuotaConfigView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
+            .frame(width: contentWidth > 0 ? contentWidth : nil, alignment: .topLeading)
             .background(
                 Color.clear
                     .contentShape(Rectangle())

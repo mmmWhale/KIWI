@@ -322,6 +322,35 @@ public struct KIWIFolderWidgetEntityQuery: EntityQuery, Sendable {
     }
 }
 
+public enum WidgetSystemShortcutMode: String, AppEnum {
+    case smartHybrid = "smartHybrid"
+    case shortcutsOnly = "shortcutsOnly"
+
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "直达槽位模式")
+
+    public static let caseDisplayRepresentations: [WidgetSystemShortcutMode: DisplayRepresentation] = [
+        .smartHybrid: "智能混合 (匹配文件夹图标 + 自动补位)",
+        .shortcutsOnly: "仅展示所选直达项"
+    ]
+}
+
+public struct KIWIAnyEquatableSendableBox: Sendable, Equatable {
+    public let value: any Sendable
+    private let isEqualClosure: @Sendable (any Sendable) -> Bool
+
+    public init<T: Sendable & Equatable>(_ value: T) {
+        self.value = value
+        self.isEqualClosure = { other in
+            guard let typed = other as? T else { return false }
+            return value == typed
+        }
+    }
+
+    public static func == (lhs: KIWIAnyEquatableSendableBox, rhs: KIWIAnyEquatableSendableBox) -> Bool {
+        lhs.isEqualClosure(rhs.value)
+    }
+}
+
 // MARK: - Unified Resolved Configuration Bridge (Shared by All Focused Widget Intents)
 
 public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
@@ -340,9 +369,24 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
     public var slotIndex: Int = 1
     public var selectedFolderID: String? = nil
     public var selectedFolderTitle: String? = nil
+    public var systemShortcutMode: WidgetSystemShortcutMode = .smartHybrid
+    private var rawSystemShortcutsBox: KIWIAnyEquatableSendableBox? = nil
+    private var rawLaunchShortcutBox: KIWIAnyEquatableSendableBox? = nil
     public var nowPlayingDeckOverride: WidgetNowPlayingDeckOverride = .followApp
     public var musicPlatformOverride: WidgetMusicPlatformOverride = .followApp
     public var aiPricingModeOverride: WidgetAIPricingModeOverride = .followApp
+
+    @available(iOS 27.0, *)
+    public var systemShortcuts: [SystemShortcut] {
+        get { (rawSystemShortcutsBox?.value as? [SystemShortcut]) ?? [] }
+        set { rawSystemShortcutsBox = newValue.isEmpty ? nil : KIWIAnyEquatableSendableBox(newValue) }
+    }
+
+    @available(iOS 27.0, *)
+    public var launchShortcut: SystemShortcut? {
+        get { rawLaunchShortcutBox?.value as? SystemShortcut }
+        set { rawLaunchShortcutBox = newValue.map { KIWIAnyEquatableSendableBox($0) } }
+    }
 
     public init(
         styleOverride: WidgetStyleOverride = .followApp,
@@ -360,6 +404,7 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         slotIndex: Int = 1,
         selectedFolderID: String? = nil,
         selectedFolderTitle: String? = nil,
+        systemShortcutMode: WidgetSystemShortcutMode = .smartHybrid,
         nowPlayingDeckOverride: WidgetNowPlayingDeckOverride = .followApp,
         musicPlatformOverride: WidgetMusicPlatformOverride = .followApp,
         aiPricingModeOverride: WidgetAIPricingModeOverride = .followApp
@@ -379,6 +424,7 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         self.slotIndex = max(1, slotIndex)
         self.selectedFolderID = selectedFolderID
         self.selectedFolderTitle = selectedFolderTitle
+        self.systemShortcutMode = systemShortcutMode
         self.nowPlayingDeckOverride = nowPlayingDeckOverride
         self.musicPlatformOverride = musicPlatformOverride
         self.aiPricingModeOverride = aiPricingModeOverride
@@ -467,11 +513,18 @@ public protocol KIWIWidgetConfigurableIntent: WidgetConfigurationIntent {
     var resolvedConfig: KIWIResolvedWidgetConfig { get }
 }
 
-// MARK: - 1. Appearance-Only Intent (Weather · CPU/RAM · Minimal Battery · 9H Work Timer)
+// MARK: - 1. Appearance & Default-App Launch Intents (CPU/RAM · Minimal Battery · 9H Work Timer · Weather · Month/Day Calendar · TODO)
 
+@available(iOS 27.0, *)
 public struct KIWIAppearanceWidgetIntent: KIWIWidgetConfigurableIntent {
-    public static let title: LocalizedStringResource = "组件外观设置"
-    public static let description = IntentDescription("自定义当前小组件的 UI 风格与点阵颜色")
+    public static let title: LocalizedStringResource = "组件外观与直达设置"
+    public static let description = IntentDescription("自定义当前小组件的点击直达应用、UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI)",
+        description: "可选：通过系统选择器绑定任意 App 或快捷指令，点击组件时通过 RunSystemShortcutIntent 零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "UI 风格", default: .followApp)
     public var styleOverride: WidgetStyleOverride
@@ -482,18 +535,114 @@ public struct KIWIAppearanceWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride
         )
+        config.launchShortcut = launchShortcut
+        return config
+    }
+}
+
+@available(iOS 27.0, *)
+public struct KIWIWeatherWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "天气组件设置"
+    public static let description = IntentDescription("默认点击打开系统天气，支持修改为任意天气应用或快捷指令，并自定义 UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: 天气)",
+        description: "留空则默认打开系统「天气」；可修改绑定任意天气 App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        var config = KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride
+        )
+        config.launchShortcut = launchShortcut
+        return config
+    }
+}
+
+@available(iOS 27.0, *)
+public struct KIWICalendarAppearanceWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "月历 / 当日日历设置"
+    public static let description = IntentDescription("默认点击打开系统日历，支持修改为任意日历应用或快捷指令，并自定义 UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: 日历)",
+        description: "留空则默认打开系统「日历」；可修改绑定任意日历 App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        var config = KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride
+        )
+        config.launchShortcut = launchShortcut
+        return config
+    }
+}
+
+@available(iOS 27.0, *)
+public struct KIWITodoWidgetIntent: KIWIWidgetConfigurableIntent {
+    public static let title: LocalizedStringResource = "TODO 待办组件设置"
+    public static let description = IntentDescription("默认点击空白处打开系统提醒事项，支持修改为任意待办应用或快捷指令，并自定义 UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: 提醒事项)",
+        description: "留空则默认打开系统「提醒事项」；可修改绑定任意待办 App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
+
+    @Parameter(title: "UI 风格", default: .followApp)
+    public var styleOverride: WidgetStyleOverride
+
+    @Parameter(title: "点阵颜色", default: .followApp)
+    public var dotColorOverride: WidgetDotColorOverride
+
+    public init() {}
+
+    public var resolvedConfig: KIWIResolvedWidgetConfig {
+        var config = KIWIResolvedWidgetConfig(
+            styleOverride: styleOverride,
+            dotColorOverride: dotColorOverride
+        )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 2. Clock & Pure Time Widget Intent
 
+@available(iOS 27.0, *)
 public struct KIWIClockWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "时钟组件设置"
-    public static let description = IntentDescription("自定义表盘刻度、秒数显示、UI 风格与点阵颜色")
+    public static let description = IntentDescription("默认点击打开系统时钟，支持修改为任意应用或快捷指令，自定义表盘刻度、秒数显示、UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: 时钟)",
+        description: "留空则默认打开系统「时钟」；可绑定系统时钟或任意闹钟/时间 App 实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "显示表盘刻度", default: .followApp)
     public var ticksOverride: WidgetClockTicksOverride
@@ -510,23 +659,32 @@ public struct KIWIClockWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             secondsOverride: secondsOverride,
             ticksOverride: ticksOverride
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 3. Dot-Matrix Text Widget Intent (Optional String prevents empty-field commit failures!)
 
+@available(iOS 27.0, *)
 public struct KIWIDotTextWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "点阵文字设置"
-    public static let description = IntentDescription("自定义当前点阵文字内容、UI 风格与点阵颜色")
+    public static let description = IntentDescription("自定义当前点阵文字内容、点击直达应用、UI 风格与点阵颜色")
 
     @Parameter(title: "点阵文字内容")
     public var customDotText: String?
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI)",
+        description: "可选：修改绑定任意 App 或快捷指令，点击点阵文字时直接零闪打开。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "UI 风格", default: .followApp)
     public var styleOverride: WidgetStyleOverride
@@ -537,19 +695,28 @@ public struct KIWIDotTextWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             customDotText: customDotText ?? ""
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 4. Calendar & To-Do Widget Intent
 
+@available(iOS 27.0, *)
 public struct KIWICalendarWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "日历组件设置"
-    public static let description = IntentDescription("自定义日历待办提醒开关、UI 风格与点阵颜色")
+    public static let description = IntentDescription("默认点击打开系统日历，支持修改为任意应用或快捷指令，自定义日历待办提醒开关、UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: 日历)",
+        description: "留空则默认打开系统「日历」；可绑定系统日历或第三方日程 App 实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "中间显示待办提醒", default: .followApp)
     public var calendarTodoOverride: WidgetCalendarTodoOverride
@@ -563,22 +730,31 @@ public struct KIWICalendarWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             calendarTodoOverride: calendarTodoOverride
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 5. Countdown Widget Intent
 
+@available(iOS 27.0, *)
 public struct KIWICountdownWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "倒计时组件设置"
-    public static let description = IntentDescription("选择要展示的倒计时序号，并自定义 UI 风格与点阵颜色")
+    public static let description = IntentDescription("选择要展示的倒计时序号，支持修改点击直达应用，并自定义 UI 风格与点阵颜色")
 
     @Parameter(title: "倒计时序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
     public var slotIndex: Int
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI 倒计时)",
+        description: "留空则默认打开 KIWI 倒计时页；可修改绑定任意 App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "UI 风格", default: .followApp)
     public var styleOverride: WidgetStyleOverride
@@ -589,22 +765,35 @@ public struct KIWICountdownWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             slotIndex: slotIndex
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
-// MARK: - 6. Large Folder Widget Intent (Dynamic Folder Name Picker!)
+// MARK: - 6. Large Folder Widget Intent (Dynamic Folder Name Picker + iOS 27 Native Zero-Flash SystemShortcut Slots!)
 
+@available(iOS 27.0, *)
 public struct KIWIFolderWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "大文件夹设置"
-    public static let description = IntentDescription("按文件夹名称选择要展示的大文件夹，并自定义 UI 风格与图标主题色")
+    public static let description = IntentDescription("按文件夹名称选择要展示的大文件夹，支持绑定 iOS 27 原生零闪直达应用/快捷指令、UI 风格与图标主题色")
 
     @Parameter(title: "文件夹名称")
     public var folder: KIWIFolderWidgetEntity?
+
+    @Parameter(
+        title: "零闪直达应用 / 快捷指令",
+        description: "可选：添加系统「打开 App」或快捷指令，微信/小红书/抖音/支付宝等均可 100% 免唤醒零闪直跳；未绑定项自动沿用文件夹配置。",
+        size: IntentCollectionSize(min: 0, max: 16)
+    )
+    public var systemShortcuts: [SystemShortcut]?
+
+    @Parameter(title: "直达槽位模式", default: .smartHybrid)
+    public var systemShortcutMode: WidgetSystemShortcutMode
 
     @Parameter(title: "UI 风格", default: .followApp)
     public var styleOverride: WidgetStyleOverride
@@ -615,20 +804,32 @@ public struct KIWIFolderWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             selectedFolderID: folder?.id,
-            selectedFolderTitle: folder?.title
+            selectedFolderTitle: folder?.title,
+            systemShortcutMode: systemShortcutMode
         )
+        if let shortcuts = systemShortcuts, !shortcuts.isEmpty {
+            config.systemShortcuts = shortcuts
+        }
+        return config
     }
 }
 
 // MARK: - 7. Dedicated Single-Platform AI Quota Intent (Antigravity / Codex / Claude Code)
 
+@available(iOS 27.0, *)
 public struct KIWISinglePlatformQuotaIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "AI 平台额度设置"
-    public static let description = IntentDescription("选择同平台账号序号、额度数值方式、独立 Gist 地址以及 UI 风格与点阵颜色")
+    public static let description = IntentDescription("选择同平台账号序号、额度数值方式、独立 Gist 地址、点击直达应用以及 UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI 额度)",
+        description: "留空则默认打开 KIWI 额度页；可修改绑定 ChatGPT / Claude / 任意 App 实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "同平台账号序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
     public var slotIndex: Int
@@ -654,7 +855,7 @@ public struct KIWISinglePlatformQuotaIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             quotaLayoutMode: .singlePlatform,
@@ -664,14 +865,23 @@ public struct KIWISinglePlatformQuotaIntent: KIWIWidgetConfigurableIntent {
             chartOverride: chartOverride,
             slotIndex: slotIndex
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 8. Multi-Platform Combined AI Quota Intent
 
+@available(iOS 27.0, *)
 public struct KIWIMultiPlatformQuotaIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "多平台额度聚合设置"
-    public static let description = IntentDescription("自定义额度数值方式、重置时间、图表形态以及 UI 风格与点阵颜色")
+    public static let description = IntentDescription("自定义点击直达应用、额度数值方式、重置时间、图表形态以及 UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI 额度)",
+        description: "留空则默认打开 KIWI 额度页；可修改绑定任意 AI App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "额度数值方式", default: .followAccount)
     public var quotaValueOverride: WidgetQuotaValueOverride
@@ -691,7 +901,7 @@ public struct KIWIMultiPlatformQuotaIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             quotaLayoutMode: .multiPlatform,
@@ -699,14 +909,23 @@ public struct KIWIMultiPlatformQuotaIntent: KIWIWidgetConfigurableIntent {
             resetTimeOverride: resetTimeOverride,
             chartOverride: chartOverride
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 9. Flexible Single/Multi-Platform AI Quota Intent
 
+@available(iOS 27.0, *)
 public struct KIWIFlexQuotaWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "AI 额度灵活控件设置"
-    public static let description = IntentDescription("切换多平台同屏或指定单个 AI 平台账号，自定义数值方式、UI 风格与点阵颜色")
+    public static let description = IntentDescription("切换多平台同屏或指定单个 AI 平台账号，支持修改点击直达应用、数值方式、UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI 额度)",
+        description: "留空则默认打开 KIWI 额度页；可修改绑定任意 AI App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "展示模式", default: .multiPlatform)
     public var quotaLayoutMode: WidgetQuotaLayoutMode
@@ -738,7 +957,7 @@ public struct KIWIFlexQuotaWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             quotaLayoutMode: quotaLayoutMode,
@@ -749,14 +968,23 @@ public struct KIWIFlexQuotaWidgetIntent: KIWIWidgetConfigurableIntent {
             chartOverride: chartOverride,
             slotIndex: slotIndex
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 10. Now Playing & Focus Soundscape Tape Deck Widget Intent
 
+@available(iOS 27.0, *)
 public struct KIWINowPlayingWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "点阵磁带与专注声景设置"
-    public static let description = IntentDescription("自动适配当前系统与第三方音乐播放暂停，自定义磁带样式、UI 风格与点阵颜色")
+    public static let description = IntentDescription("自动适配当前系统与第三方音乐播放暂停，支持修改点击直达音乐应用、磁带样式、UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: Apple Music / 音乐)",
+        description: "留空则默认按当前声源跳转音乐页/Apple Music；可修改绑定 QQ音乐 / 网易云 / Spotify 等实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "磁带机样式", default: .followApp)
     public var deckOverride: WidgetNowPlayingDeckOverride
@@ -770,19 +998,28 @@ public struct KIWINowPlayingWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             nowPlayingDeckOverride: deckOverride
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
 
 // MARK: - 11. AI Subscription & Live Token Market Pricing Widget Intent
 
+@available(iOS 27.0, *)
 public struct KIWIAIPricingWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "AI 订阅价格行情设置"
-    public static let description = IntentDescription("选择主流订阅行情、全球模型 API 单价或个人月供账本，自定义 UI 风格与点阵颜色")
+    public static let description = IntentDescription("选择主流订阅行情、全球模型 API 单价或个人月供账本，支持修改点击直达应用、UI 风格与点阵颜色")
+
+    @Parameter(
+        title: "点击直达应用 (默认: KIWI 行情)",
+        description: "留空则默认打开 KIWI 价格行情页；可修改绑定任意 App 或快捷指令实现零闪直跳。"
+    )
+    public var launchShortcut: SystemShortcut?
 
     @Parameter(title: "行情模式", default: .followApp)
     public var pricingModeOverride: WidgetAIPricingModeOverride
@@ -796,10 +1033,12 @@ public struct KIWIAIPricingWidgetIntent: KIWIWidgetConfigurableIntent {
     public init() {}
 
     public var resolvedConfig: KIWIResolvedWidgetConfig {
-        KIWIResolvedWidgetConfig(
+        var config = KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
             aiPricingModeOverride: pricingModeOverride
         )
+        config.launchShortcut = launchShortcut
+        return config
     }
 }
