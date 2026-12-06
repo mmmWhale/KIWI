@@ -1,11 +1,12 @@
 # KIWI 账号切换交接班记录 (`HANDOFF.md`)
 
-- **更新时间**：2026-12-07 00:49 (+08:00)
-- **当前所处阶段**：已完成 `PLAN.md` 全部阶段任务（Task 0 ~ Task 10）及本轮根因级 UI 防撑破修复：
-  1. **根因级修复 UI 变形超出屏幕**：定位并修复 `KIWIApp.swift` 根 `ZStack` 中常驻的 `KIWIRelayCamouflagePlaceholderView` 内部 `Image(uiImage: cachedBlur).resizable().scaledToFill()` 缺少 `GeometryReader` + `.frame(width:height:).clipped()` 导致的整窗体被本机壁纸按原比例撑破变形（并改为仅在未挂载主界面或中转态显示）；同步收紧 `MainTabView` `NavigationStack` 根视图稳定性与 `KIWIWidgetBundle` 含按钮小组件的 `.background` 透明点击层；
-  2. 已在 iOS 27.2 模拟器（iPhone 18 Pro 与 iPhone Duo 外屏）实机截取「主页」与「大文件夹」渲染画面验证边距与比例正常；
-  3. 双 Target (`iphoneos27.2`) 零错误零警告编译通过并已归档提交。
-- **接班账号直接入口**：工作区已提交归档，双 Target 零错误零警告构建通过，可直接真机安装验收上述 5 项能力。
+- **更新时间**：2026-12-07 01:12 (+08:00)
+- **当前所处阶段**：已完成 `PLAN.md` 全部阶段任务（Task 0 ~ Task 10）、UI 防撑破修复，以及本轮 **AI 额度信息时间标注、5 条内配额平衡（1–2 条推文 + 1–3 条新闻）与重置分类纠偏** 升级：
+  1. **AI 额度信息精细化**：补全 X Syndication / RSS / Atom / Reddit / Hacker News 全源发布时间解析（`publishedAt: Date?`），在主应用「额度」页与桌面/锁屏小组件统一展示清晰时间戳；
+  2. **总量 ≤ 5 条且推文/新闻平衡**：新增 `AIPricingMarketSnapshot.curateQuotaFeed(_:maxTotal:maxTweets:maxNews:)`，去重并按最新时间排序，严格控制在 `1–2` 条推文 + `1–3` 条新闻（总计 ≤ 5 条）；
+  3. **纠偏「额度重置预告」误标**：新增 `AINewsCategory.quotaResetCompleted`（`已重置记录`）与 `.resetRule`（`重置机制`）并引入 `resolvedCategory(relativeTo:)` 动态判定，确保已发生或超过 6 小时的旧重置动态与规则指南不再被统一标为「额度重置预告」；
+  4. 双 Target (`iphoneos27.2`) 零错误零警告编译通过并已归档提交。
+- **接班账号直接入口**：工作区已提交归档，双 Target 零错误零警告构建通过，可直接真机安装验收。
 
 ---
 
@@ -33,6 +34,15 @@
   - **已绑定/修改 `launchShortcut`**：整卡无内置按钮组件直接包裹 `Button(intent: RunSystemShortcutIntent(shortcut:))`；含交互按钮组件（天气刷新、待办勾选、磁带播控、工作倒计时、额度刷新等）采用底层 `ZStack` 透明 `Button(intent:)`，保证内置按钮优先响应、点击空白区零闪直跳，同时 `.widgetURL(nil)` 防拦截；
   - **未绑定时（默认状态）**：受 Apple iOS 27 SDK 限制，`SystemShortcut` 无公开构造器无法由代码硬编码默认对象，故默认自动保持各自预设对应应用跳转（时钟→系统时钟、天气→系统天气、日历/月历/当日历→系统日历、TODO→系统提醒事项、磁带→音乐应用、其余→对应 KIWI 页面），用户在桌面「编辑小组件」选定后即刻升级为 `RunSystemShortcutIntent` 原生零闪直跳。
 
+### E. AI 额度信息时间标注、5 条内推文/新闻配额与重置状态纠偏
+- `Shared/Models/KIWIModels.swift`：
+  - 扩展 `AINewsCategory`（含向后兼容解码），新增 `.quotaResetCompleted`（`已重置记录` / 小组件简称 `已重`）与 `.resetRule`（`重置机制` / `机制`）；新增 `AINewsSourceKind`（`.tweet` `推文` / `.news` `新闻`）；
+  - 为 `AIMarketNewsItem` 增加 `publishedAt: Date?`、`sourceKind: AINewsSourceKind`、`resolvedCategory(relativeTo:)`（超过 6 小时或含过去式线索的旧重置动态自动转为「已重置记录」）、`formattedTimestampText(relativeTo:)` 与 `compactWidgetTimeText(relativeTo:)`；
+  - 新增 `AIPricingMarketSnapshot.curateQuotaFeed(_:maxTotal:maxTweets:maxNews:)`（默认 `5 / 2 / 3`）及 `curatedQuotaNews`；升级 `defaultCuratedXNews()` 为 `v3-*`（2 条推文 + 3 条新闻，均标注 `.resetRule`）。
+- `Shared/Services/AIPricingMarketService.swift`：补全 `parseTwitterDate` / `parseISO8601Date` / `parseRSSDate`，为 X Syndication、RSS/Atom、Reddit (`created_utc`)、HN (`created_at`) 均解析真实发布时间与 `sourceKind`，并通过 `classifyNewsCategory(title:summary:publishedAt:sourceKind:)` 在抓取阶段即区分「额度重置预告 / 已重置记录 / 重置机制」。
+- `Shared/Models/KIWIStore.swift`：新增旧版 `v2-*` 预设条目迁移至 `v3-*`，确保老缓存卡片不再残留全量「额度重置预告」标签。
+- `KIWI/Views/QuotaConfigView.swift`、`Shared/WidgetViews/KIWICreativeModuleViews.swift`、`KIWIWidgets/KIWIWidgetBundle.swift`：主应用卡片与桌面/锁屏小组件统一消费 `curateQuotaFeed` / `curatedQuotaNews`，显示「推文/新闻」来源标签、动态分类徽章与具体时间。
+
 ---
 
 ## 2. 当前构建状态（已真实编译验证）
@@ -48,7 +58,8 @@
 1. **UI 布局与防溢出**：在折叠外屏、竖屏单列与展开双屏下依次打开「文件夹」「设置」「额度」「倒计时」四个 Tab，确认所有卡片、按钮与文案完全收敛在屏幕宽度内无变形、无裁切；
 2. **iOS 27 以下旧流程已隐藏**：确认「文件夹」的外观设置、应用列表与编辑弹窗内已不再出现 iOS 18.1 Universal Link 开关与旧 Scheme/快捷指令配置项，「设置 → 时钟日历待办」不再显示旧版时钟快捷指令桥接框；
 3. **小组件 → 应用内双向同步**：在桌面长按「透明大文件夹」→「编辑小组件」→ 在「零闪直达应用 / 快捷指令」添加微信/小红书/抖音等应用保存，随后切回 KIWI「文件夹」页（及首页 Duo 预览），确认对应应用自动同步显示并标注「原生直达」；
-4. **其他小组件默认跳转与可修改直达**：分别点击桌面时钟/天气/日历/待办/磁带/额度小组件确认默认对应应用跳转正常；长按任意小组件 →「编辑小组件」→「点击直达应用」绑定新应用后，确认点击直接通过 `RunSystemShortcutIntent` 零闪跳转，且待办勾选、磁带播控、刷新按钮等内置交互不受影响。
+4. **其他小组件默认跳转与可修改直达**：分别点击桌面时钟/天气/日历/待办/磁带/额度小组件确认默认对应应用跳转正常；长按任意小组件 →「编辑小组件」→「点击直达应用」绑定新应用后，确认点击直接通过 `RunSystemShortcutIntent` 零闪跳转，且待办勾选、磁带播控、刷新按钮等内置交互不受影响；
+5. **AI 额度信息时间、配额与分类展示**：打开「额度」页点击刷新，确认资讯列表总数 ≤ 5 条且呈 `1–2` 条推文 + `1–3` 条新闻配比、每条卡片均明确标注时间（主应用及桌面/锁屏小组件一致），且已发生/历史重置动态显示为「已重置记录」或「重置机制」而非全部标为「额度重置预告」。
 
 ---
 

@@ -2453,22 +2453,62 @@ public struct AIRegionalSubscriptionItem: Codable, Identifiable, Equatable, Hash
 
 public enum AINewsCategory: String, Codable, CaseIterable, Sendable {
     case quotaReset = "quotaReset"
+    case quotaResetCompleted = "quotaResetCompleted"
+    case resetRule = "resetRule"
     case pricingUpdate = "pricingUpdate"
     case officialX = "officialX"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let raw = (try? c.decode(String.self)) ?? ""
+        self = AINewsCategory(rawValue: raw) ?? .officialX
+    }
 
     public var badgeText: String {
         switch self {
         case .quotaReset: return "额度重置预告"
+        case .quotaResetCompleted: return "已重置记录"
+        case .resetRule: return "重置机制"
         case .pricingUpdate: return "各区调价"
-        case .officialX: return "X 官方快讯"
+        case .officialX: return "X 推文动态"
+        }
+    }
+
+    public var shortWidgetCode: String {
+        switch self {
+        case .quotaReset: return "预告"
+        case .quotaResetCompleted: return "已重"
+        case .resetRule: return "机制"
+        case .pricingUpdate: return "调价"
+        case .officialX: return "推文"
         }
     }
 
     public var tintHex: String {
         switch self {
         case .quotaReset: return "#34D399"
+        case .quotaResetCompleted: return "#38BDF8"
+        case .resetRule: return "#94A3B8"
         case .pricingUpdate: return "#FBBF24"
         case .officialX: return "#5CE1F5"
+        }
+    }
+}
+
+public enum AINewsSourceKind: String, Codable, CaseIterable, Sendable {
+    case tweet = "tweet"
+    case news = "news"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let raw = (try? c.decode(String.self)) ?? ""
+        self = AINewsSourceKind(rawValue: raw) ?? .news
+    }
+
+    public var labelCN: String {
+        switch self {
+        case .tweet: return "推文"
+        case .news: return "新闻"
         }
     }
 }
@@ -2480,6 +2520,8 @@ public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Send
     public var authorHandle: String
     public var category: AINewsCategory
     public var publishedLabel: String
+    public var publishedAt: Date?
+    public var sourceKind: AINewsSourceKind
     public var sourceURL: String
     public var isResetHighlight: Bool
 
@@ -2490,6 +2532,8 @@ public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Send
         authorHandle: String,
         category: AINewsCategory,
         publishedLabel: String,
+        publishedAt: Date? = nil,
+        sourceKind: AINewsSourceKind? = nil,
         sourceURL: String,
         isResetHighlight: Bool = false
     ) {
@@ -2499,8 +2543,152 @@ public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Send
         self.authorHandle = authorHandle
         self.category = category
         self.publishedLabel = publishedLabel
+        self.publishedAt = publishedAt
+        self.sourceKind = sourceKind ?? Self.inferSourceKind(id: id, publishedLabel: publishedLabel, sourceURL: sourceURL)
         self.sourceURL = sourceURL
         self.isResetHighlight = isResetHighlight
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, summary, authorHandle, category, publishedLabel, publishedAt, sourceKind, sourceURL, isResetHighlight
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decode(String.self, forKey: .title)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        authorHandle = try c.decodeIfPresent(String.self, forKey: .authorHandle) ?? "@AIWire"
+        category = try c.decodeIfPresent(AINewsCategory.self, forKey: .category) ?? .officialX
+        publishedLabel = try c.decodeIfPresent(String.self, forKey: .publishedLabel) ?? ""
+        publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
+        sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL) ?? ""
+        isResetHighlight = try c.decodeIfPresent(Bool.self, forKey: .isResetHighlight) ?? false
+        if let explicitKind = try c.decodeIfPresent(AINewsSourceKind.self, forKey: .sourceKind) {
+            sourceKind = explicitKind
+        } else {
+            sourceKind = Self.inferSourceKind(id: id, publishedLabel: publishedLabel, sourceURL: sourceURL)
+        }
+    }
+
+    public static func inferSourceKind(id: String, publishedLabel: String, sourceURL: String) -> AINewsSourceKind {
+        let lowerID = id.lowercased()
+        let lowerLabel = publishedLabel.lowercased()
+        let lowerURL = sourceURL.lowercased()
+        if lowerID.hasPrefix("x-")
+            || lowerID.contains("mohansolo")
+            || lowerID.contains("tibo")
+            || lowerLabel.hasPrefix("x ")
+            || lowerLabel.hasPrefix("x·")
+            || lowerLabel.contains("推文")
+            || lowerURL.contains("x.com/")
+            || lowerURL.contains("twitter.com/") {
+            return .tweet
+        }
+        return .news
+    }
+
+    private static let fullDateTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "MM-dd HH:mm"
+        return df
+    }()
+
+    private static let shortTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "HH:mm"
+        return df
+    }()
+
+    private static let shortDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "MM-dd"
+        return df
+    }()
+
+    /// Dynamically evaluates whether a reset item is an upcoming notice (`quotaReset`) or an already-occurred
+    /// reset record (`quotaResetCompleted`), preventing past resets from staying mislabeled as "额度重置预告"!
+    public func resolvedCategory(relativeTo now: Date = Date()) -> AINewsCategory {
+        if category == .resetRule || category == .pricingUpdate || category == .officialX {
+            return category
+        }
+        let hay = (title + " " + summary).lowercased()
+
+        // Rule guides / trackers should never be labeled as an imminent reset notice
+        if id.hasPrefix("v2-") || id.hasPrefix("v3-")
+            || hay.contains("重置规则") || hay.contains("重置机制") || hay.contains("重置窗口说明") {
+            return .resetRule
+        }
+
+        let upcomingCues = [
+            "will reset", "upcoming", "scheduled", "tomorrow", "tonight", "next reset", "starting ",
+            "planned reset", "later today", "in a few hours", "soon",
+            "即将重置", "计划重置", "重置预告", "将重置", "明日重置", "今晚重置", "预计重置"
+        ]
+        let completedCues = [
+            "was reset", "were reset", "has been reset", "have been reset", "just reset", "already reset",
+            "we reset", "we've reset", "we have reset", "reset completed", "reset is live", "reset done",
+            "reset yesterday", "reset earlier", "got reset", "been refilled", "just refilled",
+            "已重置", "已经重置", "刚刚重置", "已完成重置", "此前重置", "完成重置", "已全量重置", "已回血"
+        ]
+
+        let hasUpcoming = upcomingCues.contains(where: { hay.contains($0) })
+        let hasCompleted = completedCues.contains(where: { hay.contains($0) })
+
+        if hasCompleted && !hasUpcoming {
+            return .quotaResetCompleted
+        }
+
+        if let publishedAt {
+            let ageSeconds = now.timeIntervalSince(publishedAt)
+            // Any reset post older than 6 hours (unless explicitly announcing a future reset window within 24h)
+            // has already occurred and must be labeled "已重置记录" rather than "额度重置预告".
+            if ageSeconds > 6 * 3600 {
+                if hasUpcoming && ageSeconds < 24 * 3600 {
+                    return .quotaReset
+                }
+                return .quotaResetCompleted
+            }
+            if hasUpcoming {
+                return .quotaReset
+            }
+            // Fresh (<6h) post without explicit upcoming phrasing: default to completed record unless explicitly future
+            return .quotaResetCompleted
+        }
+
+        return hasUpcoming ? .quotaReset : .quotaResetCompleted
+    }
+
+    /// Concrete date & time stamp for in-app cards (e.g. "今日 21:30" / "昨日 14:10" / "12-04 09:20")
+    public func formattedTimestampText(relativeTo now: Date = Date()) -> String {
+        if let publishedAt {
+            let cal = Calendar.current
+            if cal.isDate(publishedAt, inSameDayAs: now) {
+                return "今日 \(Self.shortTimeFormatter.string(from: publishedAt))"
+            }
+            if let yesterday = cal.date(byAdding: .day, value: -1, to: now),
+               cal.isDate(publishedAt, inSameDayAs: yesterday) {
+                return "昨日 \(Self.shortTimeFormatter.string(from: publishedAt))"
+            }
+            return Self.fullDateTimeFormatter.string(from: publishedAt)
+        }
+        let trimmed = publishedLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "机制说明" : trimmed
+    }
+
+    /// Compact timestamp for Home Screen widget ticker rows (e.g. "12-06 21:30" or "21:30" / "12-05")
+    public func compactWidgetTimeText(relativeTo now: Date = Date()) -> String {
+        if let publishedAt {
+            let cal = Calendar.current
+            if cal.isDate(publishedAt, inSameDayAs: now) {
+                return Self.shortTimeFormatter.string(from: publishedAt)
+            }
+            return Self.shortDateFormatter.string(from: publishedAt)
+        }
+        return sourceKind.labelCN
     }
 
     public var xProfileScreenName: String? {
@@ -2888,55 +3076,128 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         ]
     }
 
+    /// Curates AI quota info into at most 5 items (`1–2` tweets + `1–3` news items),
+    /// prioritizing live timestamped items newest-first while deduplicating by normalized title.
+    public static func curateQuotaFeed(
+        _ items: [AIMarketNewsItem],
+        maxTotal: Int = 5,
+        maxTweets: Int = 2,
+        maxNews: Int = 3
+    ) -> [AIMarketNewsItem] {
+        var unique: [AIMarketNewsItem] = []
+        var seenTitles = Set<String>()
+        for item in items {
+            let norm = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !norm.isEmpty, seenTitles.insert(norm).inserted else { continue }
+            unique.append(item)
+        }
+
+        let sorted = unique.sorted { lhs, rhs in
+            let lHasDate = lhs.publishedAt != nil
+            let rHasDate = rhs.publishedAt != nil
+            if lHasDate != rHasDate { return lHasDate }
+            if let ld = lhs.publishedAt, let rd = rhs.publishedAt, abs(ld.timeIntervalSince(rd)) > 1 {
+                return ld > rd
+            }
+            if lhs.isResetHighlight != rhs.isResetHighlight {
+                return lhs.isResetHighlight
+            }
+            return false
+        }
+
+        let tweets = Array(sorted.filter { $0.sourceKind == .tweet }.prefix(maxTweets))
+        let news = Array(sorted.filter { $0.sourceKind == .news }.prefix(maxNews))
+
+        var combined: [AIMarketNewsItem] = []
+        var ti = 0
+        var ni = 0
+        // Interleave tweets (1–2) & news (1–3) ordered by timestamp so the feed stays balanced and capped at <= 5
+        while combined.count < maxTotal && (ti < tweets.count || ni < news.count) {
+            if ti < tweets.count && ni < news.count {
+                let tDate = tweets[ti].publishedAt ?? .distantPast
+                let nDate = news[ni].publishedAt ?? .distantPast
+                if tDate >= nDate {
+                    combined.append(tweets[ti])
+                    ti += 1
+                } else {
+                    combined.append(news[ni])
+                    ni += 1
+                }
+            } else if ti < tweets.count {
+                combined.append(tweets[ti])
+                ti += 1
+            } else if ni < news.count {
+                combined.append(news[ni])
+                ni += 1
+            }
+        }
+        return combined
+    }
+
+    /// Pre-curated <= 5 items (`1–2` tweets + `1–3` news) ready for both in-app cards and Home Screen widgets.
+    public var curatedQuotaNews: [AIMarketNewsItem] {
+        Self.curateQuotaFeed(newsItems)
+    }
+
     public static func defaultCuratedXNews() -> [AIMarketNewsItem] {
         [
             AIMarketNewsItem(
-                id: "v2-gemini-mohansolo-reset",
-                title: "Gemini / Antigravity 额度重置规则与 @_mohansolo 追踪",
-                summary: "Antigravity Pro / Ultra 采用 5 小时滚动请求窗口与周度模型池双层配额；每逢 Gemini 新模型发布、重大限流修复或算力池扩容，负责人 Varun Mohan (@_mohansolo) 会在服务端触发全量用户 quota reset（清零已用配额并立即恢复满额池）。点击右上角「刷新」即可直接在当前卡片拉取 @_mohansolo 与多新闻源最新 reset 动态。",
+                id: "v3-gemini-mohansolo-reset",
+                title: "Gemini / Antigravity 额度重置规则与 @_mohansolo 推文追踪",
+                summary: "Antigravity Pro / Ultra 采用 5 小时滚动请求窗口与周度模型池双层配额；每逢 Gemini 新模型发布、限流修复或算力池扩容，Varun Mohan (@_mohansolo) 会在服务端触发全量 quota reset。点右上角「刷新」即可同步最新推文时间与重置动态。",
                 authorHandle: "@_mohansolo",
-                category: .quotaReset,
-                publishedLabel: "Gemini 重置规则",
+                category: .resetRule,
+                publishedLabel: "X 追踪 · 规则说明",
+                publishedAt: nil,
+                sourceKind: .tweet,
                 sourceURL: "https://x.com/_mohansolo",
                 isResetHighlight: true
             ),
             AIMarketNewsItem(
-                id: "v2-codex-tibo-reset",
-                title: "OpenAI Codex 额度重置机制与 Tibo (@thsottiaux) 追踪",
-                summary: "Codex（ChatGPT Plus / Pro）采用 5 小时滚动任务窗口 + 7 天累计配额双层限制；Codex 负责人 Tibo (@thsottiaux) 发布的 reset 动态主要涵盖服务端全局配额重置、banked resets（故障或高峰补偿额外重置次数）及限时双倍（2x）额度窗口，筛选结果直接在此完整展示。",
+                id: "v3-codex-tibo-reset",
+                title: "OpenAI Codex 额度重置机制与 Tibo (@thsottiaux) 推文追踪",
+                summary: "Codex（ChatGPT Plus / Pro）采用 5 小时滚动任务窗口 + 7 天累计配额双层限制；Tibo (@thsottiaux) 发布的 reset 推文主要涵盖服务端全局重置、banked resets 补偿及限时双倍（2x）额度窗口。",
                 authorHandle: "@thsottiaux",
-                category: .quotaReset,
-                publishedLabel: "Codex 重置规则",
+                category: .resetRule,
+                publishedLabel: "X 追踪 · 规则说明",
+                publishedAt: nil,
+                sourceKind: .tweet,
                 sourceURL: "https://x.com/thsottiaux",
                 isResetHighlight: true
             ),
             AIMarketNewsItem(
-                id: "v2-claude-reset-window",
+                id: "v3-claude-reset-window",
                 title: "Claude Code (Pro / Max 5x / Max 20x) 重置窗口说明",
-                summary: "Claude Code 采用自首次发送消息起算的 5 小时滚动会话重置（非自然整点）叠加 7 天滚动总上限，Sonnet 与 Opus 分池计算；Anthropic 状态页与社区监测到的临时额度重置、高峰放宽或周末 2x 窗口将直接同步汇总显示。",
+                summary: "Claude Code 采用自首次发送消息起算的 5 小时滚动会话重置叠加 7 天滚动总上限，Sonnet 与 Opus 分池计算；Anthropic 状态页与新闻源监测到的额度变动会在此自动标注发布时间。",
                 authorHandle: "@ClaudeAI",
-                category: .quotaReset,
-                publishedLabel: "Claude 重置规则",
+                category: .resetRule,
+                publishedLabel: "官方机制 · 规则说明",
+                publishedAt: nil,
+                sourceKind: .news,
                 sourceURL: "https://status.anthropic.com",
                 isResetHighlight: true
             ),
             AIMarketNewsItem(
-                id: "v2-cursor-quota-cycle",
-                title: "Cursor Pro / Ultra 月度快速请求重置与限免窗口",
-                summary: "Cursor 按个人账单周期每 30 天自动重置快速请求池（Pro 含 500 次 Fast Requests，Ultra 享高倍率池）；每逢新旗舰模型上线首周，官方常开启免扣池体验窗口或调低倍率消耗。",
+                id: "v3-cursor-quota-cycle",
+                title: "Cursor Pro / Ultra 月度快速请求重置周期",
+                summary: "Cursor 按个人账单周期每 30 天自动重置快速请求池（Pro 含 500 次 Fast Requests，Ultra 享高倍率池）；新旗舰模型上线首周常开启限免体验窗口。",
                 authorHandle: "@cursor_ai",
-                category: .quotaReset,
-                publishedLabel: "Cursor 重置规则",
+                category: .resetRule,
+                publishedLabel: "官方机制 · 规则说明",
+                publishedAt: nil,
+                sourceKind: .news,
                 sourceURL: "https://cursor.com",
                 isResetHighlight: true
             ),
             AIMarketNewsItem(
-                id: "v2-news-reset-digest",
-                title: "多源聚合通道：X 公开流 + Google News / Reddit / HN",
-                summary: "已接入 @_mohansolo、Tibo (@thsottiaux) 公开推文流，并叠加 Google News 中英文快讯、Reddit 社区实测、Hacker News 与 OpenAI / Anthropic 状态源，按 reset / quota / rate limit 自动筛选并直接页内展示全文摘要。",
+                id: "v3-news-reset-digest",
+                title: "多源实时聚合：推文 1–2 条 + 新闻 1–3 条精选",
+                summary: "已接入 @_mohansolo、Tibo (@thsottiaux) 推文流及 Google News / Reddit / HN / OpenAI 与 Anthropic 状态新闻，自动解析发布时间并区分「额度重置预告」与「已重置记录」。",
                 authorHandle: "@AIResetWire",
-                category: .pricingUpdate,
-                publishedLabel: "多源聚合",
+                category: .resetRule,
+                publishedLabel: "聚合说明",
+                publishedAt: nil,
+                sourceKind: .news,
                 sourceURL: "https://news.ycombinator.com",
                 isResetHighlight: false
             )

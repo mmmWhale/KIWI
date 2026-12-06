@@ -239,14 +239,19 @@ public final class KIWIStore: ObservableObject {
             "x-codex-tibo-reset",
             "x-claude-reset-window",
             "x-cursor-quota-cycle",
-            "x-regional-fx-alert"
+            "x-regional-fx-alert",
+            "v2-gemini-mohansolo-reset",
+            "v2-codex-tibo-reset",
+            "v2-claude-reset-window",
+            "v2-cursor-quota-cycle",
+            "v2-news-reset-digest"
         ]
-        let hasV2Curated = upgradedPricing.newsItems.contains(where: { $0.id == "v2-gemini-mohansolo-reset" })
-            && upgradedPricing.newsItems.contains(where: { $0.id == "v2-codex-tibo-reset" })
+        let hasV3Curated = upgradedPricing.newsItems.contains(where: { $0.id == "v3-gemini-mohansolo-reset" })
+            && upgradedPricing.newsItems.contains(where: { $0.id == "v3-codex-tibo-reset" })
         let hasLegacyJumpCopy = upgradedPricing.newsItems.contains(where: {
             legacyCuratedIDs.contains($0.id) || $0.summary.contains("点按直达") || $0.summary.contains("直达 Gemini") || $0.summary.contains("点按查看原文")
         })
-        if !hasV2Curated || hasLegacyJumpCopy {
+        if !hasV3Curated || hasLegacyJumpCopy {
             let freshCurated = AIPricingMarketSnapshot.defaultCuratedXNews()
             let freshIDs = Set(freshCurated.map(\.id))
             let keptLive = upgradedPricing.newsItems.compactMap { item -> AIMarketNewsItem? in
@@ -259,7 +264,7 @@ public final class KIWIStore: ObservableObject {
                 }
                 return cleaned
             }
-            upgradedPricing.newsItems = Array((keptLive + freshCurated).prefix(16))
+            upgradedPricing.newsItems = Array((keptLive + freshCurated).prefix(12))
         }
         self.aiPricing = upgradedPricing
         self.deskHUD = initial.deskHUD

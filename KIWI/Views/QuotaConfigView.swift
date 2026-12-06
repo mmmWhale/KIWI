@@ -1798,7 +1798,16 @@ struct QuotaConfigView: View {
         let baseNews = filterResetAlertsOnly
             ? store.aiPricing.newsItems.filter(\.isResetHighlight)
             : store.aiPricing.newsItems
-        let displayedNews = baseNews.filter { matchesResetSourceFilter($0, filter: selectedResetSourceFilter) }
+        let filteredNews = baseNews.filter { matchesResetSourceFilter($0, filter: selectedResetSourceFilter) }
+        let displayedNews = AIPricingMarketSnapshot.curateQuotaFeed(
+            filteredNews,
+            maxTotal: 5,
+            maxTweets: 2,
+            maxNews: 3
+        )
+        let nowDate = Date()
+        let tweetCount = displayedNews.filter { $0.sourceKind == .tweet }.count
+        let newsCount = displayedNews.filter { $0.sourceKind == .news }.count
 
         return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1808,10 +1817,10 @@ struct QuotaConfigView: View {
                         .foregroundStyle(Color(kiwiHex: "#34D399"))
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("AI 额度重置信息 · 页内直览")
+                        Text("AI 额度重置信息 · 精选 \(displayedNews.count) 条")
                             .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.94))
-                        Text("Gemini (@_mohansolo) · Codex (Tibo @thsottiaux) 与多新闻源 reset 筛选，直接展示无需跳转")
+                        Text("展示 5 条以内（当前推文 \(tweetCount) 条 · 新闻 \(newsCount) 条），标注时间并区分预告与已重置")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.56))
                             .fixedSize(horizontal: false, vertical: true)
@@ -1873,7 +1882,7 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                // Direct Inline Full-Text Reset Info Cards (No External Jump Buttons!)
+                // Direct Inline Full-Text Reset Info Cards (<= 5 items: 1-2 tweets + 1-3 news, with explicit timestamps!)
                 VStack(spacing: 9) {
                     if displayedNews.isEmpty {
                         Text("当前筛选条件下暂无匹配重置信息，可切换「全部频道」或点击右上角「刷新」重新拉取。")
@@ -1883,28 +1892,43 @@ struct QuotaConfigView: View {
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
                     } else {
-                        ForEach(displayedNews.prefix(10)) { news in
-                            let catColor = Color(kiwiHex: news.category.tintHex)
+                        ForEach(displayedNews) { news in
+                            let resolvedCat = news.resolvedCategory(relativeTo: nowDate)
+                            let catColor = Color(kiwiHex: resolvedCat.tintHex)
+                            let isUpcomingReset = (resolvedCat == .quotaReset)
                             VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 6) {
-                                    Text(news.category.badgeText)
+                                HStack(spacing: 5) {
+                                    Text(resolvedCat.badgeText)
                                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                         .foregroundStyle(.black.opacity(0.92))
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 6.5)
                                         .padding(.vertical, 2)
                                         .background(Capsule().fill(catColor))
 
+                                    Text(news.sourceKind.labelCN)
+                                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.84))
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.white.opacity(0.12)))
+
                                     Text(resetAuthorDisplayName(for: news.authorHandle))
-                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
                                         .foregroundStyle(accent)
                                         .lineLimit(1)
 
                                     Spacer(minLength: 4)
 
-                                    Text(news.publishedLabel)
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.50))
-                                        .lineLimit(1)
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "clock")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                        Text(news.formattedTimestampText(relativeTo: nowDate))
+                                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    }
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .fixedSize(horizontal: true, vertical: false)
                                 }
 
                                 Text(news.title)
@@ -1925,10 +1949,10 @@ struct QuotaConfigView: View {
                             .padding(12)
                             .background(
                                 RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                    .fill(Color.white.opacity(news.isResetHighlight ? 0.08 : 0.05))
+                                    .fill(Color.white.opacity(isUpcomingReset ? 0.09 : 0.05))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                            .strokeBorder(news.isResetHighlight ? catColor.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 0.8)
+                                            .strokeBorder(isUpcomingReset ? catColor.opacity(0.36) : Color.white.opacity(0.09), lineWidth: 0.8)
                                     )
                             )
                         }

@@ -163,10 +163,27 @@ public enum AIPricingMarketService {
         return strictResetKeywords.contains(where: { hay.contains($0) })
     }
 
-    private static func classifyNewsCategory(title: String, summary: String) -> (category: AINewsCategory, isReset: Bool) {
+    private static func classifyNewsCategory(
+        title: String,
+        summary: String,
+        publishedAt: Date?,
+        sourceKind: AINewsSourceKind
+    ) -> (category: AINewsCategory, isReset: Bool) {
         let hay = (title + " " + summary).lowercased()
         if strictResetKeywords.contains(where: { hay.contains($0) }) {
-            return (.quotaReset, true)
+            let probe = AIMarketNewsItem(
+                id: "probe",
+                title: title,
+                summary: summary,
+                authorHandle: "",
+                category: .quotaReset,
+                publishedLabel: "",
+                publishedAt: publishedAt,
+                sourceKind: sourceKind,
+                sourceURL: "",
+                isResetHighlight: true
+            )
+            return (probe.resolvedCategory(), true)
         }
         let priceHits = ["price", "pricing", "subscription", "cost", "tier", "调价", "涨价", "降价", "订阅"]
         if priceHits.contains(where: { hay.contains($0) }) {
@@ -175,13 +192,63 @@ public enum AIPricingMarketService {
         return (.officialX, false)
     }
 
+    private static func parseTwitterDate(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let iso = parseISO8601Date(trimmed) { return iso }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "EEE MMM dd HH:mm:ss Z yyyy"
+        return df.date(from: trimmed)
+    }
+
+    private static func parseISO8601Date(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = isoFrac.date(from: trimmed) { return d }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        return iso.date(from: trimmed)
+    }
+
+    private static func parseRSSDate(_ raw: String) -> Date? {
+        let trimmed = stripHTMLAndCDATA(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let iso = parseISO8601Date(trimmed) { return iso }
+        let formats = [
+            "EEE, dd MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "dd MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm:ss zzz",
+            "yyyy-MM-dd HH:mm:ss Z",
+            "yyyy-MM-dd HH:mm:ss"
+        ]
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        for fmt in formats {
+            df.dateFormat = fmt
+            if let d = df.date(from: trimmed) {
+                return d
+            }
+        }
+        return nil
+    }
+
     private static func fetchLiveAINews(customFeedURL: String) async -> [AIMarketNewsItem] {
         var collected: [AIMarketNewsItem] = []
 
         // 1. Optional user-configured X / RSSHub / JSON feed (highest priority!)
         let trimmedCustom = customFeedURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedCustom.isEmpty, let url = URL(string: trimmedCustom) {
-            let customItems = await fetchRSSOrJSONFeed(url: url, defaultHandle: "@CustomX", labelPrefix: "自定义X源")
+            let customItems = await fetchRSSOrJSONFeed(
+                url: url,
+                defaultHandle: "@CustomX",
+                labelPrefix: "自定义X源",
+                sourceKind: .tweet
+            )
             collected.append(contentsOf: customItems)
         }
 
@@ -255,18 +322,25 @@ public enum AIPricingMarketService {
         collected.append(contentsOf: claudeItems.prefix(2))
         collected.append(contentsOf: openaiItems.prefix(2))
 
-        // Always keep curated @_mohansolo & Tibo (@thsottiaux) reset trackers available as 1-tap X jump links
+        // Keep curated trackers as fallback & sort newest real timestamped items first
         let curated = AIPricingMarketSnapshot.defaultCuratedXNews()
         var merged: [AIMarketNewsItem] = []
         var seenTitles = Set<String>()
 
-        // Put live reset-highlighted items first, then curated trackers, then other live items
-        let sortedLive = collected.sorted { ($0.isResetHighlight ? 0 : 1) < ($1.isResetHighlight ? 0 : 1) }
+        let sortedLive = collected.sorted { lhs, rhs in
+            if let ld = lhs.publishedAt, let rd = rhs.publishedAt, abs(ld.timeIntervalSince(rd)) > 1 {
+                return ld > rd
+            }
+            if (lhs.publishedAt != nil) != (rhs.publishedAt != nil) {
+                return lhs.publishedAt != nil
+            }
+            return (lhs.isResetHighlight ? 0 : 1) < (rhs.isResetHighlight ? 0 : 1)
+        }
         for item in (sortedLive + curated) {
             let norm = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !norm.isEmpty, seenTitles.insert(norm).inserted else { continue }
             merged.append(item)
-            if merged.count >= 16 { break }
+            if merged.count >= 12 { break }
         }
         return merged
     }
@@ -312,22 +386,30 @@ public enum AIPricingMarketService {
                             }
                             let tweetID = (tweet["id_str"] as? String) ?? (tweet["id"] as? String) ?? ""
                             let createdRaw = (tweet["created_at"] as? String) ?? ""
-                            let shortDate = createdRaw.isEmpty ? "X Live" : "X · \(String(createdRaw.prefix(10)))"
+                            let parsedDate = parseTwitterDate(createdRaw)
                             let tweetURL = tweetID.isEmpty
                                 ? "https://x.com/\(screenName)"
                                 : "https://x.com/\(screenName)/status/\(tweetID)"
                             let headline = cleaned.count > 86 ? String(cleaned.prefix(86)) + "…" : cleaned
                             let fullSummary = cleaned.count > 420 ? String(cleaned.prefix(420)) + "…" : cleaned
+                            let (cat, isReset) = classifyNewsCategory(
+                                title: headline,
+                                summary: fullSummary,
+                                publishedAt: parsedDate,
+                                sourceKind: .tweet
+                            )
                             found.append(
                                 AIMarketNewsItem(
                                     id: "x-\(screenName)-\(tweetID.isEmpty ? String(cleaned.hashValue) : tweetID)",
                                     title: "[\(platformHint)] \(headline)",
                                     summary: fullSummary,
                                     authorHandle: displayAuthor,
-                                    category: .quotaReset,
-                                    publishedLabel: shortDate,
+                                    category: cat,
+                                    publishedLabel: "X 推文",
+                                    publishedAt: parsedDate,
+                                    sourceKind: .tweet,
                                     sourceURL: tweetURL,
-                                    isResetHighlight: true
+                                    isResetHighlight: isReset
                                 )
                             )
                             if found.count >= 3 { break }
@@ -343,7 +425,8 @@ public enum AIPricingMarketService {
             let rssItems = await fetchRSSOrJSONFeed(
                 url: rssHubURL,
                 defaultHandle: displayAuthor,
-                labelPrefix: "X · \(platformHint)",
+                labelPrefix: "X 推文",
+                sourceKind: .tweet,
                 requireResetKeyword: true
             )
             found.append(contentsOf: rssItems.prefix(3))
@@ -381,6 +464,7 @@ public enum AIPricingMarketService {
                     let selftext: String?
                     let permalink: String?
                     let subreddit: String?
+                    let created_utc: Double?
                 }
                 let data: Post
             }
@@ -423,15 +507,24 @@ public enum AIPricingMarketService {
                     return "r/\(post.subreddit ?? "AI")"
                 }()
                 let link = post.permalink.map { "https://www.reddit.com\($0)" } ?? "https://www.reddit.com"
+                let publishedAt = post.created_utc.map { Date(timeIntervalSince1970: $0) }
+                let (cat, isReset) = classifyNewsCategory(
+                    title: cleanTitle,
+                    summary: cleanBody,
+                    publishedAt: publishedAt,
+                    sourceKind: .news
+                )
                 return AIMarketNewsItem(
                     id: "reddit-\(post.id)",
                     title: cleanTitle,
-                    summary: cleanBody.isEmpty ? "来源：Reddit r/\(post.subreddit ?? "AI") 社区实测反馈（已通过 reset / quota 关键字筛选，正文未附带额外说明）。" : cleanBody,
+                    summary: cleanBody.isEmpty ? "来源：Reddit r/\(post.subreddit ?? "AI") 社区实测反馈（已通过 reset / quota 关键字筛选）。" : cleanBody,
                     authorHandle: author,
-                    category: .quotaReset,
+                    category: cat,
                     publishedLabel: "Reddit · r/\(post.subreddit ?? "AI")",
+                    publishedAt: publishedAt,
+                    sourceKind: .news,
                     sourceURL: link,
-                    isResetHighlight: true
+                    isResetHighlight: isReset
                 )
             }
         } catch {
@@ -467,7 +560,13 @@ public enum AIPricingMarketService {
                     || lower.contains("cursor") || lower.contains("gemini") || lower.contains("antigravity")
                     || lower.contains("mohansolo") || lower.contains("tibo")
                 guard isRelevant else { return nil }
-                let (cat, isReset) = classifyNewsCategory(title: rawTitle, summary: "")
+                let parsedDate = parseISO8601Date(hit.created_at ?? "")
+                let (cat, isReset) = classifyNewsCategory(
+                    title: rawTitle,
+                    summary: "",
+                    publishedAt: parsedDate,
+                    sourceKind: .news
+                )
                 let handle: String = {
                     if lower.contains("codex") || lower.contains("tibo") || lower.contains("openai") { return "@thsottiaux" }
                     if lower.contains("gemini") || lower.contains("antigravity") || lower.contains("google") || lower.contains("mohansolo") { return "@_mohansolo" }
@@ -483,7 +582,7 @@ public enum AIPricingMarketService {
                         return rawStory.count > 360 ? String(rawStory.prefix(360)) + "…" : rawStory
                     }
                     return isReset
-                        ? "来源：Hacker News 社区实时监测（\(dateLabel)）· 匹配 AI 额度重置 / 限流变动关键字。"
+                        ? "来源：Hacker News 社区监测（\(dateLabel)）· 涉及 AI 额度重置或限流变动。"
                         : "来源：Hacker News 社区动态（\(dateLabel)）· 涉及 AI 订阅套餐或模型配额更新。"
                 }()
                 return AIMarketNewsItem(
@@ -492,7 +591,9 @@ public enum AIPricingMarketService {
                     summary: inlineDetail,
                     authorHandle: handle,
                     category: cat,
-                    publishedLabel: "HN · \(dateLabel)",
+                    publishedLabel: "HN",
+                    publishedAt: parsedDate,
+                    sourceKind: .news,
                     sourceURL: link,
                     isResetHighlight: isReset
                 )
@@ -506,6 +607,7 @@ public enum AIPricingMarketService {
         url: URL,
         defaultHandle: String,
         labelPrefix: String,
+        sourceKind: AINewsSourceKind = .news,
         requireResetKeyword: Bool = false
     ) async -> [AIMarketNewsItem] {
         do {
@@ -530,9 +632,19 @@ public enum AIPricingMarketService {
                 if requireResetKeyword && !matchesStrictResetFilter(title: cleanTitle, summary: cleanDesc) {
                     continue
                 }
+                let rawPubDate = extractXMLTag("pubDate", from: raw)
+                let rawPublished = rawPubDate.isEmpty ? extractXMLTag("published", from: raw) : rawPubDate
+                let rawUpdated = rawPublished.isEmpty ? extractXMLTag("updated", from: raw) : rawPublished
+                let parsedDate = parseRSSDate(rawUpdated)
+
                 let rawLink = extractXMLTag("link", from: raw)
                 let cleanLink = stripHTMLAndCDATA(rawLink)
-                let (cat, isReset) = classifyNewsCategory(title: cleanTitle, summary: cleanDesc)
+                let (cat, isReset) = classifyNewsCategory(
+                    title: cleanTitle,
+                    summary: cleanDesc,
+                    publishedAt: parsedDate,
+                    sourceKind: sourceKind
+                )
                 let hay = (cleanTitle + " " + cleanDesc).lowercased()
                 let resolvedHandle: String = {
                     if defaultHandle != "@AIResetWire" { return defaultHandle }
@@ -549,6 +661,8 @@ public enum AIPricingMarketService {
                         authorHandle: resolvedHandle,
                         category: cat,
                         publishedLabel: labelPrefix,
+                        publishedAt: parsedDate,
+                        sourceKind: sourceKind,
                         sourceURL: cleanLink.isEmpty ? "https://x.com/\(resolvedHandle.dropFirst())" : cleanLink,
                         isResetHighlight: isReset || requireResetKeyword
                     )

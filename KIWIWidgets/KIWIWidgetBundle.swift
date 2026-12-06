@@ -1980,8 +1980,8 @@ struct KIWIAIPricingMatrixWidgetEntryView: View {
         case .accessoryInline:
             if mode == .mySubscriptions {
                 Text("AI订阅 \(pricing.formattedMonthlyBurnHeadline)/月")
-            } else if mode == .quotaNews, let firstNews = pricing.newsItems.first {
-                Text("⚡ \(firstNews.authorHandle) \(firstNews.title)")
+            } else if mode == .quotaNews, let firstNews = pricing.curatedQuotaNews.first {
+                Text("\(firstNews.resolvedCategory(relativeTo: entry.date).shortWidgetCode) \(firstNews.compactWidgetTimeText(relativeTo: entry.date)) · \(firstNews.title)")
             } else if let lowest = pricing.filteredRegionalItems().first {
                 Text("\(lowest.region.flag)\(lowest.region.shortName) \(pricing.formattedUnifiedPrice(for: lowest)) \(pricing.trendDisplay(for: lowest).badge)")
             } else {
@@ -2001,8 +2001,8 @@ struct KIWIAIPricingMatrixWidgetEntryView: View {
                     Text("\(pricing.formattedMonthlyBurnHeadline)/月 · \(pricing.formattedDailyAmortizedText)")
                         .font(.caption2.monospacedDigit())
                         .lineLimit(1)
-                } else if mode == .quotaNews, let firstNews = pricing.newsItems.first {
-                    Text("\(firstNews.authorHandle) · \(firstNews.title)")
+                } else if mode == .quotaNews, let firstNews = pricing.curatedQuotaNews.first {
+                    Text("[\(firstNews.resolvedCategory(relativeTo: entry.date).shortWidgetCode) \(firstNews.compactWidgetTimeText(relativeTo: entry.date))] \(firstNews.title)")
                         .font(.caption2)
                         .lineLimit(1)
                 } else if let topQuote = pricing.marketQuotes.first, mode == .tokenMarket {

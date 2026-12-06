@@ -806,8 +806,8 @@ public struct AIPricingMatrixContentView: View {
             }
             return pricing.formatInUnifiedCurrency(pricing.convertedAmount(20.0, from: "USD"))
         case .quotaNews:
-            let resetCount = pricing.newsItems.filter(\.isResetHighlight).count
-            return "\(max(1, resetCount)) 条"
+            let curatedCount = pricing.curatedQuotaNews.count
+            return "\(max(1, curatedCount)) 条"
         case .tokenMarket:
             if let first = pricing.marketQuotes.first {
                 let converted = pricing.convertedAmount(first.inputPerMillionUSD, from: "USD")
@@ -829,8 +829,8 @@ public struct AIPricingMatrixContentView: View {
             }
             return "美/土/日/港各区订阅折算"
         case .quotaNews:
-            if let top = pricing.newsItems.first {
-                return "\(top.authorHandle) · 额度重置直览"
+            if let top = pricing.curatedQuotaNews.first {
+                return "\(top.sourceKind.labelCN) · \(top.formattedTimestampText())"
             }
             return "Gemini / Codex 额度重置直览"
         case .tokenMarket:
@@ -899,14 +899,16 @@ public struct AIPricingMatrixContentView: View {
 
         case .quotaNews:
             let count = (size == .large || size == .extraLarge) ? 5 : 3
-            return pricing.newsItems.prefix(count).map { news in
-                TickerRow(
-                    code: news.isResetHighlight ? "重置" : "X",
+            let nowDate = Date()
+            return pricing.curatedQuotaNews.prefix(count).map { news in
+                let resolvedCat = news.resolvedCategory(relativeTo: nowDate)
+                return TickerRow(
+                    code: resolvedCat.shortWidgetCode,
                     title: news.title,
-                    value: news.authorHandle,
+                    value: news.compactWidgetTimeText(relativeTo: nowDate),
                     deltaBadge: nil,
                     isUp: false,
-                    isDown: news.isResetHighlight
+                    isDown: resolvedCat == .quotaReset
                 )
             }
 
