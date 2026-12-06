@@ -130,3 +130,21 @@
     - **编译验证**：双目标 0 错误 0 警告。
     - **真机确认**：在「大文件夹」页切换排列比例（1×1 / 2×4 / 4×4 / 纯点阵名）或改名后回到桌面，小组件瞬时更新且 Clear / Tinted / FullColor 三种桌面渲染模式显示 100% 正常。
   - **建议提交**：`perf(folder): cache 11x11 dot-matrix glyphs, unblock local widget timelines, and slim snapshot I/O`
+
+---
+
+### 阶段五：真机首轮实测反馈闭环修复（已定位并修复）
+- [x] **Task 7：修复 Instagram 等支持 Universal Link 应用点击无响应（“支持则直接跳转，不支持则中转跳转”）**
+  - **真机问题**：Task 2 将 `KIWILaunchUniversalLinkIntent` 替换为 `Button(intent: OpenURLIntent(universalURL))` 后，WidgetKit 静默拦截了非宿主域名的外部 `OpenURLIntent`，且原 `KIWILaunchUniversalLinkIntent` 被包裹在 `#if KIWI_WIDGET_EXTENSION` 内未写入主包 `Metadata.appintents` 并误加了 `supportedModes = [.background]`，导致 Instagram、YouTube、X 等 UL 应用点击无响应。
+  - **涉及文件**：`Shared/Services/RefreshIntent.swift`、`Shared/WidgetViews/KIWIModuleViews.swift`、`Shared/Models/KIWIModels.swift`
+  - **修复方案**：恢复 `Button(intent: KIWILaunchUniversalLinkIntent(...))`，移除 `#if KIWI_WIDGET_EXTENSION` 使其在 `KIWI` + `KIWIWidgets` 双 Target 同步注册 `Metadata.appintents`，保持 `openAppWhenRun = false`（不唤醒 KIWI）并通过 `OpensIntent`（`OpenURLIntent(url)`）直拉支持 UL 的应用；不支持 UL 的应用自动走极速中转。
+
+- [x] **Task 8：彻底消除中转跳转“先蓝屏再跳转”（`#000000` 纯黑关像素 + 修复 400ms 冷中转卡顿 + 禁止后台蓝壁纸快照）**
+  - **真机问题**：
+    1. `#060A14` 在 OLED 屏呈明显海军蓝（“蓝屏”），且中转退入 `.background` 时预挂载了默认“极光丝绸”蓝色壁纸的 `MainTabView` 快照；
+    2. `KIWIHostLaunchAppDelegate.configurationForConnecting` 在 `UIScene` 连接前过早调用了 `interceptIfNeeded`，导致 `UIApplication.shared.open` 失败并写入 `lastHandledKey` 屏蔽了随后的 `.onOpenURL`，被迫等满 400ms 缩放动画到 `.active` 才重试跳转。
+  - **涉及文件**：`KIWI/Assets.xcassets/LaunchBackground.colorset/Contents.json`、`KIWI/KIWIApp.swift`
+  - **修复方案**：
+    1. `LaunchBackground.colorset`、`UIWindow.backgroundColor` 与 `KIWIRelayCamouflagePlaceholderView` 全部改为 `#000000` 纯黑（OLED 像素物理关闭）；
+    2. `configurationForConnecting` 改为只调 `prepareColdRelayBackdrop()`（不提前 `open`、不污染 `lastHandledKey`），让 `.onOpenURL` 在场景连接瞬间第 1 行直接发出 `open`，并增加 `35ms` 极速挂载期重试；
+    3. 中转会话进入 `.background` 时保持 `#000000` 纯黑快照（不预挂载蓝色 `MainTabView`），仅当用户直接点开 KIWI 本体回到 `.active` 时即时挂载展示主界面。

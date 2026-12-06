@@ -1,45 +1,44 @@
 # KIWI 账号切换交接班记录 (`HANDOFF.md`)
 
-- **更新时间**：2026-12-06 22:13 (+08:00)
-- **当前所处阶段**：`PLAN.md` 中 **Task 0 ~ Task 6 已全部实施完毕**，每一步均通过 `KIWI` + `KIWIWidgets` 双 Target 零错误、零警告真实 `xcodebuild` 验证并独立 `git commit`，工作区干净。
-- **接班账号直接入口**：当前代码已处于随时可安装真机验收或开启下一项新功能的状态；若真机实测有细节微调反馈，请结合控制台日志与下方第 4 节防回归红线最小化调整。
+- **更新时间**：2026-12-06 22:47 (+08:00)
+- **当前所处阶段**：已完成 `PLAN.md` 全部优化任务（Task 0 ~ Task 6）以及真机首轮实测反馈闭环修复（Task 7 & Task 8：修复 Instagram 等支持 Universal Link 应用免唤醒直跳 + 彻底消除中转“先蓝屏再跳转”与 400ms 卡顿），双 Target 零错误零警告编译通过并已归档提交。
+- **接班账号直接入口**：当前工作区干净，可直接真机安装复测“支持 UL 应用直接跳转、不支持 UL 应用纯黑极速中转跳转”及 KIWI 本体冷热启动表现。
 
 ---
 
-## 1. 本班次刚完成的全部提交记录（可按单步独立回滚）
-| Commit | 对应任务 | 核心改动摘要 |
-| :--- | :--- | :--- |
-| `0e0d8af` | **Task 0** | 归档工作区既有 23 个已验证修改文件并建立 `AGENTS.md` / `PLAN.md` / `HANDOFF.md` 基线 |
-| `5678deb` | **Task 1** | `KIWI/Info.plist` 增加 `UIUserInterfaceStyle = Dark`，统一 `LaunchBackground.colorset`、`UIWindow` 与中转遮罩为 `#060A14` 黑曜底色，消除浅色模式闪白屏 |
-| `937f8a9` | **Task 2** | 文件夹支持 Universal Links 的应用升级为系统级 `Button(intent: OpenURLIntent(universalURL))`（0 宿主唤醒 + 0 扩展唤醒），修复 `1×1` `.widgetURL` 绕过 UL 问题 |
-| `d9d609e` | **Task 3** | 新增跨双 Target 的 `KIWILaunchAppRelayIntent`（兼容 iOS 18 `openAppWhenRun` 与 iOS 26+ `supportedModes = [.foreground(.immediate)]`），修复 `.systemSmall`（`2×2` / `1×2`）文件夹非 UL 图标点击跳编辑页问题 |
-| `f0b2e4a` | **Task 4** | 重构 `KIWILaunchRelayCoordinator`：移除 `240ms` 提前挂载定时器并修复 `.active` 0.32s 竞态，严格保持遮罩至 `scenePhase == .background`（目标 App 完全覆盖后）再解除并挂载主界面快照，支持首次打开系统弹窗挂起等待 |
-| `ed9f081` | **Task 5** | 新增只读 `KIWIHostLaunchAppDelegate`（不替换 `UISceneDelegate`）：正常点开 KIWI 本体第 0 帧直接挂载 `MainTabView`（零 12ms 空等），冷启动 `kiwi://launch` 连接阶段即刻直发跳转；未访问 Tab 惰性化内部壁纸与几何容器；移除冷启动无条件重载文件夹小组件 |
-| `87309a2` | **Task 6** | 为 `DotMatrixFolderSymbolGlyph` 增加 `NSLock` 静态 `11×11` 权重缓存；解除 `.localOnly` 小组件 Timeline 刷新的双点 CPU 采样阻塞；App Group JSON 写盘成功时不再重复写入 `UserDefaults.standard` 并后台清理历史超大图标键 |
+## 1. 真机反馈根因与本轮闭环修复记录
+
+### 问题 A：“ins这些都启动不了了”（支持 Universal Link 的应用点击无响应）
+- **确切根因**：
+  1. 此前 `937f8a9` 将 `Button(intent: KIWILaunchUniversalLinkIntent(...))` 改为了直接传系统 `Button(intent: OpenURLIntent(universalURL))`——在 WidgetKit 中，直接绑在 `Button` 上的 `OpenURLIntent` 仅允许打开宿主自身 Associated Domains 下的链接，外部三方域名（如 `instagram.com`、`youtube.com`、`x.com`、`applink.feishu.cn`）会被系统静默丢弃；
+  2. 原 `KIWILaunchUniversalLinkIntent` 被 `#if KIWI_WIDGET_EXTENSION` 隔离，未注册进主应用 `KIWI.app/Metadata.appintents`，且被误加了 `supportedModes = [.background]` 抑制了前台打开意图传递。
+- **已落地修复**：
+  - 恢复完整 38+ 款支持根路径 AASA 的 `builtInUniversalLink` 白名单与 `preferUniversalLinks = true` 默认策略（**支持则免唤醒直跳，不支持则走中转**）；
+  - 移除 `RefreshIntent.swift` 中 `KIWILaunchUniversalLinkIntent` 的 `#if KIWI_WIDGET_EXTENSION` 与 `[.background]` 限制，使双 Target 同步注册元数据，保持 `openAppWhenRun = false`（不唤醒 KIWI）并在扩展内返回 `.result(opensIntent: OpenURLIntent(url))` 直接拉起目标应用。
+
+### 问题 B：“跳转也是先蓝屏再跳转”（不支持 UL 的应用中转时先停留在蓝屏再跳走）
+- **确切根因（三重叠加）**：
+  1. **颜色偏蓝**：`LaunchBackground.colorset` 与 `KIWIRelayCamouflagePlaceholderView` 此前设为 `#060A14`（`RGB(6, 10, 20)`），在 iPhone OLED 屏幕上蓝色子像素发光，肉眼呈现明显深蓝屏；
+  2. **冷启动过早 `open` 导致 400ms 罚站**：`KIWIHostLaunchAppDelegate.configurationForConnecting` 在 `UIScene` 尚未连接挂载前就调用了 `interceptIfNeeded`，导致 `UIApplication.shared.open` 因无前台场景直接失败，同时写入了 `lastHandledKey` 把 20ms 后真正可跳转的 `.onOpenURL` 当成重复请求拦截丢弃，迫使 App 停留在蓝屏等满 400ms 缩放动画到 `scenePhase == .active` 才触发重试；
+  3. **热启动蓝壁纸快照**：中转退入 `.background` 时调用了 `mountMainUIImmediate()`，把默认“极光丝绸”亮蓝色光学壁纸的 `MainTabView` 存成了 SpringBoard 后台场景快照，导致第 2 次起热启动中转先放大蓝色主界面快照。
+- **已落地修复**：
+  - `LaunchBackground.colorset`、`UIWindow.backgroundColor` 与 `KIWIRelayCamouflagePlaceholderView` 统一改为 **`#000000` 纯黑**（OLED 像素物理关闭，零蓝光；若用户开启了同步本机壁纸则显示对应高斯模糊壁纸）；
+  - `configurationForConnecting` 改为只调 `prepareColdRelayBackdrop()`（仅置纯黑遮罩，不提前调 `open`、不写 `lastHandledKey`），让 `.onOpenURL` 在场景刚连接瞬间第 1 行直接发出 `UIApplication.shared.open`，并新增 `35ms` 挂载期极速重试；
+  - 中转进入 `.background` 时保持 `#000000` 纯黑快照（不预挂载蓝色 `MainTabView`）；当用户直接点桌面 KIWI 图标或从多任务切回 KIWI（`scenePhase == .active` 且无新中转 URL）时，20ms 内自动解除遮罩并挂载完整 `MainTabView`。
 
 ---
 
 ## 2. 当前构建状态（已真实编译验证）
-- **SDK 环境**：`Xcode / iPhoneOS27.2.sdk (iOS 27.2)`
-- **验证命令**（沙盒内 `swift-plugin-server` 宏插件 IPC 受限，须带 `BypassSandbox: true`）：
+- **验证命令**：
   ```bash
   xcodebuild -project KIWI.xcodeproj -scheme KIWI -configuration Debug -sdk iphoneos -derivedDataPath /tmp/kiwi_dd CODE_SIGNING_ALLOWED=NO build
   ```
-- **编译结果**：`KIWIWidgets` 与 `KIWI` 双目标 **`** BUILD SUCCEEDED **`（0 warnings, 0 errors）**。
+- **结果**：`KIWIWidgets` 与 `KIWI` 双目标 **`** BUILD SUCCEEDED **`（0 warnings, 0 errors）**。
 
 ---
 
-## 3. 待真机确认项（编译无法替代真机视觉验收）
-1. **浅色系统模式无白闪**：将手机调至系统「浅色模式」，测试杀后台冷启动 KIWI 本体、以及从文件夹点击微信/抖音/小红书，确认全程黑曜平滑过渡（或显示已同步模糊壁纸），无亮灰白闪屏。
-2. **Universal Links 零唤醒直达**：点击文件夹内的飞书、钉钉、知乎、Apple Music、地图、App Store、YouTube、ChatGPT、Telegram 等应用，确认秒开且后台多任务不新起 KIWI 卡片。
-3. **小号（Small）`2×2` / `1×2` 文件夹逐图标直达**：在桌面添加小号透明大文件夹并配置微信、支付宝、相机、设置等非 UL 应用，确认点击任一图标均准确拉起对应应用。
-4. **连续热启动中转无二次闪屏 & 本体回切正常**：连续 3–5 次从桌面文件夹点击不同 Scheme 应用（确认转场尾部不闪出 KIWI 主界面），随后直接点击桌面 KIWI 图标或从后台多任务切回 KIWI，确认主界面 100% 正常交互且 iPhone Duo 右侧竖向侧栏正常。
-
----
-
-## 4. 哪些细节绝对不能动（防回归高压线）
-1. **绝不能在 `KIWIHostLaunchAppDelegate` 中设置自定义 `UISceneConfiguration.delegateClass`**：一旦替换 SwiftUI 原生 `AppSceneDelegate`，会破坏 `WindowGroup` 与 iOS 27 Liquid Glass 导航栏及右侧竖向侧栏生命周期。
-2. **绝不能在跨应用转场完成前（`scenePhase != .background`）提前将 `isRelaying` 置回 `false`**：否则必现转场尾部闪出 `MainTabView` 的二次闪屏。
-3. **绝不能给微信、支付宝、小红书、抖音、淘宝、B站、美团、网易云、QQ音乐强加内置 Universal Link**：这些国内应用的 H5 根路径被 AASA 排除，填入 UL 会导致跳 Safari 网页而非打开 App。
-4. **绝不能直接运行 `xcodegen generate` 覆盖 `KIWI.xcodeproj/project.pbxproj`**：真机签名 `com.eat5kiwis.app` 与 Debug Entitlements 均维护在现有 `pbxproj` 中。
-5. **绝不能删除 `RefreshIntent.swift` 中的 `KIWILaunchUniversalLinkIntent` 兼容结构**：用户桌面可能驻留更新前已序列化的旧小组件快照，保留该结构体可确保平滑过渡不失效。
+## 3. 哪些细节绝对不能动（高压防回归线）
+1. **严禁在小组件 `Button(intent:)` 直接传 `OpenURLIntent(externalURL)`**，也**严禁给 `KIWILaunchUniversalLinkIntent` 加 `#if KIWI_WIDGET_EXTENSION` 或 `supportedModes = [.background]`**（会导致 Instagram 等 UL 应用再次点击无响应）。
+2. **严禁将 `LaunchBackground.colorset` 或中转遮罩改回非纯黑的深蓝/亮灰色**，也**严禁在中转 `.background` 回调中预挂载 `MainTabView`**（会导致热启动中转再次闪蓝屏）。
+3. **严禁在 `KIWIHostLaunchAppDelegate.configurationForConnecting` 中直接调用 `interceptIfNeeded` / `UIApplication.shared.open`**，也**严禁设置自定义 `UISceneConfiguration.delegateClass`**。
+4. **严禁给微信、支付宝、小红书、抖音、淘宝、B站、美团、网易云、QQ音乐强加内置 Universal Link**（它们的 AASA 排除了根路径，加了会跳进 Safari 网页）。

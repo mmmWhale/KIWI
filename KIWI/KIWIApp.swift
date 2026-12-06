@@ -26,7 +26,9 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
     private var lastHandledKey: String = ""
     private var lastHandledAt: Date = .distantPast
     private var didConfirmTargetOpen: Bool = false
+    private var didEnterBackgroundDuringRelay: Bool = false
     private var safetyRecoveryWorkItem: DispatchWorkItem? = nil
+    private var fastRetryWorkItem: DispatchWorkItem? = nil
     private var pendingInactiveRetry: (candidates: [URL], fallbackTab: String?, createdAt: Date)? = nil
 
     func isLaunchRelayURL(_ url: URL) -> Bool {
@@ -46,8 +48,11 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         if !active {
             safetyRecoveryWorkItem?.cancel()
             safetyRecoveryWorkItem = nil
+            fastRetryWorkItem?.cancel()
+            fastRetryWorkItem = nil
             pendingInactiveRetry = nil
             didConfirmTargetOpen = false
+            didEnterBackgroundDuringRelay = false
         }
         guard isRelaying != active else { return }
         var tx = Transaction(animation: nil)
@@ -57,16 +62,27 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         }
     }
 
+    /// Arms pitch-black relay mode at cold-launch `configurationForConnecting` (Frame 0) WITHOUT calling
+    /// `UIApplication.shared.open` while the scene is still unattached and WITHOUT poisoning `lastHandledKey`.
+    func prepareColdRelayBackdrop() {
+        didEnterBackgroundDuringRelay = false
+        setRelayingImmediate(true)
+        armSafetyRecovery(after: 1.15)
+    }
+
     private func armSafetyRecovery(after delay: TimeInterval = 0.95) {
         safetyRecoveryWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isRelaying else { return }
+            guard let self, self.isRelaying, !self.didEnterBackgroundDuringRelay else { return }
             #if canImport(UIKit)
             // If iOS is currently presenting a first-time "Open in <App>?" system confirmation alert
             // (`applicationState == .inactive`), keep camouflage steady until the user taps Open or Cancel!
             if UIApplication.shared.applicationState == .inactive,
                Date().timeIntervalSince(self.relayStartedAt) < 12.0 {
                 self.armSafetyRecovery(after: 0.45)
+                return
+            }
+            if UIApplication.shared.applicationState == .background {
                 return
             }
             #endif
@@ -83,13 +99,16 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
 
         let now = Date()
         let key = url.absoluteString
-        if key == lastHandledKey && now.timeIntervalSince(lastHandledAt) < 0.60 {
+        if key == lastHandledKey && now.timeIntervalSince(lastHandledAt) < 0.55 {
             return true
         }
         lastHandledKey = key
         lastHandledAt = now
         relayStartedAt = now
         didConfirmTargetOpen = false
+        didEnterBackgroundDuringRelay = false
+        fastRetryWorkItem?.cancel()
+        fastRetryWorkItem = nil
         pendingInactiveRetry = nil
 
         let candidates = resolveTargetCandidates(from: url)
@@ -101,10 +120,10 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
             return true
         }
 
-        // LINE 1: Mask host UI synchronously with zero animation so warm snapshots never flash,
-        // and immediately dispatch `UIApplication.shared.open` on the very same turn!
-        setRelayingImmediate(true)
+        // LINE 1: Dispatch `UIApplication.shared.open` SYNCHRONOUSLY FIRST (0ms before state mutation)
+        // so SpringBoard aborts KIWI's zoom transition immediately!
         openFirstAvailable(candidates, index: 0, fallbackTab: fallbackTab)
+        setRelayingImmediate(true)
         armSafetyRecovery(after: 1.05)
         return true
     }
@@ -160,13 +179,32 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
         if phase == .background {
-            // Target app now 100% covers KIWI: unmask and warm-mount `MainTabView` ONLY off-screen
-            // so SpringBoard never flashes KIWI mid-transition AND KIWI's App Switcher snapshot is real UI!
-            setRelayingImmediate(false)
-            mountMainUIImmediate()
+            safetyRecoveryWorkItem?.cancel()
+            safetyRecoveryWorkItem = nil
+            fastRetryWorkItem?.cancel()
+            fastRetryWorkItem = nil
+            pendingInactiveRetry = nil
+            if isRelaying {
+                // Keep `#000000` pitch-black camouflage in `.background` (NEVER pre-mount ocean-blue `MainTabView`!)
+                // so subsequent warm folder relays have a pure OLED-off snapshot with ZERO blue screen flash!
+                didEnterBackgroundDuringRelay = true
+            }
         } else if phase == .active {
+            if isRelaying && didEnterBackgroundDuringRelay {
+                // User tapped KIWI icon directly (or returned via App Switcher) after a previous relay:
+                // verify across 1 frame (~20ms) that no new `kiwi://launch` URL arrived, then reveal MainTabView!
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                    guard let self, self.isRelaying, self.didEnterBackgroundDuringRelay else { return }
+                    self.setRelayingImmediate(false)
+                    self.mountMainUIImmediate()
+                }
+                return
+            }
+
             if let retry = pendingInactiveRetry {
                 pendingInactiveRetry = nil
+                fastRetryWorkItem?.cancel()
+                fastRetryWorkItem = nil
                 if Date().timeIntervalSince(retry.createdAt) < 0.90 {
                     openFirstAvailable(
                         retry.candidates,
@@ -181,8 +219,6 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
 
             if isRelaying {
                 let elapsed = Date().timeIntervalSince(relayStartedAt)
-                // Only unmask in `.active` if sufficient time passed that the user either cancelled a prompt
-                // or manually switched back to KIWI; NEVER unmask during the initial 0..0.75s outgoing transition!
                 if elapsed >= 0.78 {
                     setRelayingImmediate(false)
                     mountMainUIImmediate()
@@ -269,8 +305,23 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
             if isRelaySession {
                 if allowInactiveRetry,
                    UIApplication.shared.applicationState != .active,
-                   Date().timeIntervalSince(relayStartedAt) < 0.75 {
+                   Date().timeIntervalSince(relayStartedAt) < 0.70 {
+                    // Cold-start scene is mid-attach: retry again in 35ms instead of stalling 400ms until `.active`!
                     pendingInactiveRetry = (candidates, fallbackTab, Date())
+                    fastRetryWorkItem?.cancel()
+                    let retryWork = DispatchWorkItem { [weak self] in
+                        guard let self, self.isRelaying, !self.didConfirmTargetOpen else { return }
+                        self.openFirstAvailable(
+                            candidates,
+                            index: 0,
+                            fallbackTab: fallbackTab,
+                            isRelaySession: true,
+                            allowInactiveRetry: true,
+                            completion: completion
+                        )
+                    }
+                    fastRetryWorkItem = retryWork
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: retryWork)
                     return
                 }
                 setRelayingImmediate(false)
@@ -289,9 +340,9 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if isRelaySession {
-                        // Hold camouflage completely still until `scenePhase == .background` (~380-450ms)
-                        // so `MainTabView` NEVER pops in mid-transition! Safety fallback remains armed
-                        // in case an in-place system URL never backgrounds the host scene.
+                        self.fastRetryWorkItem?.cancel()
+                        self.fastRetryWorkItem = nil
+                        self.pendingInactiveRetry = nil
                         self.didConfirmTargetOpen = true
                         self.armSafetyRecovery(after: 0.95)
                     }
@@ -321,13 +372,13 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
     }
 }
 
-/// Pure zero-color-step OLED obsidian placeholder matching `LaunchBackground.colorset` (`#060A14`)
-/// and `KIWIMainRootContainerView`, or synced blurred Home Screen wallpaper if enabled by the user.
-/// Eliminates daytime Light-Mode white flash on both KIWI cold launch and outgoing scheme relays.
+/// Pure `#000000` OLED pixel-off placeholder matching `LaunchBackground.colorset` (`#000000`),
+/// or synced blurred Home Screen wallpaper if enabled by the user.
+/// Eliminates both daytime white flash AND dark-navy blue screen (`#060A14`) during outgoing relays!
 private struct KIWIRelayCamouflagePlaceholderView: View {
-    static let baseColor = Color(red: 0.024, green: 0.039, blue: 0.078)
+    static let baseColor = Color.black
     #if canImport(UIKit)
-    static let baseUIColor = UIColor(red: 0.024, green: 0.039, blue: 0.078, alpha: 1.0)
+    static let baseUIColor = UIColor.black
     #endif
 
     var body: some View {
@@ -364,7 +415,8 @@ final class KIWIHostLaunchAppDelegate: NSObject, UIApplicationDelegate {
         var handledRelayURL = false
 
         for context in options.urlContexts {
-            if coordinator.interceptIfNeeded(context.url) {
+            if coordinator.isLaunchRelayURL(context.url) {
+                coordinator.prepareColdRelayBackdrop()
                 handledRelayURL = true
                 break
             }

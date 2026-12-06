@@ -2856,7 +2856,7 @@ public struct LargeFolderContentView: View {
         }
     }
 
-    // MARK: - Unified Folder App Launch Trigger (Zero-Process System OpenURLIntent + Fast Relay Fallback)
+    // MARK: - Unified Folder App Launch Trigger (100% Reliable Native Scheme Relay + Small Widget Per-Icon Intent)
 
     @ViewBuilder
     private func folderAppLaunchTrigger<Label: View>(
@@ -2866,9 +2866,9 @@ public struct LargeFolderContentView: View {
         #if KIWI_WIDGET_EXTENSION
         if folder.styleSettings.preferUniversalLinks,
            let universalURL = app.resolvedUniversalLinkURL {
-            // SystemIntent archived directly into WidgetKit snapshot: SpringBoard opens the target app
-            // with ZERO host-app wakeup AND ZERO widget-extension XPC wakeup!
-            Button(intent: OpenURLIntent(universalURL)) {
+            // NOTE: Never pass `OpenURLIntent(externalURL)` directly to `Button(intent:)` — WidgetKit drops
+            // external domains not owned by the host app! Must return via `OpensIntent` in `KIWILaunchUniversalLinkIntent`.
+            Button(intent: KIWILaunchUniversalLinkIntent(urlString: universalURL.absoluteString)) {
                 label()
             }
             .buttonStyle(.plain)

@@ -462,14 +462,17 @@ public struct KIWILaunchAppRelayIntent: AppIntent {
     }
 }
 
-// MARK: - Legacy Serialized Universal Link Intent Compatibility Shim (New Widgets Use Direct System OpenURLIntent)
+// MARK: - Zero-Host-Wakeup Direct Universal Link Launch Intent (Dual-Target Registered!)
+// IMPORTANT:
+// 1. MUST be compiled into BOTH `KIWI` and `KIWIWidgets` (never `#if KIWI_WIDGET_EXTENSION`) so `KIWI.app/Metadata.appintents`
+//    registers the intent for `appintentsd` / `chronod`!
+// 2. Keep `openAppWhenRun = false` WITHOUT restricting `supportedModes = [.background]` so `KIWIWidgets` runs `perform()`
+//    in-extension without waking `KIWI`, while `OpensIntent` (`OpenURLIntent(url)`) transitions directly into the target app!
 
-#if KIWI_WIDGET_EXTENSION
 public struct KIWILaunchUniversalLinkIntent: AppIntent {
     public static let title: LocalizedStringResource = "免唤醒直达应用"
-    public static let description = IntentDescription("通过 Universal Link 在桌面小组件直接打开目标应用，无需唤醒宿主 KIWI")
-    @available(iOS 26.0, *)
-    public static var supportedModes: IntentModes { [.background] }
+    public static let description = IntentDescription("通过 Universal Link 在桌面小组件直接打开支持直跳的目标应用，无需唤醒宿主 KIWI")
+    public static let openAppWhenRun: Bool = false
     public static let isDiscoverable: Bool = false
 
     @Parameter(title: "Universal Link")
@@ -493,4 +496,3 @@ public struct KIWILaunchUniversalLinkIntent: AppIntent {
         return .result(opensIntent: OpenURLIntent(URL(string: "https://apps.apple.com/")!))
     }
 }
-#endif
