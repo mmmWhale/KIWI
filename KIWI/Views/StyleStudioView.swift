@@ -1,4 +1,10 @@
 import SwiftUI
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+#if canImport(MediaPlayer)
+import MediaPlayer
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -7,6 +13,7 @@ import UIKit
 
 struct StyleStudioView: View {
     @EnvironmentObject private var store: KIWIStore
+    @EnvironmentObject private var wallpaperManager: KIWIDeviceWallpaperManager
     @Environment(\.openURL) private var openURL
     @Environment(\.kiwiIsWideCanvas) private var isWideCanvas
     @Environment(\.kiwiContentWidth) private var contentWidth
@@ -14,12 +21,14 @@ struct StyleStudioView: View {
     private enum StudioFilter: String, CaseIterable, Identifiable {
         case appearance = "视觉材质"
         case clockCalendarTodo = "时钟日历待办"
+        case musicCassette = "音乐磁带机"
         case otherWidgets = "天气电池文字"
 
         var id: String { rawValue }
     }
 
     @State private var activeFilter: StudioFilter = .appearance
+    @State private var showWallpaperSyncSheet: Bool = false
     @FocusState private var isTodoInputFocused: Bool
 
     // Clock Jump Feedback
@@ -92,6 +101,26 @@ struct StyleStudioView: View {
                         calendarTodoCard
                     }
 
+                case .musicCassette:
+                    if isWideCanvas {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(spacing: 14) {
+                                musicCassettePreviewCard
+                                focusSoundscapeStudioCard
+                            }
+                            .frame(width: colWidth, alignment: .top)
+
+                            VStack(spacing: 14) {
+                                thirdPartyMusicPlatformCard
+                            }
+                            .frame(width: colWidth, alignment: .top)
+                        }
+                    } else {
+                        musicCassettePreviewCard
+                        thirdPartyMusicPlatformCard
+                        focusSoundscapeStudioCard
+                    }
+
                 case .otherWidgets:
                     if isWideCanvas {
                         HStack(alignment: .top, spacing: 14) {
@@ -125,12 +154,26 @@ struct StyleStudioView: View {
         }
         .kiwiDismissKeyboardOnTap()
         .onChange(of: store.pendingQuickAction, initial: true) { _, action in
-            guard action == "addTodo" else { return }
-            activeFilter = .clockCalendarTodo
-            store.pendingQuickAction = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                isTodoInputFocused = true
+            guard let action else { return }
+            if action == "addTodo" {
+                activeFilter = .clockCalendarTodo
+                store.pendingQuickAction = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    isTodoInputFocused = true
+                }
+            } else if action == "musicCassette" {
+                activeFilter = .musicCassette
+                store.pendingQuickAction = nil
+                let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: store.nowPlaying)
+                if sampled != store.nowPlaying {
+                    store.nowPlaying = sampled
+                }
             }
+        }
+        .sheet(isPresented: $showWallpaperSyncSheet) {
+            DeviceWallpaperSyncSheet()
+                .environmentObject(store)
+                .environmentObject(wallpaperManager)
         }
         #if DEBUG
         .onAppear {
@@ -138,6 +181,7 @@ struct StyleStudioView: View {
             if let idx = args.firstIndex(of: "-kiwiStudioFilter"), idx + 1 < args.count {
                 switch args[idx + 1].lowercased() {
                 case "clock", "todo": activeFilter = .clockCalendarTodo
+                case "music", "cassette": activeFilter = .musicCassette
                 case "other", "weather": activeFilter = .otherWidgets
                 default: activeFilter = .appearance
                 }
@@ -149,6 +193,22 @@ struct StyleStudioView: View {
                 KIWIDotMatrixTitle("组件设置", theme: store.theme)
             }
             .kiwiNoGlassPill()
+
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    store.isPresentingDeskHUD = true
+                } label: {
+                    Image(systemName: "laptopcomputer")
+                }
+                .accessibilityLabel("进入 Duo 全屏副屏舱")
+
+                Button {
+                    store.saveAndReloadWidgets()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel("同步桌面组件样式")
+            }
 
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -163,31 +223,52 @@ struct StyleStudioView: View {
 
     // MARK: - Header & Filter Strip
 
+    @ViewBuilder
     private var headerAndFilterBar: some View {
-        HStack(spacing: 8) {
-            ForEach(StudioFilter.allCases) { tab in
-                let active = (activeFilter == tab)
-                Button {
-                    KIWIKeyboard.dismiss()
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
-                        activeFilter = tab
+        if contentWidth < 430 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(StudioFilter.allCases) { tab in
+                        studioFilterPill(tab, expand: false)
                     }
-                } label: {
-                    Text(tab.rawValue)
-                        .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule().fill(active ? Color.white : Color.white.opacity(0.08))
-                        )
-                        .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
                 }
-                .buttonStyle(.plain)
+            }
+        } else {
+            HStack(spacing: 8) {
+                ForEach(StudioFilter.allCases) { tab in
+                    studioFilterPill(tab, expand: true)
+                }
             }
         }
+    }
+
+    private func studioFilterPill(_ tab: StudioFilter, expand: Bool) -> some View {
+        let active = (activeFilter == tab)
+        return Button {
+            KIWIKeyboard.dismiss()
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                activeFilter = tab
+            }
+            if tab == .musicCassette {
+                let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: store.nowPlaying)
+                if sampled != store.nowPlaying {
+                    store.nowPlaying = sampled
+                }
+            }
+        } label: {
+            Text(tab.rawValue)
+                .font(active ? KIWIDesignTokens.pillActiveFont : KIWIDesignTokens.pillFont)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .frame(maxWidth: expand ? .infinity : nil)
+                .padding(.horizontal, expand ? 4 : 13)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule().fill(active ? Color.white : Color.white.opacity(0.08))
+                )
+                .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+        }
+        .buttonStyle(.plain)
     }
 
     private func sectionDividerTitle(_ title: String) -> some View {
@@ -1116,6 +1197,348 @@ struct StyleStudioView: View {
                     .frame(height: 82)
             }
         }
+    }
+
+    private var deviceWallpaperStudioCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("本机系统壁纸同步")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("模型内显示清晰系统桌面壁纸，模型外自动渲染同源高斯模糊背景")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.54))
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        showWallpaperSyncSheet = true
+                    } label: {
+                        Text(wallpaperManager.hasSyncedWallpaper ? "更换壁纸" : "同步壁纸")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(.black.opacity(0.92))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(Capsule().fill(accent))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if wallpaperManager.hasSyncedWallpaper {
+                    Toggle("启用本机同步壁纸", isOn: Binding(
+                        get: { store.theme.useDeviceWallpaper },
+                        set: { enabled in
+                            store.theme.useDeviceWallpaper = enabled
+                            store.theme.wallpaperRevision &+= 1
+                            store.saveHostPreferencesAsync()
+                        }
+                    ))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .tint(accent)
+                }
+            }
+        }
+    }
+
+    // MARK: - Music Cassette & Third-Party Music Platform Studio (组件设置 → 音乐磁带机)
+
+    private var musicCassettePreviewCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        let isPlaying = store.nowPlaying.effectiveIsPlaying
+        let tick: TimeInterval = isPlaying ? 0.12 : 30.0
+
+        return TimelineView(.periodic(from: .now, by: tick)) { context in
+            let liveRadians = isPlaying
+                ? (context.date.timeIntervalSinceReferenceDate * 1.65).truncatingRemainder(dividingBy: .pi * 2.0)
+                : Double(store.nowPlaying.reelPhaseStep) * (.pi / 4.0)
+
+            KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+                VStack(alignment: .leading, spacing: 13) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Circle()
+                            .fill(isPlaying ? accent : Color.white.opacity(0.32))
+                            .frame(width: 7, height: 7)
+                            .shadow(color: isPlaying ? accent.opacity(0.75) : .clear, radius: 4)
+
+                        Text("点阵音乐磁带机 · 桌面组件预览")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            store.nowPlaying.deckStyle = (store.nowPlaying.deckStyle == .dualReelCassette)
+                                ? .spectrumColumns
+                                : .dualReelCassette
+                            store.saveAndReloadWidgets()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: store.nowPlaying.deckStyle.symbolName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(store.nowPlaying.deckStyle == .dualReelCassette ? "双转轮磁带" : "7行频谱柱")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.white.opacity(0.86))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    NowPlayingMatrixContentView(
+                        nowPlaying: store.nowPlaying,
+                        theme: store.theme,
+                        size: .medium,
+                        liveReelRadiansOverride: liveRadians
+                    )
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+                            )
+                    )
+
+                    // Source Mode Switcher (Automatic System/Third-Party Media vs Focus Soundscape)
+                    HStack(spacing: 8) {
+                        ForEach(NowPlayingAudioSourceMode.allCases) { mode in
+                            let selected = (store.nowPlaying.sourceMode == mode)
+                            Button {
+                                switchAudioSourceInStudio(to: mode)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: mode == .systemMusic ? "music.note" : "waveform")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(mode == .systemMusic ? "自动适配媒体" : mode.displayName)
+                                        .font(.system(size: 11.5, weight: selected ? .bold : .medium, design: .rounded))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7.5)
+                                .background(Capsule().fill(selected ? accent : Color.white.opacity(0.08)))
+                                .foregroundStyle(selected ? Color.black.opacity(0.92) : .white.opacity(0.84))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var thirdPartyMusicPlatformCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        let np = store.nowPlaying
+        let isPlaying = np.effectiveIsPlaying
+
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        Text("第三方与系统媒体自动适配（免配置）")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                        Text("无需挑选平台或配置快捷指令，自动感应并直接控制当前正在播放的 QQ音乐、网易云、汽水音乐、Spotify、小宇宙、B 站与 Apple Music")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.56))
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        NowPlayingAndSoundService.shared.performInAppTogglePlayPause(
+                            store: store,
+                            forceSystemMusic: true
+                        )
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(isPlaying ? "暂停" : "播放")
+                                .font(.system(size: 10.5, weight: .bold))
+                        }
+                        .foregroundStyle(.black.opacity(0.92))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(accent))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(
+                            np.isOtherAppAudioPlaying || np.isSystemPlaying
+                                ? Color(kiwiHex: "#34D399")
+                                : (np.isThirdPartyPausedByKIWI ? Color.orange : Color.white.opacity(0.28))
+                        )
+                        .frame(width: 7.5, height: 7.5)
+                    Text(
+                        np.isOtherAppAudioPlaying
+                            ? "已自动检测到第三方媒体正在播放 · 桌面小组件点按即可一键暂停"
+                            : (np.isThirdPartyPausedByKIWI
+                                ? "已由 KIWI 暂停外部音频 · 再次点按即可自动恢复继续播放"
+                                : (np.hasSystemTrack
+                                    ? "当前已接入 Apple Music：\(np.trackTitle)"
+                                    : "打开任意音乐/播客 App 开始播放后，桌面点阵磁带机将自动感知并接管播控"))
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.76))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.055))
+                )
+            }
+        }
+    }
+
+    private var focusSoundscapeStudioCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("内置专注声景磁带库")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                        Text("5 盘程序化合成无缝立体声专注声景，支持与工作倒计时联动")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.54))
+                    }
+                    Spacer()
+                    Button {
+                        toggleFocusSoundscapeInStudio()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: store.nowPlaying.isSoundscapePlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(store.nowPlaying.isSoundscapePlaying ? "停止试听" : "试听声景")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(store.nowPlaying.isSoundscapePlaying ? Color.black : accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(store.nowPlaying.isSoundscapePlaying ? accent : accent.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(FocusSoundscapePreset.allCases) { preset in
+                            let active = (store.nowPlaying.selectedSoundscape == preset)
+                            Button {
+                                selectSoundscapePresetInStudio(preset)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: preset.symbolName)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(preset.displayName)
+                                        .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
+                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
+                                .foregroundStyle(active ? Color.black : .white.opacity(0.86))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.62))
+                    Slider(
+                        value: Binding(
+                            get: { store.nowPlaying.soundscapeVolume },
+                            set: { newVol in
+                                store.nowPlaying.soundscapeVolume = newVol
+                                #if canImport(AVFoundation)
+                                KIWIFocusSoundEngine.shared.setVolume(newVol)
+                                #endif
+                                store.saveHostPreferencesAsync()
+                            }
+                        ),
+                        in: 0.08...1.0
+                    )
+                    .tint(accent)
+                    Text("\(Int((store.nowPlaying.soundscapeVolume * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 36, alignment: .trailing)
+                }
+
+                Toggle(
+                    isOn: Binding(
+                        get: { store.nowPlaying.syncSoundscapeWithWorkTimer },
+                        set: { enabled in
+                            store.nowPlaying.syncSoundscapeWithWorkTimer = enabled
+                            store.saveAndReloadWidgets()
+                        }
+                    )
+                ) {
+                    Text("开启/重置工作计时器时自动启停专注声景")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.84))
+                }
+                .tint(accent)
+            }
+        }
+    }
+
+    private func switchAudioSourceInStudio(to mode: NowPlayingAudioSourceMode) {
+        Task { @MainActor in
+            if mode == .systemMusic {
+                if store.nowPlaying.preferredPlatform == .appleMusic {
+                    #if canImport(MediaPlayer)
+                    _ = await NowPlayingAndSoundService.shared.requestMediaLibraryPermissionIfNeeded()
+                    #endif
+                }
+                store.nowPlaying.isSoundscapePlaying = false
+                #if canImport(AVFoundation)
+                KIWIFocusSoundEngine.shared.stop()
+                #endif
+                var copy = store.nowPlaying
+                copy.sourceMode = .systemMusic
+                store.nowPlaying = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: copy)
+            } else {
+                store.nowPlaying.sourceMode = .focusSoundscape
+            }
+            store.saveAndReloadWidgets()
+        }
+    }
+
+    private func toggleFocusSoundscapeInStudio() {
+        store.nowPlaying.sourceMode = .focusSoundscape
+        store.nowPlaying.isSoundscapePlaying.toggle()
+        store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 1) % 8
+        #if canImport(AVFoundation)
+        KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+        #endif
+        store.saveAndReloadWidgets()
+    }
+
+    private func selectSoundscapePresetInStudio(_ preset: FocusSoundscapePreset) {
+        store.nowPlaying.sourceMode = .focusSoundscape
+        store.nowPlaying.selectedSoundscape = preset
+        store.nowPlaying.isSoundscapePlaying = true
+        store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 1) % 8
+        #if canImport(AVFoundation)
+        KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+        #endif
+        store.saveAndReloadWidgets()
     }
 
     // MARK: - Helpers (Calendar & Weather Actions)

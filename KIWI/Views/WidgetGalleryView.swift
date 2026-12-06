@@ -10,6 +10,7 @@ import WidgetKit
 
 struct WidgetGalleryView: View {
     @EnvironmentObject private var store: KIWIStore
+    @EnvironmentObject private var wallpaperManager: KIWIDeviceWallpaperManager
     @Environment(\.openURL) private var openURL
     @Environment(\.kiwiContentSize) private var envContentSize
     @Binding var wallpaperIndex: Int
@@ -94,6 +95,7 @@ struct WidgetGalleryView: View {
     @State private var showWeatherEditor: Bool = false
     @State private var showFolderQuickEditor: Bool = false
     @State private var showDotTextEditor: Bool = false
+    @State private var showWallpaperSyncSheet: Bool = false
     @State private var folderRenameDraft: String = ""
     @State private var dotTextDraft: String = ""
     @State private var dotSubDraft: String = ""
@@ -218,6 +220,26 @@ struct WidgetGalleryView: View {
             .onAppear {
                 if !didSyncInitialPosture {
                     localPosture = store.theme.duoPosture
+                    #if DEBUG
+                    let args = ProcessInfo.processInfo.arguments
+                    if let idx = args.firstIndex(of: "-kiwiPosture"), idx + 1 < args.count {
+                        switch args[idx + 1].lowercased() {
+                        case "unfolded", "book": localPosture = .unfoldedInner
+                        case "folded", "outer": localPosture = .foldedOuter
+                        case "flex", "stand": localPosture = .tabletopFlex
+                        default: localPosture = .auto
+                        }
+                    }
+                    if let idx = args.firstIndex(of: "-kiwiStyle"), idx + 1 < args.count {
+                        switch args[idx + 1].lowercased() {
+                        case "pure", "dotmatrixpure": store.applyGlobalStyle(.dotMatrixPure)
+                        case "frosted", "frostedblur": store.applyGlobalStyle(.frostedBlur)
+                        case "md3", "materialyou": store.applyGlobalStyle(.materialYou)
+                        case "glass", "liquidglass": store.applyGlobalStyle(.liquidGlass)
+                        default: break
+                        }
+                    }
+                    #endif
                     didSyncInitialPosture = true
                 }
                 if viewport.size.width > 1 {
@@ -268,15 +290,29 @@ struct WidgetGalleryView: View {
 
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.32)) {
-                        wallpaperIndex = (wallpaperIndex + 1) % SimulatedHomeWallpaper.presetNames.count
-                    }
-                    let name = SimulatedHomeWallpaper.presetNames[wallpaperIndex % SimulatedHomeWallpaper.presetNames.count]
-                    showStatusBanner("壁纸：\(name)")
+                    cycleOrSyncWallpaper()
                 } label: {
-                    Image(systemName: "sparkles")
+                    Image(systemName: store.theme.useDeviceWallpaper && wallpaperManager.hasSyncedWallpaper ? "photo" : "sparkles")
                 }
-                .accessibilityLabel("切换预览壁纸")
+                .contextMenu {
+                    Button {
+                        showWallpaperSyncSheet = true
+                    } label: {
+                        Label(
+                            wallpaperManager.hasSyncedWallpaper ? "更换本机壁纸..." : "导入本机壁纸...",
+                            systemImage: "photo.on.rectangle.angled"
+                        )
+                    }
+                    if wallpaperManager.hasSyncedWallpaper {
+                        Button(role: .destructive) {
+                            wallpaperManager.clearWallpaper(store: store)
+                            showStatusBanner("已清除本机壁纸")
+                        } label: {
+                            Label("清除本机壁纸", systemImage: "trash")
+                        }
+                    }
+                }
+                .accessibilityLabel("切换或同步本机壁纸")
 
                 Button {
                     Task { @MainActor in
@@ -301,6 +337,43 @@ struct WidgetGalleryView: View {
         }
         .sheet(isPresented: $showDotTextEditor) {
             dotTextQuickEditorSheet
+        }
+        .sheet(isPresented: $showWallpaperSyncSheet) {
+            DeviceWallpaperSyncSheet()
+                .environmentObject(store)
+                .environmentObject(wallpaperManager)
+        }
+    }
+
+    @MainActor
+    private func cycleOrSyncWallpaper() {
+        let presetCount = SimulatedHomeWallpaper.presetNames.count
+        if store.theme.useDeviceWallpaper && wallpaperManager.hasSyncedWallpaper {
+            store.theme.useDeviceWallpaper = false
+            wallpaperIndex = 0
+            store.theme.wallpaperRevision &+= 1
+            store.saveHostPreferencesAsync()
+            showStatusBanner("壁纸：\(SimulatedHomeWallpaper.presetNames[0])")
+            return
+        }
+
+        let nextIdx = wallpaperIndex + 1
+        if nextIdx >= presetCount {
+            wallpaperManager.loadCachedIfNeeded()
+            if wallpaperManager.hasSyncedWallpaper {
+                store.theme.useDeviceWallpaper = true
+                store.theme.wallpaperRevision &+= 1
+                store.saveHostPreferencesAsync()
+                showStatusBanner("壁纸：本机同步壁纸")
+            } else {
+                showWallpaperSyncSheet = true
+            }
+        } else {
+            store.theme.useDeviceWallpaper = false
+            wallpaperIndex = nextIdx
+            store.theme.wallpaperRevision &+= 1
+            store.saveHostPreferencesAsync()
+            showStatusBanner("壁纸：\(SimulatedHomeWallpaper.presetNames[nextIdx])")
         }
     }
 
@@ -458,9 +531,21 @@ struct WidgetGalleryView: View {
                     currentForm: currentForm,
                     splitWithSpacer: false
                 )
-                .frame(minWidth: stripWidth, alignment: viewportSize.width >= 560 ? .leading : .center)
+                .padding(.trailing, 14)
+                .frame(minWidth: stripWidth, alignment: .leading)
             }
             .frame(width: stripWidth, height: 30)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.92),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
         }
     }
 
@@ -469,7 +554,8 @@ struct WidgetGalleryView: View {
         currentForm: ResolvedDuoFormFactor,
         splitWithSpacer: Bool
     ) -> some View {
-        HStack(spacing: 6) {
+        let hPad: CGFloat = splitWithSpacer ? 10 : 8.5
+        return HStack(spacing: splitWithSpacer ? 6 : 5) {
             ForEach(iPhoneDuoPosture.allCases) { pos in
                 let active = (!showLockScreenInsideDuo && effectivePosture == pos)
                 Button {
@@ -478,15 +564,17 @@ struct WidgetGalleryView: View {
                     HStack(spacing: 4) {
                         Image(systemName: pos.symbolName)
                             .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 12, height: 12)
                         Text(pos.displayName)
                             .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
+                    .padding(.horizontal, hPad)
+                    .frame(height: 28)
                     .background(Capsule().fill(active ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
-                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.84))
+                    .overlay(Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.14), lineWidth: 0.7))
+                    .foregroundStyle(active ? Color.black : Color.white.opacity(0.86))
                 }
                 .buttonStyle(.plain)
             }
@@ -497,34 +585,17 @@ struct WidgetGalleryView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "lock.iphone")
                         .font(.system(size: 10.5, weight: .semibold))
+                        .frame(width: 12, height: 12)
                     Text("锁屏组件")
                         .font(.system(size: 11, weight: showLockScreenInsideDuo ? .bold : .medium, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
+                .padding(.horizontal, hPad)
+                .frame(height: 28)
                 .background(Capsule().fill(showLockScreenInsideDuo ? store.theme.accent.primaryColor : Color.white.opacity(0.08)))
-                .foregroundStyle(showLockScreenInsideDuo ? Color.black : Color.white.opacity(0.84))
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                store.isPresentingDeskHUD = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "display")
-                        .font(.system(size: 10, weight: .bold))
-                    Text("全屏副屏舱")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(Capsule().fill(store.theme.accent.primaryColor.opacity(0.18)))
-                .overlay(Capsule().strokeBorder(store.theme.accent.primaryColor.opacity(0.50), lineWidth: 0.8))
-                .foregroundStyle(store.theme.accent.primaryColor)
+                .overlay(Capsule().strokeBorder(showLockScreenInsideDuo ? Color.clear : Color.white.opacity(0.14), lineWidth: 0.7))
+                .foregroundStyle(showLockScreenInsideDuo ? Color.black : Color.white.opacity(0.86))
             }
             .buttonStyle(.plain)
 
@@ -546,17 +617,17 @@ struct WidgetGalleryView: View {
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 11, height: 11)
+                        .frame(width: 12, height: 12)
                     Text(store.theme.style.shortName)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(Capsule().fill(Color.white.opacity(0.10)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
-                .foregroundStyle(.white.opacity(0.88))
+                .frame(height: 28)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+                .foregroundStyle(.white.opacity(0.86))
             }
             .buttonStyle(.plain)
 
@@ -568,17 +639,18 @@ struct WidgetGalleryView: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: store.theme.combinePlatformsInOneCard ? "rectangle.stack.fill" : "square.grid.2x2")
-                        .font(.system(size: 10))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .frame(width: 12, height: 12)
                     Text(store.theme.combinePlatformsInOneCard ? "同屏额度" : "独立分卡")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(Capsule().fill(Color.white.opacity(0.10)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
-                .foregroundStyle(.white.opacity(0.88))
+                .frame(height: 28)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+                .foregroundStyle(.white.opacity(0.86))
             }
             .buttonStyle(.plain)
 
@@ -590,14 +662,15 @@ struct WidgetGalleryView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: zoomUnfolded1to1 ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 10.5, weight: .bold))
+                            .frame(width: 12, height: 12)
                         Text(zoomUnfolded1to1 ? "全景双屏" : "1:1 滑动双屏")
                             .font(.system(size: 11, weight: .bold, design: .rounded))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
+                    .frame(height: 28)
                     .background(Capsule().fill(Color.white))
                     .foregroundStyle(.black)
                 }
@@ -861,10 +934,13 @@ struct WidgetGalleryView: View {
             .opacity(isFolded ? 1.0 : 0.0)
             .allowsHitTesting(false)
 
-            // Internal Seamless Crease-Free OLED Viewport (Zero blur-pass GPU wallpaper!)
+            // Internal Seamless Crease-Free OLED Viewport (Crisp Device Wallpaper Inside Model!)
             ZStack {
                 DuoFastGPUWallpaper(
                     presetIndex: wallpaperIndex,
+                    useDeviceWallpaper: store.theme.useDeviceWallpaper,
+                    crispDeviceWallpaper: wallpaperManager.crispImage,
+                    screenSize: CGSize(width: screenW, height: screenH),
                     accent: store.theme.accent.primaryColor
                 )
 
@@ -1177,15 +1253,16 @@ struct WidgetGalleryView: View {
                 duoMiniDockIcon(symbol: "message.fill") {
                     selectedTab = .folders
                 }
-                duoMiniDockIcon(symbol: "camera.fill") {
-                    selectedTab = .studio
+                duoMiniDockIcon(symbol: "display") {
+                    store.isPresentingDeskHUD = true
                 }
+                .accessibilityLabel("进入全屏副屏舱")
                 duoMiniDockIcon(symbol: "lock.iphone") {
                     toggleLockScreenSmoothly()
                 }
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 5)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 4)
             .background(
                 Capsule()
                     .fill(Color.white.opacity(0.06))
@@ -1247,7 +1324,7 @@ struct WidgetGalleryView: View {
     }
 
     private var duoLarge5GRingBadge: some View {
-        duo5GBatteryRingBadge(diameter: 28)
+        duo5GBatteryRingBadge(diameter: 30)
     }
 
     // MARK: - 3. 90° Tabletop Flex Screen Content (Clean Upper HUD + Lower Touch Deck)
@@ -1851,7 +1928,10 @@ struct WidgetGalleryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(width: cardWidth, height: height)
-            .onTapGesture { selectedTab = .tools }
+            .onTapGesture {
+                store.pendingQuickAction = "musicCassette"
+                selectedTab = .studio
+            }
         }
     }
 
@@ -1923,14 +2003,18 @@ struct WidgetGalleryView: View {
     private func canonicalLargeFolderCard(cardWidth: CGFloat, height: CGFloat) -> some View {
         let folder = store.folders.first ?? KIWIStore.defaultSnapshot().folders[0]
         let folderTheme = folder.resolvedTheme(fallback: store.theme)
-        let cardPad: CGFloat = folder.gridLayout == .grid1x1 ? 0 : (folder.gridLayout == .grid1x2 ? 6 : 16)
+        let isTextOnly = folder.styleSettings.textOnlyDotMatrix
+        let cardPad: CGFloat = (folder.gridLayout == .grid1x1 && !isTextOnly)
+            ? 0
+            : (folder.gridLayout == .grid1x2 ? 6 : (isTextOnly || folder.gridLayout == .grid4x2 ? 12 : 16))
 
         return KIWISurfaceCard(theme: folderTheme, cornerRadius: 26, padding: cardPad) {
             LargeFolderContentView(
                 folder: folder,
-                theme: store.theme,
+                theme: folderTheme,
                 size: .large,
-                fitContainer: true
+                fitContainer: true,
+                ignoreFolderStyleOverride: true
             )
         }
         .frame(width: cardWidth, height: height)
@@ -2259,11 +2343,34 @@ struct WidgetGalleryView: View {
 
 private struct DuoFastGPUWallpaper: View {
     var presetIndex: Int
+    var useDeviceWallpaper: Bool = false
+    #if canImport(UIKit)
+    var crispDeviceWallpaper: UIImage? = nil
+    #endif
+    var screenSize: CGSize = CGSize(width: 336, height: 504)
     var accent: Color
 
     var body: some View {
         ZStack {
-            switch presetIndex % 4 {
+            #if canImport(UIKit)
+            if useDeviceWallpaper, let crisp = crispDeviceWallpaper {
+                Image(uiImage: crisp)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: screenSize.width, height: screenSize.height)
+                    .clipped()
+            } else {
+                presetBackdrop
+            }
+            #else
+            presetBackdrop
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var presetBackdrop: some View {
+        switch presetIndex % 4 {
             case 0:
                 LinearGradient(
                     colors: [
@@ -2327,7 +2434,6 @@ private struct DuoFastGPUWallpaper: View {
             }
         }
     }
-}
 
 // MARK: - Reusable Weather City Editor Sheet
 

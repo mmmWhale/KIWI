@@ -2746,7 +2746,12 @@ public struct LargeFolderContentView: View {
         case .pureWhite:
             return Color(red: 0.99, green: 0.995, blue: 1.0)
         case .auto:
-            return fTheme.accent.primaryColor
+            switch fTheme.style {
+            case .dotMatrixPure:
+                return fTheme.resolvedDotColor
+            case .materialYou, .frostedBlur, .liquidGlass:
+                return fTheme.accent.primaryColor
+            }
         default:
             return fTheme.resolvedDotColor
         }
@@ -2787,20 +2792,32 @@ public struct LargeFolderContentView: View {
                 let maxBoxByW = (geo.size.width - CGFloat(max(0, cols - 1)) * colGap) / CGFloat(cols)
                 let maxCap: CGFloat = cols == 2 ? 108 : 84
                 let boxSize = max(16, min(maxCap, min(maxBoxByH, maxBoxByW)))
-                let columns = Array(repeating: GridItem(.flexible(), spacing: colGap), count: cols)
 
                 VStack(alignment: .leading, spacing: headerGap) {
                     if showHeader {
                         folderHeaderView(fTheme: fTheme, themeColor: themeColor, useDotStyle: useDotStyle)
                     }
 
-                    LazyVGrid(columns: columns, spacing: rowGap) {
-                        ForEach(items) { app in
-                            Link(destination: app.widgetRelayLaunchURL) {
-                                VStack(spacing: showLabels ? 3 : 0) {
-                                    appGlassSquircle(app: app, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
-                                    if showLabels {
-                                        folderAppLabel(app.name, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
+                    // Deterministic VStack/HStack row grid (zero LazyVGrid-in-GeometryReader stall during mode switches)
+                    VStack(spacing: rowGap) {
+                        ForEach(0..<actualRows, id: \.self) { r in
+                            HStack(spacing: colGap) {
+                                ForEach(0..<cols, id: \.self) { c in
+                                    let idx = r * cols + c
+                                    if idx < items.count {
+                                        let app = items[idx]
+                                        folderAppLaunchTrigger(app: app) {
+                                            VStack(spacing: showLabels ? 3 : 0) {
+                                                appGlassSquircle(app: app, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
+                                                if showLabels {
+                                                    folderAppLabel(app.name, fTheme: fTheme, themeColor: themeColor, boxSize: boxSize, useDotStyle: useDotStyle)
+                                                }
+                                            }
+                                            .frame(maxWidth: .infinity)
+                                        }
+                                    } else {
+                                        Color.clear
+                                            .frame(maxWidth: .infinity, maxHeight: 1)
                                     }
                                 }
                             }
@@ -2824,7 +2841,7 @@ public struct LargeFolderContentView: View {
 
                 LazyVGrid(columns: columns, spacing: cols >= 6 ? 8 : (size == .large ? 12 : 10)) {
                     ForEach(items) { app in
-                        Link(destination: app.launchURL) {
+                        folderAppLaunchTrigger(app: app) {
                             VStack(spacing: showLabels ? 4 : 0) {
                                 appGlassSquircle(app: app, fTheme: fTheme, themeColor: themeColor, boxSize: defaultBox, useDotStyle: useDotStyle)
                                 if showLabels {
@@ -2837,6 +2854,33 @@ public struct LargeFolderContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    // MARK: - Unified Folder App Launch Trigger (iOS 18.1+ OpenURLIntent Priority + Fast Relay Fallback)
+
+    @ViewBuilder
+    private func folderAppLaunchTrigger<Label: View>(
+        app: LauncherAppItem,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        if #available(iOS 18.1, *),
+           folder.styleSettings.preferUniversalLinks,
+           let universalURL = app.resolvedUniversalLinkURL {
+            Button(intent: KIWILaunchUniversalLinkIntent(urlString: universalURL.absoluteString)) {
+                label()
+            }
+            .buttonStyle(.plain)
+        } else {
+            Link(destination: app.widgetRelayLaunchURL) {
+                label()
+            }
+        }
+        #else
+        Link(destination: app.launchURL) {
+            label()
+        }
+        #endif
     }
 
     // MARK: - Shortcuts-Style Text-Only Glowing Dot-Matrix App Name Tiles (Zero App Icon!)
@@ -2860,20 +2904,18 @@ public struct LargeFolderContentView: View {
             let tileW = max(24, (geo.size.width - CGFloat(cols - 1) * colGap) / CGFloat(cols))
             let tileH = max(22, (availH - CGFloat(rows - 1) * rowGap) / CGFloat(rows))
             let tileRadius = min(20, min(tileW, tileH) * 0.28)
-            let showLaunchArrow = (tileH >= 48 && tileW >= 74)
-            let horizPad: CGFloat = tileW >= 100 ? 13 : (tileW >= 68 ? 9 : 5)
-            let vertPad: CGFloat = tileH >= 58 ? 11 : (tileH >= 42 ? 8 : 5)
+            let horizPad: CGFloat = tileW >= 100 ? 12 : (tileW >= 68 ? 8 : 5)
             let nameTargetH: CGFloat = {
                 if folder.gridLayout == .grid1x1 {
-                    return min(26, tileH * 0.24)
+                    return min(28, tileH * 0.28)
                 }
                 if tileH >= 64 {
-                    return 16.5
+                    return 18.5
                 }
                 if tileH >= 46 {
-                    return 14.5
+                    return 16.0
                 }
-                return max(10.5, tileH * 0.36)
+                return max(11.5, min(15.0, tileH * 0.42))
             }()
 
             VStack(alignment: .leading, spacing: headerGap) {
@@ -2892,95 +2934,36 @@ public struct LargeFolderContentView: View {
                                     let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
                                         ? appTint
                                         : themeColor
-                                    let tileFill: Color = {
-                                        switch fTheme.style {
-                                        case .liquidGlass:
-                                            return Color.white.opacity(0.085)
-                                        case .frostedBlur:
-                                            return Color.white.opacity(0.115)
-                                        case .materialYou:
-                                            return fTheme.resolvedMD3Secondary.opacity(0.66)
-                                        case .dotMatrixPure:
-                                            return Color.white.opacity(0.055)
-                                        }
-                                    }()
-                                    let tileStroke: Color = {
-                                        switch fTheme.style {
-                                        case .liquidGlass: return Color.white.opacity(0.16)
-                                        case .frostedBlur: return Color.white.opacity(0.20)
-                                        case .materialYou: return glyphColor.opacity(0.28)
-                                        case .dotMatrixPure: return Color.white.opacity(0.14)
-                                        }
-                                    }()
 
-                                    Link(destination: fitContainer ? app.widgetRelayLaunchURL : app.launchURL) {
-                                        Group {
-                                            if showLaunchArrow {
-                                                VStack(alignment: .leading, spacing: 0) {
-                                                    #if canImport(UIKit)
-                                                    KIWIDotMatrixLaunchArrowView(
-                                                        side: min(15.5, max(11.5, tileH * 0.23)),
-                                                        color: glyphColor.opacity(0.92),
-                                                        glowIntensity: fTheme.resolvedGlowMultiplier * 0.72
-                                                    )
-                                                    #else
-                                                    Image(systemName: "arrow.up.right")
-                                                        .font(.system(size: 13, weight: .bold))
-                                                        .foregroundStyle(glyphColor)
-                                                    #endif
-
-                                                    Spacer(minLength: 4)
-
-                                                    #if canImport(UIKit)
-                                                    KIWIDotMatrixAppNameView(
-                                                        app.name,
-                                                        targetHeight: nameTargetH,
-                                                        maxWidth: max(24, tileW - horizPad * 2),
-                                                        color: glyphColor,
-                                                        glowColor: fTheme.resolvedDotGlowColor,
-                                                        glowIntensity: fTheme.resolvedGlowMultiplier
-                                                    )
-                                                    #else
-                                                    Text(app.name)
-                                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                                        .foregroundStyle(glyphColor)
-                                                        .lineLimit(1)
-                                                    #endif
-                                                }
-                                                .padding(.horizontal, horizPad)
-                                                .padding(.vertical, vertPad)
-                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                            } else {
-                                                ZStack {
-                                                    #if canImport(UIKit)
-                                                    KIWIDotMatrixAppNameView(
-                                                        app.name,
-                                                        targetHeight: nameTargetH,
-                                                        maxWidth: max(20, tileW - horizPad * 2),
-                                                        color: glyphColor,
-                                                        glowColor: fTheme.resolvedDotGlowColor,
-                                                        glowIntensity: fTheme.resolvedGlowMultiplier
-                                                    )
-                                                    #else
-                                                    Text(app.name)
-                                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                                        .foregroundStyle(glyphColor)
-                                                        .lineLimit(1)
-                                                    #endif
-                                                }
-                                                .padding(.horizontal, horizPad)
-                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                                            }
+                                    folderAppLaunchTrigger(app: app) {
+                                        ZStack {
+                                            #if canImport(UIKit)
+                                            KIWIDotMatrixAppNameView(
+                                                app.name,
+                                                targetHeight: nameTargetH,
+                                                maxWidth: max(20, tileW - horizPad * 2),
+                                                color: glyphColor,
+                                                glowColor: fTheme.resolvedDotGlowColor,
+                                                glowIntensity: fTheme.resolvedGlowMultiplier
+                                            )
+                                            #else
+                                            Text(app.name)
+                                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(glyphColor)
+                                                .lineLimit(1)
+                                            #endif
                                         }
-                                        .frame(width: tileW, height: tileH)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
-                                                .fill(tileFill)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
-                                                        .strokeBorder(tileStroke, lineWidth: 0.75)
-                                                )
-                                        )
+                                        .padding(.horizontal, horizPad)
+                                        .frame(width: tileW, height: tileH, alignment: .center)
+                                        .background {
+                                            folderTileBackdrop(
+                                                cornerRadius: tileRadius,
+                                                fTheme: fTheme,
+                                                glyphColor: glyphColor,
+                                                tintedFill: !forceGlyphTint && folder.styleSettings.coloredGlyphs,
+                                                isLargeTile: true
+                                            )
+                                        }
                                         .contentShape(RoundedRectangle(cornerRadius: tileRadius, style: .continuous))
                                     }
                                 } else {
@@ -3013,7 +2996,7 @@ public struct LargeFolderContentView: View {
                     : themeColor
                 let minSide = max(24, min(geo.size.width, geo.size.height))
 
-                Link(destination: fitContainer ? app.widgetRelayLaunchURL : app.launchURL) {
+                folderAppLaunchTrigger(app: app) {
                     ZStack {
                         if useDotStyle {
                             DotMatrixFolderSymbolGlyph(
@@ -3118,16 +3101,8 @@ public struct LargeFolderContentView: View {
                         let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
                             ? Color(kiwiHex: app.tintHex)
                             : themeColor
-                        let rectFill: Color = {
-                            switch fTheme.style {
-                            case .liquidGlass: return glyphColor.opacity(0.055)
-                            case .frostedBlur: return glyphColor.opacity(0.095)
-                            case .materialYou: return fTheme.resolvedMD3Secondary.opacity(0.58)
-                            case .dotMatrixPure: return Color.white.opacity(0.048)
-                            }
-                        }()
 
-                        Link(destination: fitContainer ? app.widgetRelayLaunchURL : app.launchURL) {
+                        folderAppLaunchTrigger(app: app) {
                             HStack(spacing: isCompactW ? 10 : 14) {
                                 Group {
                                     if useDotStyle {
@@ -3136,7 +3111,7 @@ public struct LargeFolderContentView: View {
                                             side: iconSide,
                                             color: glyphColor,
                                             glowIntensity: fTheme.resolvedGlowMultiplier,
-                                            showDimBackdrop: false
+                                            showDimBackdrop: fTheme.style == .dotMatrixPure
                                         )
                                     } else {
                                         #if canImport(UIKit)
@@ -3184,10 +3159,15 @@ public struct LargeFolderContentView: View {
                             }
                             .padding(.horizontal, isCompactW ? 12 : 18)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(
-                                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
-                                    .fill(rectFill)
-                            )
+                            .background {
+                                folderTileBackdrop(
+                                    cornerRadius: cornerR,
+                                    fTheme: fTheme,
+                                    glyphColor: glyphColor,
+                                    tintedFill: !forceGlyphTint && folder.styleSettings.coloredGlyphs,
+                                    isLargeTile: true
+                                )
+                            }
                         }
                     } else {
                         RoundedRectangle(cornerRadius: cornerR, style: .continuous)
@@ -3206,21 +3186,22 @@ public struct LargeFolderContentView: View {
         themeColor: Color,
         useDotStyle: Bool
     ) -> some View {
-        let preserveColor = (fTheme.dotColor != .pureWhite)
+        let preserveColor = (fTheme.dotColor != .pureWhite && fTheme.style != .dotMatrixPure)
+        let indicatorColor = fTheme.resolvedAccentColor
         HStack(spacing: 6) {
             KIWIWidgetStatusIndicator(
                 isCapsule: fTheme.style == .materialYou,
-                width: fTheme.style == .materialYou ? 9 : 6,
+                width: fTheme.style == .materialYou ? 10 : 6,
                 height: fTheme.style == .materialYou ? 5 : 6,
-                color: themeColor,
-                glowColor: themeColor.opacity(0.75),
-                glowRadius: 3
+                color: indicatorColor,
+                glowColor: indicatorColor.opacity(0.75),
+                glowRadius: fTheme.style == .dotMatrixPure ? 2 : 3.5
             )
             KIWIWidgetTintedText(
                 folder.title,
-                size: useDotStyle ? 12.5 : 13,
+                size: (useDotStyle || fTheme.style == .dotMatrixPure) ? 12.5 : 13,
                 weight: .bold,
-                design: useDotStyle ? .monospaced : .rounded,
+                design: (useDotStyle || fTheme.style == .dotMatrixPure) ? .monospaced : .rounded,
                 color: themeColor,
                 glowColor: preserveColor ? themeColor.opacity(0.32 * fTheme.dotGlowIntensity) : nil,
                 glowRadius: preserveColor ? 2.6 : 0,
@@ -3252,7 +3233,87 @@ public struct LargeFolderContentView: View {
         )
     }
 
-    /// Apple Shortcuts-style clean borderless squircle tile (zero `strokeBorder`, theme-synced by default).
+    /// Style-faithful folder tile surface supporting all 4 KIWI design languages
+    /// (`Liquid Glass`, `高斯毛玻璃`, `Google MD3`, and `纯粹点阵`) across main app & WidgetKit.
+    @ViewBuilder
+    private func folderTileBackdrop(
+        cornerRadius: CGFloat,
+        fTheme: KIWIThemeConfiguration,
+        glyphColor: Color,
+        tintedFill: Bool,
+        isLargeTile: Bool = false
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        switch fTheme.style {
+        case .liquidGlass:
+            let baseTint = tintedFill ? glyphColor.opacity(0.08) : Color.white.opacity(max(0.055, min(0.18, 0.055 + fTheme.glassOpacityLevel * 0.35)))
+            ZStack {
+                shape.fill(baseTint)
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(0.36 * fTheme.specularRimIntensity), location: 0.0),
+                            .init(color: fTheme.resolvedAccentColor.opacity(0.14 * fTheme.specularRimIntensity), location: 0.25),
+                            .init(color: .white.opacity(0.04), location: 0.58),
+                            .init(color: .white.opacity(0.18 * fTheme.specularRimIntensity), location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isLargeTile ? 0.9 : 0.7
+                )
+            }
+
+        case .frostedBlur:
+            ZStack {
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.28, green: 0.33, blue: 0.43).opacity(0.66),
+                            Color(red: 0.17, green: 0.21, blue: 0.30).opacity(0.74)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                shape.fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.24), Color.clear],
+                        startPoint: .topLeading,
+                        endPoint: .center
+                    )
+                )
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.50), Color.white.opacity(0.20)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isLargeTile ? 1.15 : 1.0
+                )
+            }
+
+        case .materialYou:
+            ZStack {
+                shape.fill(fTheme.resolvedMD3Secondary.opacity(0.88))
+                shape.strokeBorder(fTheme.resolvedAccentColor.opacity(0.52), lineWidth: isLargeTile ? 1.5 : 1.25)
+            }
+
+        case .dotMatrixPure:
+            ZStack {
+                shape.fill(Color(red: 0.016, green: 0.020, blue: 0.028).opacity(0.95))
+                shape.strokeBorder(Color.white.opacity(0.32), lineWidth: isLargeTile ? 1.0 : 0.85)
+                shape
+                    .inset(by: isLargeTile ? 2.5 : 2.0)
+                    .strokeBorder(
+                        fTheme.resolvedAccentColor.opacity(isLargeTile ? 0.30 : 0.24),
+                        style: StrokeStyle(lineWidth: 0.65, dash: [2.0, 2.6])
+                    )
+            }
+        }
+    }
+
+    /// Style-aware squircle tile honoring Liquid Glass, Frosted Blur, Material You, and Pure Dot-Matrix.
     private func appGlassSquircle(
         app: LauncherAppItem,
         fTheme: KIWIThemeConfiguration,
@@ -3262,37 +3323,24 @@ public struct LargeFolderContentView: View {
     ) -> some View {
         let ratio = folder.styleSettings.useIndependentStyle && !ignoreFolderStyleOverride
             ? CGFloat(folder.styleSettings.iconCornerRatio)
-            : (fTheme.style == .materialYou ? 0.44 : 0.24)
+            : (fTheme.style == .materialYou ? 0.45 : (fTheme.style == .dotMatrixPure ? 0.16 : 0.24))
         let radius: CGFloat = boxSize * ratio
         let appTint = Color(kiwiHex: app.tintHex)
         let glyphColor: Color = (!forceGlyphTint && folder.styleSettings.coloredGlyphs)
             ? appTint
             : themeColor
 
-        let tileFill: Color = {
-            if !forceGlyphTint && folder.styleSettings.coloredGlyphs {
-                switch fTheme.style {
-                case .liquidGlass: return appTint.opacity(0.065)
-                case .frostedBlur: return appTint.opacity(0.10)
-                case .materialYou: return fTheme.resolvedMD3Secondary.opacity(0.58)
-                case .dotMatrixPure: return Color.white.opacity(0.045)
-                }
-            } else {
-                switch fTheme.style {
-                case .liquidGlass: return themeColor.opacity(0.045)
-                case .frostedBlur: return themeColor.opacity(0.08)
-                case .materialYou: return fTheme.resolvedMD3Secondary.opacity(0.58)
-                case .dotMatrixPure: return Color.white.opacity(0.042)
-                }
-            }
-        }()
-
         let showPhotoDirect = (!useDotStyle && app.customIconData != nil)
 
         return ZStack {
             if !showPhotoDirect {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(tileFill)
+                folderTileBackdrop(
+                    cornerRadius: radius,
+                    fTheme: fTheme,
+                    glyphColor: glyphColor,
+                    tintedFill: !forceGlyphTint && folder.styleSettings.coloredGlyphs,
+                    isLargeTile: false
+                )
             }
 
             appSquircleIconContent(
@@ -3303,6 +3351,20 @@ public struct LargeFolderContentView: View {
                 glyphColor: glyphColor,
                 useDotStyle: useDotStyle
             )
+
+            if showPhotoDirect {
+                let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                switch fTheme.style {
+                case .materialYou:
+                    shape.strokeBorder(fTheme.resolvedAccentColor.opacity(0.65), lineWidth: 1.6)
+                case .dotMatrixPure:
+                    shape.strokeBorder(Color.white.opacity(0.42), lineWidth: 1.0)
+                case .frostedBlur:
+                    shape.strokeBorder(Color.white.opacity(0.46), lineWidth: 1.1)
+                case .liquidGlass:
+                    shape.strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
+                }
+            }
         }
         .frame(width: boxSize, height: boxSize)
     }
@@ -3324,7 +3386,7 @@ public struct LargeFolderContentView: View {
                 side: boxSize * 0.68,
                 color: glyphColor,
                 glowIntensity: fTheme.resolvedGlowMultiplier,
-                showDimBackdrop: false
+                showDimBackdrop: fTheme.style == .dotMatrixPure
             )
         } else {
             #if canImport(UIKit)

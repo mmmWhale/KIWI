@@ -1,4 +1,9 @@
 import SwiftUI
+import PhotosUI
+#if canImport(CoreImage)
+import CoreImage
+import CoreImage.CIFilterBuiltins
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -115,30 +120,60 @@ extension ToolbarContent {
 //   seamlessly behind the vertical rail & status bar while content respects asymmetric safe areas automatically.
 
 struct MainTabView: View {
+    @EnvironmentObject private var store: KIWIStore
+    @EnvironmentObject private var wallpaperManager: KIWIDeviceWallpaperManager
     let accentPreset: KIWIAccentPreset
     let pendingDeepLinkTab: String?
     let onConsumeDeepLink: () -> Void
 
     @State private var selectedTab: KIWITab = .gallery
     @State private var visitedTabs: Set<KIWITab> = [.gallery]
-    @State private var selectedWallpaperIndex: Int = 0
 
     private func isTabMounted(_ tab: KIWITab) -> Bool {
         selectedTab == tab || visitedTabs.contains(tab)
     }
 
+    private var wallpaperPresetBinding: Binding<Int> {
+        Binding(
+            get: { store.theme.wallpaperPresetIndex },
+            set: { newVal in
+                store.theme.wallpaperPresetIndex = max(0, newVal)
+                store.saveHostPreferencesAsync()
+            }
+        )
+    }
+
     var body: some View {
+        let wpIndex = store.theme.wallpaperPresetIndex
+        let useDeviceWP = store.theme.useDeviceWallpaper
+        let wpRevision = store.theme.wallpaperRevision
+        #if canImport(UIKit)
+        let blurredWP = wallpaperManager.blurredImage
+        #endif
+
         TabView(selection: $selectedTab) {
             Tab("主页", image: "DuoTabIcon", value: KIWITab.gallery) {
-                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                KIWINavigationTabHost(
+                    wallpaperIndex: wpIndex,
+                    useDeviceWallpaper: useDeviceWP,
+                    wallpaperRevision: wpRevision,
+                    blurredDeviceWallpaper: blurredWP,
+                    accentPreset: accentPreset
+                ) {
                     WidgetGalleryView(
-                        wallpaperIndex: $selectedWallpaperIndex,
+                        wallpaperIndex: wallpaperPresetBinding,
                         selectedTab: $selectedTab
                     )
                 }
             }
             Tab("文件夹", image: "FolderTabIcon", value: KIWITab.folders) {
-                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                KIWINavigationTabHost(
+                    wallpaperIndex: wpIndex,
+                    useDeviceWallpaper: useDeviceWP,
+                    wallpaperRevision: wpRevision,
+                    blurredDeviceWallpaper: blurredWP,
+                    accentPreset: accentPreset
+                ) {
                     if isTabMounted(.folders) {
                         FolderBuilderView()
                     } else {
@@ -147,7 +182,13 @@ struct MainTabView: View {
                 }
             }
             Tab("额度", image: "QuotaTabIcon", value: KIWITab.quota) {
-                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                KIWINavigationTabHost(
+                    wallpaperIndex: wpIndex,
+                    useDeviceWallpaper: useDeviceWP,
+                    wallpaperRevision: wpRevision,
+                    blurredDeviceWallpaper: blurredWP,
+                    accentPreset: accentPreset
+                ) {
                     if isTabMounted(.quota) {
                         QuotaConfigView()
                     } else {
@@ -156,7 +197,13 @@ struct MainTabView: View {
                 }
             }
             Tab("设置", image: "StudioTabIcon", value: KIWITab.studio) {
-                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                KIWINavigationTabHost(
+                    wallpaperIndex: wpIndex,
+                    useDeviceWallpaper: useDeviceWP,
+                    wallpaperRevision: wpRevision,
+                    blurredDeviceWallpaper: blurredWP,
+                    accentPreset: accentPreset
+                ) {
                     if isTabMounted(.studio) {
                         StyleStudioView()
                     } else {
@@ -165,7 +212,13 @@ struct MainTabView: View {
                 }
             }
             Tab("倒计时", image: "CountdownTabIcon", value: KIWITab.tools) {
-                KIWINavigationTabHost(wallpaperIndex: selectedWallpaperIndex, accentPreset: accentPreset) {
+                KIWINavigationTabHost(
+                    wallpaperIndex: wpIndex,
+                    useDeviceWallpaper: useDeviceWP,
+                    wallpaperRevision: wpRevision,
+                    blurredDeviceWallpaper: blurredWP,
+                    accentPreset: accentPreset
+                ) {
                     if isTabMounted(.tools) {
                         CountdownAndToolsView()
                     } else {
@@ -226,6 +279,11 @@ struct MainTabView: View {
 private struct KIWINavigationTabHost<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let wallpaperIndex: Int
+    let useDeviceWallpaper: Bool
+    let wallpaperRevision: Int
+    #if canImport(UIKit)
+    let blurredDeviceWallpaper: UIImage?
+    #endif
     let accentPreset: KIWIAccentPreset
     @ViewBuilder let content: () -> Content
 
@@ -247,6 +305,9 @@ private struct KIWINavigationTabHost<Content: View>: View {
             .background {
                 SimulatedHomeWallpaper(
                     presetIndex: wallpaperIndex,
+                    useDeviceWallpaper: useDeviceWallpaper,
+                    wallpaperRevision: wallpaperRevision,
+                    blurredDeviceWallpaper: blurredDeviceWallpaper,
                     accentPreset: accentPreset
                 )
                 .equatable()
@@ -258,17 +319,431 @@ private struct KIWINavigationTabHost<Content: View>: View {
     }
 }
 
-// MARK: - Optical Wallpapers Tuned for Crystal-Clear Liquid Glass Refraction
+// MARK: - Device Wallpaper Async Cache & Pre-Rendered Gaussian Blur Store (Zero Main-Thread Cold-Launch Block!)
+
+@MainActor
+final class KIWIDeviceWallpaperManager: ObservableObject {
+    static let shared = KIWIDeviceWallpaperManager()
+
+    #if canImport(UIKit)
+    @Published private(set) var crispImage: UIImage? = nil
+    @Published private(set) var blurredImage: UIImage? = nil
+    static var cachedRelayBackdropImage: UIImage? = nil
+    private static var didStartRelayBackdropLoad: Bool = false
+    #endif
+    @Published private(set) var isProcessing: Bool = false
+    @Published private(set) var lastStatusMessage: String = ""
+
+    private var didStartInitialLoad: Bool = false
+
+    private init() {}
+
+    var hasSyncedWallpaper: Bool {
+        #if canImport(UIKit)
+        return crispImage != nil
+        #else
+        return false
+        #endif
+    }
+
+    nonisolated private static func wallpaperFileURLs() -> (crisp: URL, blurred: URL)? {
+        let baseDir: URL? = KIWIStore.sharedContainerURL
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        guard let baseDir else { return nil }
+        try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        return (
+            baseDir.appendingPathComponent("kiwi_device_wallpaper_crisp.jpg", isDirectory: false),
+            baseDir.appendingPathComponent("kiwi_device_wallpaper_blur.jpg", isDirectory: false)
+        )
+    }
+
+    #if canImport(UIKit)
+    static func currentRelayBackdropImage() -> UIImage? {
+        guard UserDefaults.standard.bool(forKey: "kiwi.fast.useDeviceWallpaper") else {
+            cachedRelayBackdropImage = nil
+            return nil
+        }
+        if let cached = cachedRelayBackdropImage {
+            return cached
+        }
+        if !didStartRelayBackdropLoad {
+            didStartRelayBackdropLoad = true
+            if let urls = Self.wallpaperFileURLs(),
+               let blurData = try? Data(contentsOf: urls.blurred),
+               let decoded = UIImage(data: blurData) {
+                cachedRelayBackdropImage = decoded
+                return decoded
+            }
+        }
+        return nil
+    }
+    #endif
+
+    /// Lightweight off-main-thread preloader of the ~18 KB blurred wallpaper JPEG for zero-stall relay backdrops
+    /// without instantiating `KIWIStore.shared` or decoding the full-res crisp image.
+    static func preloadRelayBackdropIfNeeded() {
+        #if canImport(UIKit)
+        guard UserDefaults.standard.bool(forKey: "kiwi.fast.useDeviceWallpaper") else {
+            cachedRelayBackdropImage = nil
+            return
+        }
+        guard cachedRelayBackdropImage == nil, !didStartRelayBackdropLoad else { return }
+        didStartRelayBackdropLoad = true
+        Task.detached(priority: .userInitiated) {
+            guard let urls = Self.wallpaperFileURLs(),
+                  let blurData = try? Data(contentsOf: urls.blurred),
+                  let decoded = UIImage(data: blurData)?.preparingForDisplay() ?? UIImage(data: blurData) else {
+                return
+            }
+            await MainActor.run {
+                Self.cachedRelayBackdropImage = decoded
+            }
+        }
+        #endif
+    }
+
+    func loadCachedIfNeeded() {
+        guard !didStartInitialLoad else { return }
+        didStartInitialLoad = true
+        #if canImport(UIKit)
+        Task.detached(priority: .utility) {
+            guard let urls = Self.wallpaperFileURLs() else { return }
+            let crispData = try? Data(contentsOf: urls.crisp)
+            let blurData = try? Data(contentsOf: urls.blurred)
+            guard let crispData, let decodedCrisp = UIImage(data: crispData)?.preparingForDisplay() else {
+                return
+            }
+            let decodedBlur = blurData.flatMap { UIImage(data: $0)?.preparingForDisplay() } ?? decodedCrisp
+            await MainActor.run {
+                self.crispImage = decodedCrisp
+                self.blurredImage = decodedBlur
+                Self.cachedRelayBackdropImage = decodedBlur
+            }
+        }
+        #endif
+    }
+
+    @discardableResult
+    func importWallpaperData(_ rawData: Data, store: KIWIStore) async -> Bool {
+        #if canImport(UIKit)
+        guard !isProcessing else { return false }
+        isProcessing = true
+        defer { isProcessing = false }
+
+        let rendered: (crisp: UIImage, blurred: UIImage)? = await Task.detached(priority: .userInitiated) {
+            Self.processAndPersistWallpaper(rawData: rawData)
+        }.value
+
+        guard let rendered else {
+            lastStatusMessage = "无法解析该图片，请重新选择"
+            return false
+        }
+        self.crispImage = rendered.crisp
+        self.blurredImage = rendered.blurred
+        Self.cachedRelayBackdropImage = rendered.blurred
+        self.lastStatusMessage = "已同步本机壁纸（模型内清晰原图 · 模型外高斯模糊）"
+        store.theme.useDeviceWallpaper = true
+        store.theme.wallpaperRevision &+= 1
+        store.saveHostPreferencesAsync()
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    @discardableResult
+    func importFromPasteboard(store: KIWIStore) async -> Bool {
+        #if canImport(UIKit)
+        if let img = UIPasteboard.general.image, let data = img.jpegData(compressionQuality: 0.90) {
+            return await importWallpaperData(data, store: store)
+        }
+        lastStatusMessage = "剪贴板中未检测到图片，可先通过快捷指令拷贝当前墙纸"
+        return false
+        #else
+        return false
+        #endif
+    }
+
+    func clearWallpaper(store: KIWIStore) {
+        #if canImport(UIKit)
+        crispImage = nil
+        blurredImage = nil
+        Self.cachedRelayBackdropImage = nil
+        Self.didStartRelayBackdropLoad = false
+        #endif
+        store.theme.useDeviceWallpaper = false
+        store.theme.wallpaperRevision &+= 1
+        store.saveHostPreferencesAsync()
+        lastStatusMessage = "已恢复内置光学壁纸"
+        Task.detached(priority: .utility) {
+            if let urls = Self.wallpaperFileURLs() {
+                try? FileManager.default.removeItem(at: urls.crisp)
+                try? FileManager.default.removeItem(at: urls.blurred)
+            }
+        }
+    }
+
+    #if canImport(UIKit)
+    nonisolated private static func processAndPersistWallpaper(rawData: Data) -> (crisp: UIImage, blurred: UIImage)? {
+        guard let source = UIImage(data: rawData) else { return nil }
+        let crisp = renderNormalizedImage(source, maxDimension: 1440)
+        let smallForBlur = renderNormalizedImage(crisp, maxDimension: 420)
+        let blurred = renderGaussianBlurImage(from: smallForBlur, radius: 24.0) ?? smallForBlur
+
+        if let urls = wallpaperFileURLs() {
+            if let crispJPG = crisp.jpegData(compressionQuality: 0.85) {
+                try? crispJPG.write(to: urls.crisp, options: .atomic)
+            }
+            if let blurJPG = blurred.jpegData(compressionQuality: 0.82) {
+                try? blurJPG.write(to: urls.blurred, options: .atomic)
+            }
+        }
+        return (
+            crisp.preparingForDisplay() ?? crisp,
+            blurred.preparingForDisplay() ?? blurred
+        )
+    }
+
+    nonisolated private static func renderNormalizedImage(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let origSize = image.size
+        guard origSize.width > 1, origSize.height > 1 else { return image }
+        let longest = max(origSize.width, origSize.height)
+        let scaleFactor = longest > maxDimension ? (maxDimension / longest) : 1.0
+        let targetSize = CGSize(
+            width: max(1, (origSize.width * scaleFactor).rounded()),
+            height: max(1, (origSize.height * scaleFactor).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+
+    nonisolated private static func renderGaussianBlurImage(from image: UIImage, radius: Double) -> UIImage? {
+        #if canImport(CoreImage)
+        guard let ciInput = CIImage(image: image) else { return nil }
+        let clamped = ciInput.clampedToExtent()
+        let filter = CIFilter.gaussianBlur()
+        filter.inputImage = clamped
+        filter.radius = Float(radius)
+        guard let output = filter.outputImage?.cropped(to: ciInput.extent) else { return nil }
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        guard let cg = context.createCGImage(output, from: ciInput.extent) else { return nil }
+        return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
+        #else
+        return nil
+        #endif
+    }
+    #endif
+}
+
+// MARK: - Device Wallpaper Sync & Preset Switcher Sheet
+
+struct DeviceWallpaperSyncSheet: View {
+    @EnvironmentObject private var store: KIWIStore
+    @EnvironmentObject private var wallpaperManager: KIWIDeviceWallpaperManager
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("本机壁纸双层映射预览（模型内原图 · 模型外高斯模糊）") {
+                    #if canImport(UIKit)
+                    if let crisp = wallpaperManager.crispImage, let blurred = wallpaperManager.blurredImage {
+                        HStack(spacing: 12) {
+                            VStack(spacing: 4) {
+                                GeometryReader { g in
+                                    Image(uiImage: crisp)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: g.size.width, height: g.size.height)
+                                        .clipped()
+                                }
+                                .frame(height: 112)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                Text("模型内 · 与系统桌面一致")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            VStack(spacing: 4) {
+                                GeometryReader { g in
+                                    Image(uiImage: blurred)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: g.size.width, height: g.size.height)
+                                        .clipped()
+                                        .overlay(Color.black.opacity(0.18))
+                                }
+                                .frame(height: 112)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                Text("模型外 · 高斯模糊背景")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        Toggle("显示本机同步壁纸", isOn: Binding(
+                            get: { store.theme.useDeviceWallpaper },
+                            set: { enabled in
+                                store.theme.useDeviceWallpaper = enabled
+                                store.theme.wallpaperRevision &+= 1
+                                store.saveHostPreferencesAsync()
+                            }
+                        ))
+                        .tint(store.theme.accent.primaryColor)
+                    } else {
+                        Text("导入当前系统桌面壁纸后，iPhone Duo 模型内将 1:1 清晰还原您的系统桌面壁纸，模型外背景则自动呈现基于该壁纸的平滑高斯模糊效果。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    #endif
+                }
+
+                Section("同步方式") {
+                    let isProcessingWallpaper = wallpaperManager.isProcessing
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Label(
+                            isProcessingWallpaper ? "正在生成高斯模糊壁纸..." : "从相册选择本机桌面壁纸",
+                            systemImage: "photo.on.rectangle.angled"
+                        )
+                    }
+                    .disabled(isProcessingWallpaper)
+
+                    Button {
+                        Task { @MainActor in
+                            _ = await wallpaperManager.importFromPasteboard(store: store)
+                        }
+                    } label: {
+                        Label("从剪贴板一键同步壁纸", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(wallpaperManager.isProcessing)
+
+                    Button {
+                        if let url = URL(string: "shortcuts://create-shortcut") {
+                            openURL(url)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("用系统「快捷指令」自动同步当前墙纸", systemImage: "square.stack.3d.up.fill")
+                            Text("新建 2 步指令：① 获取所有墙纸(或当前墙纸) → 拷贝至剪贴板 ② 打开 URL：kiwi://sync-wallpaper")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if !wallpaperManager.lastStatusMessage.isEmpty {
+                        Text(wallpaperManager.lastStatusMessage)
+                            .font(.caption)
+                            .foregroundStyle(store.theme.accent.primaryColor)
+                    }
+                }
+
+                Section("内置光学壁纸快速切换") {
+                    ForEach(Array(SimulatedHomeWallpaper.presetNames.enumerated()), id: \.offset) { idx, name in
+                        Button {
+                            store.theme.useDeviceWallpaper = false
+                            store.theme.wallpaperPresetIndex = idx
+                            store.theme.wallpaperRevision &+= 1
+                            store.saveHostPreferencesAsync()
+                        } label: {
+                            HStack {
+                                Text(name)
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                if !store.theme.useDeviceWallpaper && (store.theme.wallpaperPresetIndex % SimulatedHomeWallpaper.presetNames.count) == idx {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(store.theme.accent.primaryColor)
+                                }
+                            }
+                        }
+                    }
+
+                    if wallpaperManager.hasSyncedWallpaper {
+                        Button("清除已保存的本机壁纸", role: .destructive) {
+                            wallpaperManager.clearWallpaper(store: store)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("本机壁纸同步与切换")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                Task { @MainActor in
+                    if let data = try? await newItem.loadTransferable(type: Data.self) {
+                        _ = await wallpaperManager.importWallpaperData(data, store: store)
+                    }
+                    selectedPhotoItem = nil
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Optical Wallpapers + Pre-Rendered Gaussian-Blurred Device Wallpaper (Outer Stage)
 
 struct SimulatedHomeWallpaper: View, Equatable {
     var presetIndex: Int
+    var useDeviceWallpaper: Bool = false
+    var wallpaperRevision: Int = 0
+    #if canImport(UIKit)
+    var blurredDeviceWallpaper: UIImage? = nil
+    #endif
     var accentPreset: KIWIAccentPreset = .cyberCyan
 
     static let presetNames = ["极光丝绸", "冰川折射", "落日熔金", "极夜星尘"]
 
+    static func == (lhs: SimulatedHomeWallpaper, rhs: SimulatedHomeWallpaper) -> Bool {
+        #if canImport(UIKit)
+        let imgPresenceEqual = (lhs.blurredDeviceWallpaper != nil) == (rhs.blurredDeviceWallpaper != nil)
+        #else
+        let imgPresenceEqual = true
+        #endif
+        return lhs.presetIndex == rhs.presetIndex
+            && lhs.useDeviceWallpaper == rhs.useDeviceWallpaper
+            && lhs.wallpaperRevision == rhs.wallpaperRevision
+            && lhs.accentPreset == rhs.accentPreset
+            && imgPresenceEqual
+    }
+
     var body: some View {
         ZStack {
-            switch presetIndex % 4 {
+            #if canImport(UIKit)
+            if useDeviceWallpaper, let blurred = blurredDeviceWallpaper {
+                GeometryReader { geo in
+                    Image(uiImage: blurred)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .overlay(Color.black.opacity(0.20))
+                }
+            } else {
+                opticalPresetBackground
+            }
+            #else
+            opticalPresetBackground
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var opticalPresetBackground: some View {
+        switch presetIndex % 4 {
             case 0:
                 LinearGradient(
                     colors: [
@@ -332,4 +807,3 @@ struct SimulatedHomeWallpaper: View, Equatable {
             }
         }
     }
-}

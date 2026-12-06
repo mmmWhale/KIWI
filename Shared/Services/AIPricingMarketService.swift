@@ -10,6 +10,9 @@ public enum AIPricingMarketService {
     public struct MarketRefreshResult: Sendable {
         public let quotes: [AITokenMarketQuote]
         public let usdToCnyRate: Double?
+        public let fxRatesFromUSD: [String: Double]
+        public let historicalFxRatesFromUSD: [String: Double]
+        public let newsItems: [AIMarketNewsItem]
         public let fxDate: String
         public let errorMessage: String
     }
@@ -22,60 +25,563 @@ public enum AIPricingMarketService {
         return URLSession(configuration: cfg)
     }()
 
-    /// Concurrently fetches live USD/CNY exchange rate + live flagship LLM API token pricing (`$/1M`) from OpenRouter's public catalog.
+    /// Concurrently fetches live multi-currency FX (`CNY/TRY/JPY/HKD/NGN/GBP`), 30-day prior FX for real ▲/▼ trends,
+    /// flagship LLM API token pricing (`$/1M`), and live AI quota-reset & X/status news!
     public static func fetchLiveMarketData(existing: AIPricingMarketSnapshot) async -> MarketRefreshResult {
-        async let fxTask = fetchUSDToCNYRate()
+        async let liveFXTask = fetchMultiCurrencyFXRates()
+        async let histFXTask = fetchHistorical30DayFXRates()
         async let quotesTask = fetchOpenRouterFlagshipQuotes()
+        async let newsTask = fetchLiveAINews(customFeedURL: existing.customNewsFeedURL)
 
-        let (fxResult, fetchedQuotes) = await (fxTask, quotesTask)
+        let (liveFX, histFX, fetchedQuotes, fetchedNews) = await (liveFXTask, histFXTask, quotesTask, newsTask)
+
+        var mergedLiveFX = existing.fxRatesFromUSD
+        if let liveFX {
+            for (k, v) in liveFX.rates where v > 0 {
+                mergedLiveFX[k] = v
+            }
+            mergedLiveFX["USD"] = 1.0
+        }
+
+        var mergedHistFX = existing.historicalFxRatesFromUSD
+        if let histFX {
+            for (k, v) in histFX where v > 0 {
+                mergedHistFX[k] = v
+            }
+            mergedHistFX["USD"] = 1.0
+        }
 
         let resolvedQuotes = fetchedQuotes.isEmpty ? existing.marketQuotes : fetchedQuotes
-        let resolvedFX = fxResult?.rate ?? existing.usdToCnyRate
-        let resolvedDate = fxResult?.date ?? existing.fxSourceDate
+        let resolvedCNY = mergedLiveFX["CNY"] ?? existing.usdToCnyRate
+        let resolvedDate = liveFX?.date ?? existing.fxSourceDate
+        let resolvedNews = fetchedNews.isEmpty ? (existing.newsItems.isEmpty ? AIPricingMarketSnapshot.defaultCuratedXNews() : existing.newsItems) : fetchedNews
 
         var err = ""
-        if fetchedQuotes.isEmpty && fxResult == nil {
+        if fetchedQuotes.isEmpty && liveFX == nil && fetchedNews.isEmpty {
             err = "实时行情网络暂不可达"
         }
 
         return MarketRefreshResult(
             quotes: resolvedQuotes,
-            usdToCnyRate: resolvedFX,
+            usdToCnyRate: resolvedCNY,
+            fxRatesFromUSD: mergedLiveFX,
+            historicalFxRatesFromUSD: mergedHistFX,
+            newsItems: resolvedNews,
             fxDate: resolvedDate,
             errorMessage: err
         )
     }
 
-    private static func fetchUSDToCNYRate() async -> (rate: Double, date: String)? {
-        // Primary: Frankfurter public ECB/global FX endpoint
-        if let url = URL(string: "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY") {
+    private static func fetchMultiCurrencyFXRates() async -> (rates: [String: Double], date: String)? {
+        var collected: [String: Double] = ["USD": 1.0]
+        var sourceDate = ""
+
+        // Primary: Frankfurter public ECB FX endpoint (CNY, TRY, JPY, HKD, GBP)
+        if let url = URL(string: "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY,TRY,JPY,HKD,GBP") {
             do {
                 let (data, resp) = try await session.data(from: url)
                 if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                    let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let rates = obj["rates"] as? [String: Any],
-                   let cny = (rates["CNY"] as? NSNumber)?.doubleValue,
-                   cny > 1.0 {
-                    let dateStr = (obj["date"] as? String) ?? ""
-                    return (cny, dateStr)
+                   let rates = obj["rates"] as? [String: Any] {
+                    for code in ["CNY", "TRY", "JPY", "HKD", "GBP"] {
+                        if let val = (rates[code] as? NSNumber)?.doubleValue, val > 0 {
+                            collected[code] = val
+                        }
+                    }
+                    sourceDate = (obj["date"] as? String) ?? ""
                 }
             } catch {}
         }
 
-        // Fallback: Open Exchange Rates public endpoint
+        // Secondary / NGN supplement: Open Exchange Rates public endpoint (includes NGN + fallback for all currencies)
         if let fallbackURL = URL(string: "https://open.er-api.com/v6/latest/USD") {
             do {
                 let (data, resp) = try await session.data(from: fallbackURL)
                 if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                    let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let rates = obj["rates"] as? [String: Any],
-                   let cny = (rates["CNY"] as? NSNumber)?.doubleValue,
-                   cny > 1.0 {
-                    return (cny, "LIVE")
+                   let rates = obj["rates"] as? [String: Any] {
+                    for code in ["CNY", "TRY", "JPY", "HKD", "GBP", "NGN"] {
+                        if collected[code] == nil, let val = (rates[code] as? NSNumber)?.doubleValue, val > 0 {
+                            collected[code] = val
+                        }
+                    }
+                    if sourceDate.isEmpty {
+                        sourceDate = "LIVE"
+                    }
                 }
             } catch {}
         }
-        return nil
+
+        guard collected.count > 1 else { return nil }
+        return (collected, sourceDate)
+    }
+
+    private static func fetchHistorical30DayFXRates() async -> [String: Double]? {
+        let targetDate = Date().addingTimeInterval(-30 * 86400)
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        df.dateFormat = "yyyy-MM-dd"
+        let dateStr = df.string(from: targetDate)
+
+        guard let url = URL(string: "https://api.frankfurter.dev/v1/\(dateStr)?base=USD&symbols=CNY,TRY,JPY,HKD,GBP") else {
+            return nil
+        }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rates = obj["rates"] as? [String: Any] else {
+                return nil
+            }
+            var out: [String: Double] = ["USD": 1.0]
+            for code in ["CNY", "TRY", "JPY", "HKD", "GBP"] {
+                if let val = (rates[code] as? NSNumber)?.doubleValue, val > 0 {
+                    out[code] = val
+                }
+            }
+            return out.count > 1 ? out : nil
+        } catch {
+            return nil
+        }
+    }
+
+    private static let quotaResetKeywords: [String] = [
+        "reset", "quota reset", "global reset", "banked reset", "refill", "rate limit", "usage limit",
+        "limits reset", "quota", "2x", "double", "credits", "bonus", "limit", "usage",
+        "重置", "额度重置", "配额重置", "回血", "翻倍", "扩容", "额度", "配额"
+    ]
+
+    private static let strictResetKeywords: [String] = [
+        "reset", "refill", "quota", "rate limit", "usage limit", "banked", "global reset",
+        "2x", "double", "refresh", "credits", "allowance", "limit",
+        "重置", "额度", "配额", "回血", "翻倍", "扩容"
+    ]
+
+    private static func matchesStrictResetFilter(title: String, summary: String) -> Bool {
+        let hay = (title + " " + summary).lowercased()
+        return strictResetKeywords.contains(where: { hay.contains($0) })
+    }
+
+    private static func classifyNewsCategory(title: String, summary: String) -> (category: AINewsCategory, isReset: Bool) {
+        let hay = (title + " " + summary).lowercased()
+        if strictResetKeywords.contains(where: { hay.contains($0) }) {
+            return (.quotaReset, true)
+        }
+        let priceHits = ["price", "pricing", "subscription", "cost", "tier", "调价", "涨价", "降价", "订阅"]
+        if priceHits.contains(where: { hay.contains($0) }) {
+            return (.pricingUpdate, false)
+        }
+        return (.officialX, false)
+    }
+
+    private static func fetchLiveAINews(customFeedURL: String) async -> [AIMarketNewsItem] {
+        var collected: [AIMarketNewsItem] = []
+
+        // 1. Optional user-configured X / RSSHub / JSON feed (highest priority!)
+        let trimmedCustom = customFeedURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCustom.isEmpty, let url = URL(string: trimmedCustom) {
+            let customItems = await fetchRSSOrJSONFeed(url: url, defaultHandle: "@CustomX", labelPrefix: "自定义X源")
+            collected.append(contentsOf: customItems)
+        }
+
+        // 2. Concurrent zero-key live channels:
+        //    - X public syndication + RSSHub fallback for @_mohansolo (Gemini/AGY) & Tibo @thsottiaux (Codex)
+        //    - Google News RSS (EN Gemini/Codex + ZH AI quota reset coverage)
+        //    - Reddit public JSON search & Hacker News Algolia
+        //    - Filtered Anthropic / OpenAI status RSS (reset/limit/quota items only)
+        async let mohanXTask = fetchXSyndicationResetPosts(
+            screenName: "_mohansolo",
+            displayAuthor: "@_mohansolo",
+            platformHint: "Gemini / Antigravity"
+        )
+        async let tiboXTask = fetchXSyndicationResetPosts(
+            screenName: "thsottiaux",
+            displayAuthor: "@thsottiaux",
+            platformHint: "Codex · Tibo"
+        )
+        async let gnewsGeminiTask = fetchGoogleNewsResetFeed(
+            query: "(\"_mohansolo\" OR \"Varun Mohan\" OR Antigravity OR Gemini) (reset OR quota OR \"rate limit\")",
+            authorHandle: "@_mohansolo",
+            label: "News · Gemini"
+        )
+        async let gnewsCodexTask = fetchGoogleNewsResetFeed(
+            query: "(thsottiaux OR Tibo OR \"OpenAI Codex\" OR Codex) (reset OR quota OR \"rate limit\")",
+            authorHandle: "@thsottiaux",
+            label: "News · Codex"
+        )
+        async let gnewsZHTask = fetchGoogleNewsResetFeed(
+            query: "(Gemini OR Antigravity OR Codex OR Claude) (额度重置 OR 配额重置 OR 重置 OR reset)",
+            authorHandle: "@AIResetWire",
+            label: "中文快讯",
+            localeHL: "zh-CN",
+            localeGL: "CN",
+            localeCEID: "CN:zh-Hans"
+        )
+        async let redditTask = fetchRedditResetNews()
+        async let hnTask = fetchHNQuotaNews()
+        async let claudeStatusTask = fetchRSSOrJSONFeed(
+            url: URL(string: "https://status.anthropic.com/history.rss")!,
+            defaultHandle: "@ClaudeAI",
+            labelPrefix: "Anthropic",
+            requireResetKeyword: true
+        )
+        async let openaiStatusTask = fetchRSSOrJSONFeed(
+            url: URL(string: "https://status.openai.com/history.rss")!,
+            defaultHandle: "@thsottiaux",
+            labelPrefix: "OpenAI",
+            requireResetKeyword: true
+        )
+
+        let (mohanX, tiboX, gnGemini, gnCodex, gnZH, redditItems, hnItems, claudeItems, openaiItems) = await (
+            mohanXTask,
+            tiboXTask,
+            gnewsGeminiTask,
+            gnewsCodexTask,
+            gnewsZHTask,
+            redditTask,
+            hnTask,
+            claudeStatusTask,
+            openaiStatusTask
+        )
+
+        collected.append(contentsOf: mohanX)
+        collected.append(contentsOf: tiboX)
+        collected.append(contentsOf: gnGemini.prefix(3))
+        collected.append(contentsOf: gnCodex.prefix(3))
+        collected.append(contentsOf: gnZH.prefix(3))
+        collected.append(contentsOf: redditItems.prefix(4))
+        collected.append(contentsOf: hnItems.prefix(4))
+        collected.append(contentsOf: claudeItems.prefix(2))
+        collected.append(contentsOf: openaiItems.prefix(2))
+
+        // Always keep curated @_mohansolo & Tibo (@thsottiaux) reset trackers available as 1-tap X jump links
+        let curated = AIPricingMarketSnapshot.defaultCuratedXNews()
+        var merged: [AIMarketNewsItem] = []
+        var seenTitles = Set<String>()
+
+        // Put live reset-highlighted items first, then curated trackers, then other live items
+        let sortedLive = collected.sorted { ($0.isResetHighlight ? 0 : 1) < ($1.isResetHighlight ? 0 : 1) }
+        for item in (sortedLive + curated) {
+            let norm = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !norm.isEmpty, seenTitles.insert(norm).inserted else { continue }
+            merged.append(item)
+            if merged.count >= 16 { break }
+        }
+        return merged
+    }
+
+    /// Fetches recent public posts from X's syndication timeline (`__NEXT_DATA__`) with RSSHub fallback,
+    /// strictly filtering for `reset` / `quota` / `limit` / `refill` / `2x` announcements.
+    private static func fetchXSyndicationResetPosts(
+        screenName: String,
+        displayAuthor: String,
+        platformHint: String
+    ) async -> [AIMarketNewsItem] {
+        var found: [AIMarketNewsItem] = []
+
+        if let syndicationURL = URL(string: "https://syndication.twitter.com/srv/timeline-profile/screen-name/\(screenName)") {
+            do {
+                var req = URLRequest(url: syndicationURL)
+                req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                let (data, resp) = try await session.data(for: req)
+                if let http = resp as? HTTPURLResponse,
+                   (200..<300).contains(http.statusCode),
+                   let html = String(data: data, encoding: .utf8),
+                   let markerRange = html.range(of: "__NEXT_DATA__"),
+                   let jsonOpen = html[markerRange.upperBound...].range(of: ">"),
+                   let jsonClose = html[jsonOpen.upperBound...].range(of: "</script>") {
+                    let jsonText = String(html[jsonOpen.upperBound..<jsonClose.lowerBound])
+                    if let jsonData = jsonText.data(using: .utf8),
+                       let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                       let props = root["props"] as? [String: Any],
+                       let pageProps = props["pageProps"] as? [String: Any],
+                       let timeline = pageProps["timeline"] as? [String: Any],
+                       let entries = timeline["entries"] as? [[String: Any]] {
+                        for entry in entries {
+                            guard let content = entry["content"] as? [String: Any],
+                                  let tweet = content["tweet"] as? [String: Any] else {
+                                continue
+                            }
+                            let rawText = (tweet["full_text"] as? String) ?? (tweet["text"] as? String) ?? ""
+                            let cleaned = rawText
+                                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !cleaned.isEmpty, matchesStrictResetFilter(title: cleaned, summary: "") else {
+                                continue
+                            }
+                            let tweetID = (tweet["id_str"] as? String) ?? (tweet["id"] as? String) ?? ""
+                            let createdRaw = (tweet["created_at"] as? String) ?? ""
+                            let shortDate = createdRaw.isEmpty ? "X Live" : "X · \(String(createdRaw.prefix(10)))"
+                            let tweetURL = tweetID.isEmpty
+                                ? "https://x.com/\(screenName)"
+                                : "https://x.com/\(screenName)/status/\(tweetID)"
+                            let headline = cleaned.count > 86 ? String(cleaned.prefix(86)) + "…" : cleaned
+                            let fullSummary = cleaned.count > 420 ? String(cleaned.prefix(420)) + "…" : cleaned
+                            found.append(
+                                AIMarketNewsItem(
+                                    id: "x-\(screenName)-\(tweetID.isEmpty ? String(cleaned.hashValue) : tweetID)",
+                                    title: "[\(platformHint)] \(headline)",
+                                    summary: fullSummary,
+                                    authorHandle: displayAuthor,
+                                    category: .quotaReset,
+                                    publishedLabel: shortDate,
+                                    sourceURL: tweetURL,
+                                    isResetHighlight: true
+                                )
+                            )
+                            if found.count >= 3 { break }
+                        }
+                    }
+                }
+            } catch {
+                // Gracefully fall through to RSSHub fallback
+            }
+        }
+
+        if found.isEmpty, let rssHubURL = URL(string: "https://rsshub.app/twitter/user/\(screenName)") {
+            let rssItems = await fetchRSSOrJSONFeed(
+                url: rssHubURL,
+                defaultHandle: displayAuthor,
+                labelPrefix: "X · \(platformHint)",
+                requireResetKeyword: true
+            )
+            found.append(contentsOf: rssItems.prefix(3))
+        }
+
+        return found
+    }
+
+    private static func fetchGoogleNewsResetFeed(
+        query: String,
+        authorHandle: String,
+        label: String,
+        localeHL: String = "en-US",
+        localeGL: String = "US",
+        localeCEID: String = "US:en"
+    ) async -> [AIMarketNewsItem] {
+        guard let encodedQ = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://news.google.com/rss/search?q=\(encodedQ)&hl=\(localeHL)&gl=\(localeGL)&ceid=\(localeCEID)") else {
+            return []
+        }
+        return await fetchRSSOrJSONFeed(
+            url: url,
+            defaultHandle: authorHandle,
+            labelPrefix: label,
+            requireResetKeyword: true
+        )
+    }
+
+    private struct RedditSearchDTO: Decodable {
+        struct ListingData: Decodable {
+            struct Child: Decodable {
+                struct Post: Decodable {
+                    let id: String
+                    let title: String
+                    let selftext: String?
+                    let permalink: String?
+                    let subreddit: String?
+                }
+                let data: Post
+            }
+            let children: [Child]
+        }
+        let data: ListingData
+    }
+
+    private static func fetchRedditResetNews() async -> [AIMarketNewsItem] {
+        let q = "(_mohansolo OR Antigravity OR Gemini OR Codex OR Tibo OR thsottiaux OR Claude) (reset OR quota OR \"rate limit\")"
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://www.reddit.com/search.json?q=\(encoded)&sort=new&t=month&limit=8") else {
+            return []
+        }
+        do {
+            var req = URLRequest(url: url)
+            req.setValue("KIWI/2.0 (iOS AI Quota Reset Tracker)", forHTTPHeaderField: "User-Agent")
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return [] }
+            let decoded = try JSONDecoder().decode(RedditSearchDTO.self, from: data)
+            return decoded.data.children.compactMap { child in
+                let post = child.data
+                let cleanTitle = post.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawBody = (post.selftext ?? "")
+                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanBody = rawBody.count > 360 ? String(rawBody.prefix(360)) + "…" : rawBody
+                let hay = (cleanTitle + " " + cleanBody).lowercased()
+                let hasAI = hay.contains("gemini") || hay.contains("antigravity") || hay.contains("_mohansolo")
+                    || hay.contains("codex") || hay.contains("tibo") || hay.contains("thsottiaux")
+                    || hay.contains("claude") || hay.contains("openai") || hay.contains("cursor")
+                guard !cleanTitle.isEmpty, hasAI, matchesStrictResetFilter(title: cleanTitle, summary: cleanBody) else {
+                    return nil
+                }
+                let author: String = {
+                    if hay.contains("codex") || hay.contains("tibo") || hay.contains("thsottiaux") { return "@thsottiaux" }
+                    if hay.contains("gemini") || hay.contains("antigravity") || hay.contains("_mohansolo") { return "@_mohansolo" }
+                    if hay.contains("claude") { return "@ClaudeAI" }
+                    if hay.contains("cursor") { return "@cursor_ai" }
+                    return "r/\(post.subreddit ?? "AI")"
+                }()
+                let link = post.permalink.map { "https://www.reddit.com\($0)" } ?? "https://www.reddit.com"
+                return AIMarketNewsItem(
+                    id: "reddit-\(post.id)",
+                    title: cleanTitle,
+                    summary: cleanBody.isEmpty ? "来源：Reddit r/\(post.subreddit ?? "AI") 社区实测反馈（已通过 reset / quota 关键字筛选，正文未附带额外说明）。" : cleanBody,
+                    authorHandle: author,
+                    category: .quotaReset,
+                    publishedLabel: "Reddit · r/\(post.subreddit ?? "AI")",
+                    sourceURL: link,
+                    isResetHighlight: true
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    private struct HNSearchDTO: Decodable {
+        struct Hit: Decodable {
+            let objectID: String
+            let title: String?
+            let story_text: String?
+            let url: String?
+            let created_at: String?
+        }
+        let hits: [Hit]
+    }
+
+    private static func fetchHNQuotaNews() async -> [AIMarketNewsItem] {
+        guard let url = URL(string: "https://hn.algolia.com/api/v1/search_by_date?query=(Gemini+OR+Antigravity+OR+Codex+OR+Claude+OR+Cursor)+(reset+OR+quota+OR+limit)&tags=story&hitsPerPage=8") else {
+            return []
+        }
+        do {
+            let (data, resp) = try await session.data(from: url)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return [] }
+            let decoded = try JSONDecoder().decode(HNSearchDTO.self, from: data)
+            return decoded.hits.compactMap { hit in
+                guard let rawTitle = hit.title?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty else {
+                    return nil
+                }
+                let lower = rawTitle.lowercased()
+                let isRelevant = lower.contains("claude") || lower.contains("openai") || lower.contains("codex")
+                    || lower.contains("cursor") || lower.contains("gemini") || lower.contains("antigravity")
+                    || lower.contains("mohansolo") || lower.contains("tibo")
+                guard isRelevant else { return nil }
+                let (cat, isReset) = classifyNewsCategory(title: rawTitle, summary: "")
+                let handle: String = {
+                    if lower.contains("codex") || lower.contains("tibo") || lower.contains("openai") { return "@thsottiaux" }
+                    if lower.contains("gemini") || lower.contains("antigravity") || lower.contains("google") || lower.contains("mohansolo") { return "@_mohansolo" }
+                    if lower.contains("claude") || lower.contains("anthropic") { return "@ClaudeAI" }
+                    if lower.contains("cursor") { return "@cursor_ai" }
+                    return "@AIWire"
+                }()
+                let dateLabel = String((hit.created_at ?? "LIVE").prefix(10))
+                let link = hit.url ?? "https://news.ycombinator.com/item?id=\(hit.objectID)"
+                let rawStory = stripHTMLAndCDATA(hit.story_text ?? "")
+                let inlineDetail: String = {
+                    if !rawStory.isEmpty {
+                        return rawStory.count > 360 ? String(rawStory.prefix(360)) + "…" : rawStory
+                    }
+                    return isReset
+                        ? "来源：Hacker News 社区实时监测（\(dateLabel)）· 匹配 AI 额度重置 / 限流变动关键字。"
+                        : "来源：Hacker News 社区动态（\(dateLabel)）· 涉及 AI 订阅套餐或模型配额更新。"
+                }()
+                return AIMarketNewsItem(
+                    id: "hn-\(hit.objectID)",
+                    title: rawTitle,
+                    summary: inlineDetail,
+                    authorHandle: handle,
+                    category: cat,
+                    publishedLabel: "HN · \(dateLabel)",
+                    sourceURL: link,
+                    isResetHighlight: isReset
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    private static func fetchRSSOrJSONFeed(
+        url: URL,
+        defaultHandle: String,
+        labelPrefix: String,
+        requireResetKeyword: Bool = false
+    ) async -> [AIMarketNewsItem] {
+        do {
+            var req = URLRequest(url: url)
+            req.setValue("KIWI/2.0", forHTTPHeaderField: "User-Agent")
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+                return []
+            }
+            // Lightweight RSS/Atom `<item>` / `<entry>` parser (zero third-party deps)
+            let chunks = text.components(separatedBy: "<item>").dropFirst()
+            let entries = chunks.isEmpty ? text.components(separatedBy: "<entry>").dropFirst() : chunks
+            var results: [AIMarketNewsItem] = []
+            for (idx, raw) in entries.prefix(10).enumerated() {
+                let rawTitle = extractXMLTag("title", from: raw)
+                let cleanTitle = stripHTMLAndCDATA(rawTitle)
+                guard !cleanTitle.isEmpty else { continue }
+                let rawDesc = extractXMLTag("description", from: raw)
+                let strippedDesc = stripHTMLAndCDATA(rawDesc)
+                let cleanDesc = strippedDesc.count > 360 ? String(strippedDesc.prefix(360)) + "…" : strippedDesc
+                if requireResetKeyword && !matchesStrictResetFilter(title: cleanTitle, summary: cleanDesc) {
+                    continue
+                }
+                let rawLink = extractXMLTag("link", from: raw)
+                let cleanLink = stripHTMLAndCDATA(rawLink)
+                let (cat, isReset) = classifyNewsCategory(title: cleanTitle, summary: cleanDesc)
+                let hay = (cleanTitle + " " + cleanDesc).lowercased()
+                let resolvedHandle: String = {
+                    if defaultHandle != "@AIResetWire" { return defaultHandle }
+                    if hay.contains("codex") || hay.contains("tibo") || hay.contains("thsottiaux") { return "@thsottiaux" }
+                    if hay.contains("gemini") || hay.contains("antigravity") || hay.contains("mohansolo") { return "@_mohansolo" }
+                    if hay.contains("claude") { return "@ClaudeAI" }
+                    return defaultHandle
+                }()
+                results.append(
+                    AIMarketNewsItem(
+                        id: "rss-\(labelPrefix)-\(idx)-\(cleanTitle.hashValue)",
+                        title: cleanTitle,
+                        summary: cleanDesc.isEmpty ? "\(labelPrefix) 实时额度重置快讯" : cleanDesc,
+                        authorHandle: resolvedHandle,
+                        category: cat,
+                        publishedLabel: labelPrefix,
+                        sourceURL: cleanLink.isEmpty ? "https://x.com/\(resolvedHandle.dropFirst())" : cleanLink,
+                        isResetHighlight: isReset || requireResetKeyword
+                    )
+                )
+                if results.count >= 4 { break }
+            }
+            return results
+        } catch {
+            return []
+        }
+    }
+
+    private static func extractXMLTag(_ tag: String, from xml: String) -> String {
+        guard let startRange = xml.range(of: "<\(tag)"),
+              let openEnd = xml[startRange.upperBound...].range(of: ">"),
+              let closeRange = xml[openEnd.upperBound...].range(of: "</\(tag)>") else {
+            return ""
+        }
+        return String(xml[openEnd.upperBound..<closeRange.lowerBound])
+    }
+
+    private static func stripHTMLAndCDATA(_ input: String) -> String {
+        var s = input
+            .replacingOccurrences(of: "<![CDATA[", with: "")
+            .replacingOccurrences(of: "]]>", with: "")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+        s = s.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        return s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private struct OpenRouterModelDTO: Decodable {
@@ -225,6 +731,9 @@ public struct RefreshAIPricingWidgetIntent: AppIntent {
         let merged = KIWIStore.mergeAIPricingRuntime(
             quotes: result.quotes,
             usdToCnyRate: result.usdToCnyRate,
+            fxRatesFromUSD: result.fxRatesFromUSD,
+            historicalFxRatesFromUSD: result.historicalFxRatesFromUSD,
+            newsItems: result.newsItems,
             fxSourceDate: result.fxDate,
             errorMessage: result.errorMessage
         )
@@ -233,6 +742,9 @@ public struct RefreshAIPricingWidgetIntent: AppIntent {
         await MainActor.run {
             KIWIStore.shared.aiPricing.marketQuotes = merged.aiPricing.marketQuotes
             KIWIStore.shared.aiPricing.usdToCnyRate = merged.aiPricing.usdToCnyRate
+            KIWIStore.shared.aiPricing.fxRatesFromUSD = merged.aiPricing.fxRatesFromUSD
+            KIWIStore.shared.aiPricing.historicalFxRatesFromUSD = merged.aiPricing.historicalFxRatesFromUSD
+            KIWIStore.shared.aiPricing.newsItems = merged.aiPricing.newsItems
             KIWIStore.shared.aiPricing.fxSourceDate = merged.aiPricing.fxSourceDate
             KIWIStore.shared.aiPricing.lastSyncedAt = merged.aiPricing.lastSyncedAt
             KIWIStore.shared.aiPricing.lastSyncError = merged.aiPricing.lastSyncError
@@ -260,11 +772,15 @@ public struct CycleAIPricingModeIntent: AppIntent {
         snap.aiPricing.displayMode = nextMode
         KIWIStore.persistSnapshot(snap)
 
-        if nextMode == .tokenMarket && snap.aiPricing.marketQuotes.isEmpty {
+        if (nextMode == .tokenMarket && snap.aiPricing.marketQuotes.isEmpty)
+            || (nextMode == .quotaNews && snap.aiPricing.newsItems.isEmpty) {
             let live = await AIPricingMarketService.fetchLiveMarketData(existing: snap.aiPricing)
             snap = KIWIStore.mergeAIPricingRuntime(
                 quotes: live.quotes,
                 usdToCnyRate: live.usdToCnyRate,
+                fxRatesFromUSD: live.fxRatesFromUSD,
+                historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
+                newsItems: live.newsItems,
                 fxSourceDate: live.fxDate,
                 errorMessage: live.errorMessage
             )
@@ -292,14 +808,21 @@ public struct ToggleAIPricingCurrencyIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         var snap = KIWIStore.loadSnapshot()
-        snap.aiPricing.preferCNYDisplay.toggle()
+        let all = AIPricingUnifiedCurrency.allCases
+        let curIdx = all.firstIndex(of: snap.aiPricing.unifiedCurrency) ?? 0
+        let nextCurrency = all[(curIdx + 1) % all.count]
+        snap.aiPricing.unifiedCurrency = nextCurrency
+        snap.aiPricing.preferCNYDisplay = (nextCurrency == .cny)
         KIWIStore.persistSnapshot(snap)
 
-        if snap.aiPricing.preferCNYDisplay && !snap.aiPricing.hasLiveFX {
+        if !snap.aiPricing.hasLiveFX {
             let live = await AIPricingMarketService.fetchLiveMarketData(existing: snap.aiPricing)
             snap = KIWIStore.mergeAIPricingRuntime(
                 quotes: live.quotes,
                 usdToCnyRate: live.usdToCnyRate,
+                fxRatesFromUSD: live.fxRatesFromUSD,
+                historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
+                newsItems: live.newsItems,
                 fxSourceDate: live.fxDate,
                 errorMessage: live.errorMessage
             )

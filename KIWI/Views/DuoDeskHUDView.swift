@@ -1017,22 +1017,7 @@ struct DuoDeskHUDView: View {
     }
 
     private func toggleCockpitAudio() {
-        if store.nowPlaying.sourceMode == .focusSoundscape || !store.nowPlaying.hasSystemTrack {
-            store.nowPlaying.sourceMode = .focusSoundscape
-            store.nowPlaying.isSoundscapePlaying.toggle()
-            store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 1) % 8
-            #if canImport(AVFoundation)
-            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
-            #endif
-            store.saveAndReloadWidgets()
-        } else {
-            NowPlayingAndSoundService.shared.performSystemTransport(.togglePlayPause)
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 160_000_000)
-                store.nowPlaying = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: store.nowPlaying)
-                store.saveAndReloadWidgets()
-            }
-        }
+        NowPlayingAndSoundService.shared.performInAppTogglePlayPause(store: store)
     }
 
     private func cycleCockpitSoundscape(forcePlay: Bool = false) {

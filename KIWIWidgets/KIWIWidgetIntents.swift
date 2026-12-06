@@ -191,9 +191,50 @@ public enum WidgetNowPlayingDeckOverride: String, AppEnum {
     }
 }
 
+public enum WidgetMusicPlatformOverride: String, AppEnum {
+    case followApp = "followApp"
+    case appleMusic = "appleMusic"
+    case qqMusic = "qqMusic"
+    case netease = "netease"
+    case sodaMusic = "sodaMusic"
+    case spotify = "spotify"
+    case kugou = "kugou"
+    case cosmos = "cosmos"
+    case youtubeMusic = "youtubeMusic"
+
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "音乐平台")
+
+    public static let caseDisplayRepresentations: [WidgetMusicPlatformOverride: DisplayRepresentation] = [
+        .followApp: "跟随 KIWI 主应用",
+        .appleMusic: "Apple Music",
+        .qqMusic: "QQ音乐",
+        .netease: "网易云音乐",
+        .sodaMusic: "汽水音乐",
+        .spotify: "Spotify",
+        .kugou: "酷狗音乐",
+        .cosmos: "小宇宙",
+        .youtubeMusic: "YouTube Music"
+    ]
+
+    public var toMusicPlatform: ThirdPartyMusicPlatform? {
+        switch self {
+        case .followApp: return nil
+        case .appleMusic: return .appleMusic
+        case .qqMusic: return .qqMusic
+        case .netease: return .netease
+        case .sodaMusic: return .sodaMusic
+        case .spotify: return .spotify
+        case .kugou: return .kugou
+        case .cosmos: return .cosmos
+        case .youtubeMusic: return .youtubeMusic
+        }
+    }
+}
+
 public enum WidgetAIPricingModeOverride: String, AppEnum {
     case followApp = "followApp"
     case officialTiers = "officialTiers"
+    case quotaNews = "quotaNews"
     case tokenMarket = "tokenMarket"
     case mySubscriptions = "mySubscriptions"
 
@@ -201,7 +242,8 @@ public enum WidgetAIPricingModeOverride: String, AppEnum {
 
     public static let caseDisplayRepresentations: [WidgetAIPricingModeOverride: DisplayRepresentation] = [
         .followApp: "跟随 KIWI 主应用",
-        .officialTiers: "主流 AI 订阅官方行情",
+        .officialTiers: "各区 AI 订阅行情",
+        .quotaNews: "X 额度重置与快讯",
         .tokenMarket: "全球模型 API 实时单价",
         .mySubscriptions: "我的 AI 月度订阅账本"
     ]
@@ -210,9 +252,73 @@ public enum WidgetAIPricingModeOverride: String, AppEnum {
         switch self {
         case .followApp: return nil
         case .officialTiers: return .officialTiers
+        case .quotaNews: return .quotaNews
         case .tokenMarket: return .tokenMarket
         case .mySubscriptions: return .mySubscriptions
         }
+    }
+}
+
+// MARK: - Dynamic Folder Name Entity (Fixes Stepper Stuck-at-6 Bug · Picks Any Folder by Real Name!)
+
+public struct KIWIFolderWidgetEntity: AppEntity, Sendable {
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "文件夹名称")
+    public static let defaultQuery = KIWIFolderWidgetEntityQuery()
+
+    public let id: String
+    public let title: String
+    public let subtitle: String
+
+    public init(id: String, title: String, subtitle: String) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    public var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(
+            title: "\(title)",
+            subtitle: "\(subtitle)"
+        )
+    }
+}
+
+public struct KIWIFolderWidgetEntityQuery: EntityQuery, Sendable {
+    public init() {}
+
+    private func loadAllFolderEntities() -> [KIWIFolderWidgetEntity] {
+        let loaded = KIWIStore.loadSnapshot().folders
+        let source = loaded.isEmpty ? KIWIStore.defaultSnapshot().folders : loaded
+        return source.map { folder in
+            KIWIFolderWidgetEntity(
+                id: folder.id.uuidString,
+                title: folder.title,
+                subtitle: "\(folder.gridLayout.shortLabel) · \(folder.apps.count) 个应用"
+            )
+        }
+    }
+
+    public func entities(for identifiers: [String]) async throws -> [KIWIFolderWidgetEntity] {
+        let all = loadAllFolderEntities()
+        var results: [KIWIFolderWidgetEntity] = []
+        for rawID in identifiers {
+            if let exact = all.first(where: { $0.id == rawID }) {
+                results.append(exact)
+            } else if let byTitle = all.first(where: { $0.title == rawID }) {
+                results.append(byTitle)
+            } else if rawID == "default", let first = all.first {
+                results.append(first)
+            }
+        }
+        return results
+    }
+
+    public func suggestedEntities() async throws -> [KIWIFolderWidgetEntity] {
+        loadAllFolderEntities()
+    }
+
+    public func defaultResult() async -> KIWIFolderWidgetEntity? {
+        loadAllFolderEntities().first
     }
 }
 
@@ -232,7 +338,10 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
     public var resetTimeOverride: WidgetResetTimeOverride = .followApp
     public var chartOverride: WidgetChartOverride = .followApp
     public var slotIndex: Int = 1
+    public var selectedFolderID: String? = nil
+    public var selectedFolderTitle: String? = nil
     public var nowPlayingDeckOverride: WidgetNowPlayingDeckOverride = .followApp
+    public var musicPlatformOverride: WidgetMusicPlatformOverride = .followApp
     public var aiPricingModeOverride: WidgetAIPricingModeOverride = .followApp
 
     public init(
@@ -249,7 +358,10 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         resetTimeOverride: WidgetResetTimeOverride = .followApp,
         chartOverride: WidgetChartOverride = .followApp,
         slotIndex: Int = 1,
+        selectedFolderID: String? = nil,
+        selectedFolderTitle: String? = nil,
         nowPlayingDeckOverride: WidgetNowPlayingDeckOverride = .followApp,
+        musicPlatformOverride: WidgetMusicPlatformOverride = .followApp,
         aiPricingModeOverride: WidgetAIPricingModeOverride = .followApp
     ) {
         self.styleOverride = styleOverride
@@ -264,8 +376,11 @@ public struct KIWIResolvedWidgetConfig: Sendable, Equatable {
         self.gistOverrideURL = gistOverrideURL
         self.resetTimeOverride = resetTimeOverride
         self.chartOverride = chartOverride
-        self.slotIndex = max(1, min(6, slotIndex))
+        self.slotIndex = max(1, slotIndex)
+        self.selectedFolderID = selectedFolderID
+        self.selectedFolderTitle = selectedFolderTitle
         self.nowPlayingDeckOverride = nowPlayingDeckOverride
+        self.musicPlatformOverride = musicPlatformOverride
         self.aiPricingModeOverride = aiPricingModeOverride
     }
 
@@ -482,14 +597,14 @@ public struct KIWICountdownWidgetIntent: KIWIWidgetConfigurableIntent {
     }
 }
 
-// MARK: - 6. Large Folder Widget Intent
+// MARK: - 6. Large Folder Widget Intent (Dynamic Folder Name Picker!)
 
 public struct KIWIFolderWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "大文件夹设置"
-    public static let description = IntentDescription("选择大文件夹序号，并自定义 UI 风格与图标主题色")
+    public static let description = IntentDescription("按文件夹名称选择要展示的大文件夹，并自定义 UI 风格与图标主题色")
 
-    @Parameter(title: "文件夹序号", default: 1, controlStyle: .stepper, inclusiveRange: (1, 6))
-    public var slotIndex: Int
+    @Parameter(title: "文件夹名称")
+    public var folder: KIWIFolderWidgetEntity?
 
     @Parameter(title: "UI 风格", default: .followApp)
     public var styleOverride: WidgetStyleOverride
@@ -503,7 +618,8 @@ public struct KIWIFolderWidgetIntent: KIWIWidgetConfigurableIntent {
         KIWIResolvedWidgetConfig(
             styleOverride: styleOverride,
             dotColorOverride: dotColorOverride,
-            slotIndex: slotIndex
+            selectedFolderID: folder?.id,
+            selectedFolderTitle: folder?.title
         )
     }
 }
@@ -640,7 +756,7 @@ public struct KIWIFlexQuotaWidgetIntent: KIWIWidgetConfigurableIntent {
 
 public struct KIWINowPlayingWidgetIntent: KIWIWidgetConfigurableIntent {
     public static let title: LocalizedStringResource = "点阵磁带与专注声景设置"
-    public static let description = IntentDescription("切换双转轮点阵磁带或 7 行频谱柱，自定义 UI 风格与点阵颜色")
+    public static let description = IntentDescription("自动适配当前系统与第三方音乐播放暂停，自定义磁带样式、UI 风格与点阵颜色")
 
     @Parameter(title: "磁带机样式", default: .followApp)
     public var deckOverride: WidgetNowPlayingDeckOverride

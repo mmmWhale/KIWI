@@ -425,3 +425,35 @@ public struct RefreshTodoWidgetIntent: AppIntent {
         return .result()
     }
 }
+
+// MARK: - iOS 18.1+ Direct Universal Link Launch Intent (Widget Extension Only — Zero Host App Wakeup!)
+
+#if KIWI_WIDGET_EXTENSION
+public struct KIWILaunchUniversalLinkIntent: AppIntent {
+    public static let title: LocalizedStringResource = "免唤醒直达应用"
+    public static let description = IntentDescription("通过 Universal Link 在 iOS 18.1+ 桌面小组件直接打开目标应用，无需唤醒宿主 KIWI")
+    public static let openAppWhenRun: Bool = false
+    public static let isDiscoverable: Bool = false
+
+    @Parameter(title: "Universal Link")
+    public var urlString: String
+
+    public init() {
+        self.urlString = ""
+    }
+
+    public init(urlString: String) {
+        self.urlString = urlString
+    }
+
+    public func perform() async throws -> some IntentResult & OpensIntent {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           (scheme == "https" || scheme == "http") {
+            return .result(opensIntent: OpenURLIntent(url))
+        }
+        return .result(opensIntent: OpenURLIntent(URL(string: "https://apps.apple.com/")!))
+    }
+}
+#endif

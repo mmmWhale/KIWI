@@ -19,6 +19,11 @@ struct QuotaConfigView: View {
 
     @State private var activeSubTab: QuotaSubTab = .accounts
     @State private var isRefreshingMarket = false
+    @State private var filterResetAlertsOnly = true
+    @State private var selectedResetSourceFilter: String = "ALL"
+    @State private var showCustomNewsFeedConfig = false
+    @State private var editingRegionalItem: AIRegionalSubscriptionItem? = nil
+    @State private var regionalPriceDraft: String = ""
     @State private var showAddCustomSubSheet = false
     @State private var customSubName: String = ""
     @State private var customSubPrice: String = "20"
@@ -66,17 +71,28 @@ struct QuotaConfigView: View {
                         HStack(alignment: .top, spacing: 14) {
                             VStack(spacing: 14) {
                                 aiPricingPreviewAndControlsCard
+                                regionalSubscriptionComparisonCard
                                 liveTokenMarketCard
                             }
                             .frame(width: colWidth, alignment: .top)
 
-                            subscriptionTiersLedgerCard
-                                .frame(width: colWidth, alignment: .top)
+                            VStack(spacing: 14) {
+                                aiQuotaResetNewsCard
+                                subscriptionTiersLedgerCard
+                            }
+                            .frame(width: colWidth, alignment: .top)
                         }
                     } else {
                         aiPricingPreviewAndControlsCard
-                        liveTokenMarketCard
+                        if store.aiPricing.displayMode == .quotaNews {
+                            aiQuotaResetNewsCard
+                            regionalSubscriptionComparisonCard
+                        } else {
+                            regionalSubscriptionComparisonCard
+                            aiQuotaResetNewsCard
+                        }
                         subscriptionTiersLedgerCard
+                        liveTokenMarketCard
                     }
                 } else if activeSubTab == .relayAndOverview {
                     if isWideCanvas {
@@ -194,6 +210,9 @@ struct QuotaConfigView: View {
         .sheet(isPresented: $showAddCustomSubSheet) {
             addCustomSubscriptionSheet
         }
+        .sheet(item: $editingRegionalItem) { item in
+            regionalPriceEditorSheet(for: item)
+        }
         .onChange(of: store.pendingQuickAction, initial: true) { _, action in
             if action == "pricingMarket" {
                 activeSubTab = .pricingMarket
@@ -207,6 +226,22 @@ struct QuotaConfigView: View {
             await syncAllQuotasNow()
         }
         .onAppear {
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if let idx = args.firstIndex(of: "-kiwiQuotaSubTab"), idx + 1 < args.count {
+                switch args[idx + 1].lowercased() {
+                case "reset":
+                    activeSubTab = .pricingMarket
+                    store.aiPricing.displayMode = .quotaNews
+                case "pricing", "market":
+                    activeSubTab = .pricingMarket
+                case "relay", "overview":
+                    activeSubTab = .relayAndOverview
+                default:
+                    activeSubTab = .accounts
+                }
+            }
+            #endif
             preloadExistingSecretsIfNeeded()
             let hasBridge = !store.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || store.quotaAccounts.contains(where: { !$0.customRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
@@ -1420,7 +1455,7 @@ struct QuotaConfigView: View {
         .presentationDetents([.medium])
     }
 
-    // MARK: - AI Subscription Pricing Ledger & Live Global Token Market Studio
+    // MARK: - Regional AI Subscription Pricing, Unified Currency Conversion & X Quota Reset News Studio
 
     @MainActor
     private func refreshMarketDataNow() async {
@@ -1431,11 +1466,17 @@ struct QuotaConfigView: View {
         let merged = KIWIStore.mergeAIPricingRuntime(
             quotes: live.quotes,
             usdToCnyRate: live.usdToCnyRate,
+            fxRatesFromUSD: live.fxRatesFromUSD,
+            historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
+            newsItems: live.newsItems,
             fxSourceDate: live.fxDate,
             errorMessage: live.errorMessage
         )
         store.aiPricing.marketQuotes = merged.aiPricing.marketQuotes
         store.aiPricing.usdToCnyRate = merged.aiPricing.usdToCnyRate
+        store.aiPricing.fxRatesFromUSD = merged.aiPricing.fxRatesFromUSD
+        store.aiPricing.historicalFxRatesFromUSD = merged.aiPricing.historicalFxRatesFromUSD
+        store.aiPricing.newsItems = merged.aiPricing.newsItems
         store.aiPricing.fxSourceDate = merged.aiPricing.fxSourceDate
         store.aiPricing.lastSyncedAt = merged.aiPricing.lastSyncedAt
         store.aiPricing.lastSyncError = merged.aiPricing.lastSyncError
@@ -1450,7 +1491,7 @@ struct QuotaConfigView: View {
                     Image(systemName: "chart.bar.xaxis")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(accent)
-                    Text("AI 订阅价格行情 · 桌面小组件预览")
+                    Text("AI 全球各区订阅行情 · 桌面小组件预览")
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.92))
                     Spacer()
@@ -1490,18 +1531,18 @@ struct QuotaConfigView: View {
                         )
                 )
 
-                // 3-Mode Switcher
+                // 4-Mode Switcher
                 HStack(spacing: 6) {
                     ForEach(AIPricingDisplayMode.allCases) { mode in
                         let selected = (store.aiPricing.displayMode == mode)
                         Button {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                store.aiPricing.displayMode = mode
-                            }
+                            store.aiPricing.displayMode = mode
                             store.saveAndReloadWidgets()
                         } label: {
                             Text(mode.shortLabel)
-                                .font(.system(size: 11.5, weight: selected ? .bold : .medium, design: .rounded))
+                                .font(.system(size: 11, weight: selected ? .bold : .medium, design: .rounded))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
                                 .background(Capsule().fill(selected ? accent : Color.white.opacity(0.08)))
@@ -1511,41 +1552,479 @@ struct QuotaConfigView: View {
                     }
                 }
 
-                HStack {
-                    if let fx = store.aiPricing.usdToCnyRate, fx > 1.0 {
-                        Text(String(format: "实时汇率 1 USD = %.4f CNY", fx))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.68))
-                    } else if !store.aiPricing.lastSyncError.isEmpty {
-                        Text(store.aiPricing.lastSyncError)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.orange.opacity(0.88))
-                    } else {
-                        Text("点击右上角拉取实时汇率与 OpenRouter 官方模型单价")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.55))
+                // Unified Target Currency Bar
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("统一换算货币")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.76))
+                        Spacer()
+                        Text(store.aiPricing.hasLiveFX ? "实时汇率 (\(store.aiPricing.fxSourceDate.isEmpty ? "LIVE" : store.aiPricing.fxSourceDate))" : "参考汇率 · 点右上角更新实时")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.50))
                     }
 
-                    Spacer()
-
-                    Button {
-                        store.aiPricing.preferCNYDisplay.toggle()
-                        store.saveAndReloadWidgets()
-                        if store.aiPricing.preferCNYDisplay && !store.aiPricing.hasLiveFX {
-                            Task { @MainActor in await refreshMarketDataNow() }
+                    HStack(spacing: 6) {
+                        ForEach(AIPricingUnifiedCurrency.allCases) { cur in
+                            let selected = (store.aiPricing.unifiedCurrency == cur)
+                            Button {
+                                store.aiPricing.unifiedCurrency = cur
+                                store.aiPricing.preferCNYDisplay = (cur == .cny)
+                                store.saveAndReloadWidgets()
+                                if !store.aiPricing.hasLiveFX {
+                                    Task { @MainActor in await refreshMarketDataNow() }
+                                }
+                            } label: {
+                                Text(cur.displayName)
+                                    .font(.system(size: 10.5, weight: selected ? .bold : .medium, design: .monospaced))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6.5)
+                                    .background(Capsule().fill(selected ? Color.white : Color.white.opacity(0.08)))
+                                    .foregroundStyle(selected ? Color.black : .white.opacity(0.86))
+                            }
+                            .buttonStyle(.plain)
                         }
-                    } label: {
-                        Text(store.aiPricing.preferCNYDisplay ? "折算 ¥ CNY" : "原币 $ USD")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.white.opacity(0.12)))
                     }
-                    .buttonStyle(.plain)
+
+                    // Compact Multi-Currency FX Ticker Strip
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            fxPill("USD/CNY", value: String(format: "%.2f", store.aiPricing.effectiveRate(for: "CNY")))
+                            fxPill("USD/TRY", value: String(format: "%.2f", store.aiPricing.effectiveRate(for: "TRY")))
+                            fxPill("USD/JPY", value: String(format: "%.1f", store.aiPricing.effectiveRate(for: "JPY")))
+                            fxPill("USD/HKD", value: String(format: "%.2f", store.aiPricing.effectiveRate(for: "HKD")))
+                            fxPill("USD/GBP", value: String(format: "%.2f", store.aiPricing.effectiveRate(for: "GBP")))
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private func fxPill(_ pair: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(pair)
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.52))
+            Text(value)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.88))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+    }
+
+    // MARK: - Regional Subscription Comparison Card (US / TR / JP / HK / NG / UK + Up/Down Trend)
+
+    private var regionalSubscriptionComparisonCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        let services = store.aiPricing.availableRegionalServiceNames
+        let filteredItems = store.aiPricing.filteredRegionalItems()
+        let cheapestID = filteredItems.first?.id
+        let usBaselinePrice = filteredItems.first(where: { $0.region == .us }).map { store.aiPricing.unifiedPrice(for: $0) }
+        let upColor = Color(red: 1.0, green: 0.42, blue: 0.38)
+        let downColor = Color(red: 0.24, green: 0.88, blue: 0.62)
+
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("全球各地区订阅价格比价（美/土/日/港/尼/英）")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                        Text("按实时多币种汇率换算为 \(store.aiPricing.unifiedCurrency.displayName)，显示 30 日折算成本涨跌（▲ 上涨 · ▼ 下降）")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.54))
+                    }
+                    Spacer(minLength: 4)
+                }
+
+                // Service Filter Strip
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(services, id: \.self) { service in
+                            let active = (store.aiPricing.selectedRegionalService == service)
+                            Button {
+                                store.aiPricing.selectedRegionalService = service
+                                store.saveAndReloadWidgets()
+                            } label: {
+                                Text(service)
+                                    .font(.system(size: 11, weight: active ? .bold : .medium, design: .rounded))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(active ? accent : Color.white.opacity(0.08)))
+                                    .foregroundStyle(active ? Color.black.opacity(0.92) : .white.opacity(0.86))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                VStack(spacing: 8) {
+                    ForEach(filteredItems) { item in
+                        let trend = store.aiPricing.trendDisplay(for: item)
+                        let unifiedVal = store.aiPricing.unifiedPrice(for: item)
+                        let isCheapest = (item.id == cheapestID)
+                        let savePct: Int? = {
+                            guard let usVal = usBaselinePrice, usVal > 0, item.region != .us else { return nil }
+                            let diff = Int((((usVal - unifiedVal) / usVal) * 100.0).rounded())
+                            return abs(diff) >= 1 ? diff : nil
+                        }()
+
+                        Button {
+                            regionalPriceDraft = String(format: "%.2f", item.localPrice)
+                            editingRegionalItem = item
+                        } label: {
+                            HStack(spacing: 9) {
+                                Text(item.region.flag)
+                                    .font(.system(size: 18))
+                                    .frame(width: 24)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(item.region.displayName)
+                                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                        if isCheapest {
+                                            Text("最低")
+                                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                                .foregroundStyle(.black)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(downColor))
+                                        }
+                                        if let savePct {
+                                            Text(savePct > 0 ? "较美区省\(savePct)%" : "较美区高\(-savePct)%")
+                                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(savePct > 0 ? downColor.opacity(0.92) : upColor.opacity(0.88))
+                                        }
+                                    }
+                                    Text("\(item.channelNote) · 原价 \(item.formattedLocalPrice)/月")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.52))
+                                        .lineLimit(1)
+                                }
+
+                                Spacer(minLength: 4)
+
+                                VStack(alignment: .trailing, spacing: 2.5) {
+                                    Text("\(store.aiPricing.formattedUnifiedPrice(for: item))/月")
+                                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(isCheapest ? downColor : .white)
+                                        .monospacedDigit()
+
+                                    Text(trend.badge)
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(trend.isUp ? upColor : (trend.isDown ? downColor : .white.opacity(0.50)))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            Capsule().fill(
+                                                trend.isUp ? upColor.opacity(0.16)
+                                                : (trend.isDown ? downColor.opacity(0.16) : Color.white.opacity(0.08))
+                                            )
+                                        )
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.white.opacity(isCheapest ? 0.09 : 0.05))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(isCheapest ? downColor.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 0.8)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Text("点击任意地区行可自定义更新该区最新 App Store / 官网当地月费，自动重算折合价格与涨跌幅。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+        }
+    }
+
+    // MARK: - AI Quota Reset Info Card (Inline Full-Text View · Zero External Jumps)
+
+    private func resetAuthorDisplayName(for handle: String) -> String {
+        switch handle.lowercased() {
+        case "@_mohansolo": return "Gemini · @_mohansolo"
+        case "@thsottiaux": return "Codex · Tibo (@thsottiaux)"
+        case "@claudeai": return "Claude · @ClaudeAI"
+        case "@cursor_ai": return "Cursor · @cursor_ai"
+        default: return handle
+        }
+    }
+
+    private func matchesResetSourceFilter(_ item: AIMarketNewsItem, filter: String) -> Bool {
+        switch filter {
+        case "ALL":
+            return true
+        case "@_mohansolo":
+            let h = item.authorHandle.lowercased()
+            let t = (item.title + " " + item.summary).lowercased()
+            return h == "@_mohansolo" || t.contains("mohansolo") || t.contains("gemini") || t.contains("antigravity")
+        case "@thsottiaux":
+            let h = item.authorHandle.lowercased()
+            let t = (item.title + " " + item.summary).lowercased()
+            return h == "@thsottiaux" || t.contains("tibo") || t.contains("thsottiaux") || t.contains("codex")
+        case "@ClaudeAI":
+            let h = item.authorHandle.lowercased()
+            let t = (item.title + " " + item.summary).lowercased()
+            return h == "@claudeai" || t.contains("claude") || t.contains("anthropic")
+        default:
+            let h = item.authorHandle.lowercased()
+            return h != "@_mohansolo" && h != "@thsottiaux" && h != "@claudeai"
+        }
+    }
+
+    private var aiQuotaResetNewsCard: some View {
+        let accent = store.theme.resolvedAccentColor
+        let sourceFilters: [(id: String, label: String)] = [
+            ("ALL", "全部频道"),
+            ("@_mohansolo", "Gemini · @_mohansolo"),
+            ("@thsottiaux", "Codex · Tibo"),
+            ("@ClaudeAI", "Claude"),
+            ("OTHER", "Cursor & 多源")
+        ]
+        let baseNews = filterResetAlertsOnly
+            ? store.aiPricing.newsItems.filter(\.isResetHighlight)
+            : store.aiPricing.newsItems
+        let displayedNews = baseNews.filter { matchesResetSourceFilter($0, filter: selectedResetSourceFilter) }
+
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "bolt.badge.clock.fill")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(Color(kiwiHex: "#34D399"))
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AI 额度重置信息 · 页内直览")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                        Text("Gemini (@_mohansolo) · Codex (Tibo @thsottiaux) 与多新闻源 reset 筛选，直接展示无需跳转")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 5) {
+                        Button {
+                            Task { @MainActor in await refreshMarketDataNow() }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .symbolEffect(.rotate, options: .repeating, isActive: isRefreshingMarket)
+                                Text("刷新")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                            }
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(accent.opacity(0.16)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isRefreshingMarket)
+
+                        Button {
+                            filterResetAlertsOnly.toggle()
+                        } label: {
+                            Text(filterResetAlertsOnly ? "仅 Reset" : "全部")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(filterResetAlertsOnly ? .black : .white.opacity(0.86))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4.5)
+                                .background(Capsule().fill(filterResetAlertsOnly ? Color(kiwiHex: "#34D399") : Color.white.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // In-App Source Filter Chips (Zero External Redirects!)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(sourceFilters, id: \.id) { chip in
+                            let selected = (selectedResetSourceFilter == chip.id)
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    selectedResetSourceFilter = chip.id
+                                }
+                            } label: {
+                                Text(chip.label)
+                                    .font(.system(size: 10.5, weight: selected ? .bold : .semibold, design: .rounded))
+                                    .foregroundStyle(selected ? Color.black.opacity(0.92) : .white.opacity(0.86))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5.5)
+                                    .background(Capsule().fill(selected ? accent : Color.white.opacity(0.08)))
+                                    .overlay(Capsule().strokeBorder(selected ? Color.clear : Color.white.opacity(0.14), lineWidth: 0.7))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                // Direct Inline Full-Text Reset Info Cards (No External Jump Buttons!)
+                VStack(spacing: 9) {
+                    if displayedNews.isEmpty {
+                        Text("当前筛选条件下暂无匹配重置信息，可切换「全部频道」或点击右上角「刷新」重新拉取。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+                    } else {
+                        ForEach(displayedNews.prefix(10)) { news in
+                            let catColor = Color(kiwiHex: news.category.tintHex)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Text(news.category.badgeText)
+                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.black.opacity(0.92))
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(catColor))
+
+                                    Text(resetAuthorDisplayName(for: news.authorHandle))
+                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(accent)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    Text(news.publishedLabel)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.50))
+                                        .lineLimit(1)
+                                }
+
+                                Text(news.title)
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text(news.summary)
+                                    .font(.system(size: 11.5))
+                                    .lineSpacing(3)
+                                    .foregroundStyle(.white.opacity(0.76))
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .fill(Color.white.opacity(news.isResetHighlight ? 0.08 : 0.05))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                            .strokeBorder(news.isResetHighlight ? catColor.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 0.8)
+                                    )
+                            )
+                        }
+                    }
+                }
+
+                // Optional Custom X / RSSHub Feed URL
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        showCustomNewsFeedConfig.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(showCustomNewsFeedConfig ? "收起自定义 X / RSSHub 订阅源" : "配置自定义 X / RSSHub 实时推文源（可选）")
+                                .font(.system(size: 11, weight: .medium))
+                            Spacer()
+                            Image(systemName: showCustomNewsFeedConfig ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .foregroundStyle(.white.opacity(0.62))
+                    }
+                    .buttonStyle(.plain)
+
+                    if showCustomNewsFeedConfig {
+                        HStack(spacing: 8) {
+                            TextField(
+                                "例如：https://rsshub.app/twitter/user/ClaudeAI",
+                                text: Binding(
+                                    get: { store.aiPricing.customNewsFeedURL },
+                                    set: { newVal in
+                                        store.aiPricing.customNewsFeedURL = newVal
+                                        store.saveHostPreferencesAsync()
+                                    }
+                                )
+                            )
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(9)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+
+                            Button {
+                                KIWIKeyboard.dismiss()
+                                Task { @MainActor in await refreshMarketDataNow() }
+                            } label: {
+                                Text("拉取")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(accent))
+                                    .foregroundStyle(.black)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func regionalPriceEditorSheet(for item: AIRegionalSubscriptionItem) -> some View {
+        NavigationStack {
+            Form {
+                Section("\(item.region.flag) \(item.region.displayName) · \(item.serviceName)") {
+                    HStack {
+                        Text("当地币种")
+                        Spacer()
+                        Text("\(item.region.currencyCode) (\(item.region.currencySymbol))")
+                            .foregroundStyle(.secondary)
+                    }
+                    TextField("当地月费金额", text: $regionalPriceDraft)
+                        .keyboardType(.decimalPad)
+                }
+            }
+            .navigationTitle("更新地区订阅价")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { editingRegionalItem = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if let val = Double(regionalPriceDraft.trimmingCharacters(in: .whitespacesAndNewlines)),
+                           val > 0,
+                           let idx = store.aiPricing.regionalSubscriptions.firstIndex(where: { $0.id == item.id }) {
+                            store.aiPricing.regionalSubscriptions[idx].previousLocalPrice = store.aiPricing.regionalSubscriptions[idx].localPrice
+                            store.aiPricing.regionalSubscriptions[idx].localPrice = val
+                            store.saveAndReloadWidgets()
+                        }
+                        editingRegionalItem = nil
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .presentationDetents([.medium])
     }
 
     private var liveTokenMarketCard: some View {

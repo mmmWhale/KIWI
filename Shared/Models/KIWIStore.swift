@@ -226,8 +226,41 @@ public final class KIWIStore: ObservableObject {
         self.todoCompletionOverrides = initial.todoCompletionOverrides
         self.todoWidgetPage = initial.todoWidgetPage
         self.nowPlaying = initial.nowPlaying
-        self.aiPricing = initial.aiPricing
+        var upgradedPricing = initial.aiPricing
+        let legacyCuratedIDs: Set<String> = [
+            "x-openai-codex-reset",
+            "x-gemini-agy-quota",
+            "x-gemini-mohansolo-reset",
+            "x-codex-tibo-reset",
+            "x-claude-reset-window",
+            "x-cursor-quota-cycle",
+            "x-regional-fx-alert"
+        ]
+        let hasV2Curated = upgradedPricing.newsItems.contains(where: { $0.id == "v2-gemini-mohansolo-reset" })
+            && upgradedPricing.newsItems.contains(where: { $0.id == "v2-codex-tibo-reset" })
+        let hasLegacyJumpCopy = upgradedPricing.newsItems.contains(where: {
+            legacyCuratedIDs.contains($0.id) || $0.summary.contains("点按直达") || $0.summary.contains("直达 Gemini") || $0.summary.contains("点按查看原文")
+        })
+        if !hasV2Curated || hasLegacyJumpCopy {
+            let freshCurated = AIPricingMarketSnapshot.defaultCuratedXNews()
+            let freshIDs = Set(freshCurated.map(\.id))
+            let keptLive = upgradedPricing.newsItems.compactMap { item -> AIMarketNewsItem? in
+                guard !legacyCuratedIDs.contains(item.id), !freshIDs.contains(item.id) else { return nil }
+                var cleaned = item
+                if cleaned.summary.contains("点按查看原文") || cleaned.summary.contains("点按阅读原文") {
+                    cleaned.summary = cleaned.summary
+                        .replacingOccurrences(of: "，点按查看原文。", with: "。")
+                        .replacingOccurrences(of: "，点按阅读原文或前往 X 核对。", with: "。")
+                }
+                return cleaned
+            }
+            upgradedPricing.newsItems = Array((keptLive + freshCurated).prefix(16))
+        }
+        self.aiPricing = upgradedPricing
         self.deskHUD = initial.deskHUD
+        #if !KIWI_WIDGET_EXTENSION
+        mirrorFastRelayHintsToLocalDefaults()
+        #endif
 
         // Defer one-time legacy Keychain migration and initial snapshot promotion well past first-frame render
         // so cold launch never contends on `securityd` or disk I/O!
@@ -354,6 +387,15 @@ public final class KIWIStore: ObservableObject {
         if merged.aiPricing.lastSyncedAt > self.aiPricing.lastSyncedAt {
             self.aiPricing.marketQuotes = merged.aiPricing.marketQuotes
             self.aiPricing.usdToCnyRate = merged.aiPricing.usdToCnyRate
+            if !merged.aiPricing.fxRatesFromUSD.isEmpty {
+                self.aiPricing.fxRatesFromUSD = merged.aiPricing.fxRatesFromUSD
+            }
+            if !merged.aiPricing.historicalFxRatesFromUSD.isEmpty {
+                self.aiPricing.historicalFxRatesFromUSD = merged.aiPricing.historicalFxRatesFromUSD
+            }
+            if !merged.aiPricing.newsItems.isEmpty {
+                self.aiPricing.newsItems = merged.aiPricing.newsItems
+            }
             self.aiPricing.fxSourceDate = merged.aiPricing.fxSourceDate
             self.aiPricing.lastSyncedAt = merged.aiPricing.lastSyncedAt
             self.aiPricing.lastSyncError = merged.aiPricing.lastSyncError
@@ -479,20 +521,26 @@ public final class KIWIStore: ObservableObject {
 
     public func applyGlobalStyle(_ style: KIWIVisualStyle) {
         theme.style = style
-        // Migrate legacy untouched default folders (`useIndependentStyle == true` from earlier builds)
-        // so switching between Liquid Glass / Frosted Blur / MD3 / Pure Dot-Matrix updates folders too!
+        // Switching the global visual style always applies cleanly to all folders (both in-app Home preview
+        // and Home Screen KIWILargeFolderWidget); users can still override a single folder afterward in FolderBuilderView.
         for idx in folders.indices {
-            let s = folders[idx].styleSettings
-            if s.useIndependentStyle,
-               s.customStyle == .liquidGlass,
-               s.customAccent == .cyberCyan,
-               abs(s.backgroundOpacity - 0.03) < 0.001,
-               abs(s.iconCornerRatio - 0.28) < 0.001 {
-                folders[idx].styleSettings.useIndependentStyle = false
-            }
+            folders[idx].styleSettings.useIndependentStyle = false
+            folders[idx].styleSettings.customStyle = style
         }
         saveAndReloadWidgets()
+        #if canImport(WidgetKit) && !KIWI_WIDGET_EXTENSION
+        WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")
+        #endif
     }
+
+    #if !KIWI_WIDGET_EXTENSION
+    /// Mirrors 2 tiny host-only flags to process-local `UserDefaults.standard` (NEVER App Group `suiteName`)
+    /// so cold widget launch relays can check them in <0.01ms without constructing `KIWIStore.shared`.
+    private func mirrorFastRelayHintsToLocalDefaults() {
+        UserDefaults.standard.set(theme.useDeviceWallpaper, forKey: "kiwi.fast.useDeviceWallpaper")
+        UserDefaults.standard.set(theme.clockShortcutName, forKey: "kiwi.fast.clockShortcutName")
+    }
+    #endif
 
     public func saveAndReloadWidgets() {
         let snap = currentSnapshot()
@@ -500,6 +548,7 @@ public final class KIWIStore: ObservableObject {
         Self.persistSnapshot(snap)
         WidgetCenter.shared.reloadAllTimelines()
         #else
+        mirrorFastRelayHintsToLocalDefaults()
         Self.ioQueue.async {
             Self.persistSnapshot(snap)
         }
@@ -509,6 +558,9 @@ public final class KIWIStore: ObservableObject {
 
     public func saveHostPreferencesAsync() {
         let snap = currentSnapshot()
+        #if !KIWI_WIDGET_EXTENSION
+        mirrorFastRelayHintsToLocalDefaults()
+        #endif
         Self.ioQueue.async {
             Self.persistSnapshot(snap)
         }
@@ -760,6 +812,9 @@ public final class KIWIStore: ObservableObject {
     nonisolated public static func mergeAIPricingRuntime(
         quotes: [AITokenMarketQuote]?,
         usdToCnyRate: Double?,
+        fxRatesFromUSD: [String: Double]? = nil,
+        historicalFxRatesFromUSD: [String: Double]? = nil,
+        newsItems: [AIMarketNewsItem]? = nil,
         fxSourceDate: String?,
         errorMessage: String = ""
     ) -> KIWIDashboardSnapshot {
@@ -770,6 +825,18 @@ public final class KIWIStore: ObservableObject {
             }
             if let usdToCnyRate, usdToCnyRate > 1.0 {
                 latest.aiPricing.usdToCnyRate = usdToCnyRate
+            }
+            if let fxRatesFromUSD, !fxRatesFromUSD.isEmpty {
+                latest.aiPricing.fxRatesFromUSD = fxRatesFromUSD
+                if let cny = fxRatesFromUSD["CNY"], cny > 1.0 {
+                    latest.aiPricing.usdToCnyRate = cny
+                }
+            }
+            if let historicalFxRatesFromUSD, !historicalFxRatesFromUSD.isEmpty {
+                latest.aiPricing.historicalFxRatesFromUSD = historicalFxRatesFromUSD
+            }
+            if let newsItems, !newsItems.isEmpty {
+                latest.aiPricing.newsItems = newsItems
             }
             if let fxSourceDate, !fxSourceDate.isEmpty {
                 latest.aiPricing.fxSourceDate = fxSourceDate
@@ -939,6 +1006,47 @@ public final class KIWIStore: ObservableObject {
         guard url.scheme?.lowercased() == "kiwi" else { return }
         let host = url.host?.lowercased() ?? ""
 
+        if host == "sync-wallpaper" {
+            NotificationCenter.default.post(name: Notification.Name("kiwiSyncWallpaperFromPasteboard"), object: nil)
+            return
+        }
+
+        if host == "update-nowplaying" {
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let items = comps.queryItems {
+                let dict = Dictionary(items.compactMap { item -> (String, String)? in
+                    guard let val = item.value else { return nil }
+                    return (item.name.lowercased(), val)
+                }, uniquingKeysWith: { _, last in last })
+                if let rawPlat = dict["platform"],
+                   let matched = ThirdPartyMusicPlatform.allCases.first(where: {
+                       $0.rawValue.caseInsensitiveCompare(rawPlat) == .orderedSame || $0.displayName == rawPlat
+                   }) {
+                    nowPlaying.preferredPlatform = matched
+                }
+                if let title = dict["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    nowPlaying.trackTitle = title
+                }
+                if let artist = dict["artist"]?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    nowPlaying.artistName = artist
+                }
+                if let album = dict["album"]?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    nowPlaying.albumTitle = album
+                }
+                if let playingStr = dict["playing"]?.lowercased() {
+                    let isPlay = (playingStr == "1" || playingStr == "true" || playingStr == "yes")
+                    nowPlaying.isOtherAppAudioPlaying = isPlay
+                    nowPlaying.isSystemPlaying = isPlay
+                } else if !nowPlaying.trackTitle.isEmpty {
+                    nowPlaying.isOtherAppAudioPlaying = true
+                }
+                nowPlaying.sourceMode = .systemMusic
+                nowPlaying.sampledAt = Date()
+                saveAndReloadWidgets()
+            }
+            return
+        }
+
         if host == "open" {
             if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 if let actionVal = comps.queryItems?.first(where: { $0.name == "action" })?.value,
@@ -1084,6 +1192,7 @@ public final class KIWIStore: ObservableObject {
 
         let folders: [LauncherFolder] = [
             LauncherFolder(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000101") ?? UUID(),
                 title: "本机常用应用",
                 subtitle: "LOCAL APPS",
                 iconName: "square.grid.3x3.fill",
@@ -1092,6 +1201,7 @@ public final class KIWIStore: ObservableObject {
                 apps: Array(presetAppLibrary.prefix(9))
             ),
             LauncherFolder(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000102") ?? UUID(),
                 title: "AI 与效率工具",
                 subtitle: "WORKFLOW",
                 iconName: "cpu.fill",
@@ -1202,8 +1312,21 @@ public final class KIWIStore: ObservableObject {
         LauncherAppItem(name: "得物", urlScheme: "dewuapp://", bundleIdentifier: "com.dewu.poison", symbolName: "shoeprints.fill", tintHex: "#38BDF8", category: "社交生活"),
         LauncherAppItem(name: "瑞幸咖啡", urlScheme: "luckincoffee://", bundleIdentifier: "com.luckin.coffee", symbolName: "cup.and.saucer.fill", tintHex: "#3B82F6", category: "社交生活"),
         LauncherAppItem(name: "Steam", urlScheme: "steam://", bundleIdentifier: "com.valvesoftware.Steam", symbolName: "gamecontroller.fill", tintHex: "#60A5FA", category: "影音娱乐"),
+        LauncherAppItem(name: "Facebook", urlScheme: "fb://", bundleIdentifier: "com.facebook.Facebook", symbolName: "person.2.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "Slack", urlScheme: "slack://", bundleIdentifier: "com.tinyspeck.chatlyio", symbolName: "number", tintHex: "#A855F7", category: "效率办公"),
+        LauncherAppItem(name: "LINE", urlScheme: "line://", bundleIdentifier: "jp.naver.line", symbolName: "message.circle.fill", tintHex: "#22C55E", category: "社交生活"),
+        LauncherAppItem(name: "LinkedIn", urlScheme: "linkedin://", bundleIdentifier: "com.linkedin.LinkedIn", symbolName: "briefcase.fill", tintHex: "#3B82F6", category: "社交生活"),
+        LauncherAppItem(name: "Twitch", urlScheme: "twitch://", bundleIdentifier: "tv.twitch", symbolName: "tv.fill", tintHex: "#A855F7", category: "影音娱乐"),
+        LauncherAppItem(name: "Google Maps", urlScheme: "comgooglemaps://", bundleIdentifier: "com.google.Maps", symbolName: "map.circle.fill", tintHex: "#34D399", category: "出行导航"),
+        LauncherAppItem(name: "Gmail", urlScheme: "googlegmail://", bundleIdentifier: "com.google.Gmail", symbolName: "envelope.fill", tintHex: "#EF4444", category: "效率办公"),
+        LauncherAppItem(name: "Google Drive", urlScheme: "googledrive://", bundleIdentifier: "com.google.Drive", symbolName: "externaldrive.fill", tintHex: "#60A5FA", category: "效率办公"),
+        LauncherAppItem(name: "Figma", urlScheme: "figma://", bundleIdentifier: "com.figma.Mirror", symbolName: "paintbrush.pointed.fill", tintHex: "#F472B6", category: "效率办公"),
+        LauncherAppItem(name: "Amazon", urlScheme: "amazon://", bundleIdentifier: "com.amazon.Amazon", symbolName: "cart.fill", tintHex: "#FB923C", category: "社交生活"),
+        LauncherAppItem(name: "Uber", urlScheme: "uber://", bundleIdentifier: "com.ubercab.UberClient", symbolName: "car.fill", tintHex: "#E2E8F0", category: "出行导航"),
+        LauncherAppItem(name: "Airbnb", urlScheme: "airbnb://", bundleIdentifier: "com.airbnb.app", symbolName: "house.fill", tintHex: "#FB7185", category: "出行导航"),
 
         // 系统原生内置应用 (isSystemBuiltIn = true, 不占用 50 项 LSApplicationQueriesSchemes 配额且始终可用!)
+        LauncherAppItem(name: "Apple TV", urlScheme: "videos://", bundleIdentifier: "com.apple.tv", symbolName: "appletv.fill", tintHex: "#E2E8F0", category: "影音娱乐", isSystemBuiltIn: true),
         LauncherAppItem(name: "相机", urlScheme: "camera://", bundleIdentifier: "com.apple.camera", symbolName: "camera.fill", tintHex: "#94A3B8", category: "系统原生", isSystemBuiltIn: true),
         LauncherAppItem(name: "照片", urlScheme: "photos-redirect://", bundleIdentifier: "com.apple.mobileslideshow", symbolName: "photo.on.rectangle.angled", tintHex: "#C084FC", category: "系统原生", isSystemBuiltIn: true),
         LauncherAppItem(name: "系统设置", urlScheme: "App-Prefs://", bundleIdentifier: "com.apple.Preferences", symbolName: "gearshape.fill", tintHex: "#94A3B8", category: "系统原生", isSystemBuiltIn: true),

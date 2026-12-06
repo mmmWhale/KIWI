@@ -318,6 +318,12 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
     public var showClockTicks: Bool
     /// Optional Apple Shortcut name used as a reliable iOS bridge to open Apple's native Clock app (e.g. "打开时钟")
     public var clockShortcutName: String
+    /// When true and a synced device wallpaper exists, Duo model interior renders crisp system wallpaper while exterior renders Gaussian blur
+    public var useDeviceWallpaper: Bool
+    /// Selected built-in optical wallpaper preset index (`0...3`)
+    public var wallpaperPresetIndex: Int
+    /// Incremented whenever the user imports or clears a device wallpaper so cached views refresh cleanly
+    public var wallpaperRevision: Int
 
     public init(
         style: KIWIVisualStyle = .liquidGlass,
@@ -337,7 +343,10 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         showCalendarTodos: Bool = false,
         showClockSeconds: Bool = false,
         showClockTicks: Bool = true,
-        clockShortcutName: String = ""
+        clockShortcutName: String = "",
+        useDeviceWallpaper: Bool = false,
+        wallpaperPresetIndex: Int = 0,
+        wallpaperRevision: Int = 0
     ) {
         self.style = style
         self.accent = accent
@@ -357,6 +366,9 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         self.showClockSeconds = showClockSeconds
         self.showClockTicks = showClockTicks
         self.clockShortcutName = clockShortcutName
+        self.useDeviceWallpaper = useDeviceWallpaper
+        self.wallpaperPresetIndex = max(0, wallpaperPresetIndex)
+        self.wallpaperRevision = max(0, wallpaperRevision)
     }
 
     public var resolvedDotColor: Color {
@@ -501,7 +513,7 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         case dotGlowIntensity, glassOpacityLevel, specularRimIntensity
         case showInactiveMatrixDots, cornerRadiusScale, duoPosture
         case combinePlatformsInOneCard, showQuotaResetTime, showCalendarTodos, showClockSeconds, showClockTicks
-        case clockShortcutName
+        case clockShortcutName, useDeviceWallpaper, wallpaperPresetIndex, wallpaperRevision
     }
 
     public init(from decoder: Decoder) throws {
@@ -524,5 +536,8 @@ public struct KIWIThemeConfiguration: Codable, Equatable, Sendable {
         showClockSeconds = try c.decodeIfPresent(Bool.self, forKey: .showClockSeconds) ?? false
         showClockTicks = try c.decodeIfPresent(Bool.self, forKey: .showClockTicks) ?? true
         clockShortcutName = try c.decodeIfPresent(String.self, forKey: .clockShortcutName) ?? ""
+        useDeviceWallpaper = try c.decodeIfPresent(Bool.self, forKey: .useDeviceWallpaper) ?? false
+        wallpaperPresetIndex = max(0, try c.decodeIfPresent(Int.self, forKey: .wallpaperPresetIndex) ?? 0)
+        wallpaperRevision = max(0, try c.decodeIfPresent(Int.self, forKey: .wallpaperRevision) ?? 0)
     }
 }

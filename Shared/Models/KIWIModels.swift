@@ -935,6 +935,9 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
     public var bundleIdentifier: String
     /// Optional Apple Shortcuts name to open ANY local iOS app even without a custom URL scheme!
     public var shortcutName: String
+    /// Optional explicit Universal Link (`https://...`) for iOS 18.1+ `OpenURLIntent` direct widget launch without waking KIWI.
+    /// Set to `disabledUniversalLinkSentinel` ("disabled") to force fast URL-scheme relay even if a built-in Universal Link exists.
+    public var universalLink: String
     public var symbolName: String
     public var tintHex: String
     public var category: String
@@ -943,12 +946,15 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
     /// True for pre-installed Apple iOS system apps so local scanning never wastes the 50-scheme query cap
     public var isSystemBuiltIn: Bool
 
+    public static let disabledUniversalLinkSentinel = "disabled"
+
     public init(
         id: UUID = UUID(),
         name: String,
         urlScheme: String,
         bundleIdentifier: String = "",
         shortcutName: String = "",
+        universalLink: String = "",
         symbolName: String = "app.fill",
         tintHex: String = "#5CE1F5",
         category: String = "常用",
@@ -960,6 +966,7 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         self.urlScheme = urlScheme
         self.bundleIdentifier = bundleIdentifier
         self.shortcutName = shortcutName
+        self.universalLink = universalLink
         self.symbolName = symbolName
         self.tintHex = tintHex
         self.category = category
@@ -968,7 +975,7 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, urlScheme, bundleIdentifier, shortcutName
+        case id, name, urlScheme, bundleIdentifier, shortcutName, universalLink
         case symbolName, tintHex, category, customIconData, isSystemBuiltIn
     }
 
@@ -979,6 +986,7 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         urlScheme = try c.decodeIfPresent(String.self, forKey: .urlScheme) ?? ""
         bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier) ?? ""
         shortcutName = try c.decodeIfPresent(String.self, forKey: .shortcutName) ?? ""
+        universalLink = try c.decodeIfPresent(String.self, forKey: .universalLink) ?? ""
         symbolName = try c.decodeIfPresent(String.self, forKey: .symbolName) ?? "app.fill"
         tintHex = try c.decodeIfPresent(String.self, forKey: .tintHex) ?? "#5CE1F5"
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? "常用"
@@ -986,14 +994,214 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
         isSystemBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isSystemBuiltIn) ?? false
     }
 
-    /// True when this item has a configured direct URL scheme or explicit user-created Shortcut name
-    public var hasConfiguredLaunchTarget: Bool {
-        !urlScheme.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-        !shortcutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    public var isUniversalLinkExplicitlyDisabled: Bool {
+        let normalized = universalLink.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized == Self.disabledUniversalLinkSentinel || normalized == "none"
     }
 
-    /// Resolves direct URL scheme first, or explicit Apple Shortcuts launcher (`shortcuts://run-shortcut?name=...`),
-    /// falling back safely to KIWI's Folder configuration tab instead of invoking a non-existent Shortcut file.
+    /// Curated built-in Universal Links catalog for iOS 18.1+ zero-relay `OpenURLIntent` widget launches.
+    /// ONLY includes apps whose real AASA (`apple-app-site-association`) natively claims the root/home or dedicated
+    /// AppLink path (Apple native, Global social/media/AI/productivity, plus Feishu/DingTalk/Zhihu dedicated AppLink domains).
+    /// Domestic CN consumer apps whose H5 homepages are excluded from AASA (Xiaohongshu, Douyin, Alipay, WeChat,
+    /// Taobao, JD, Pinduoduo, Bilibili, Meituan, Eleme, NetEase Music, QQ Music, etc.) intentionally return `nil`
+    /// so they reliably launch via native URL Scheme without ever falling back to Safari!
+    public static func builtInUniversalLink(
+        bundleIdentifier: String,
+        urlScheme: String,
+        name: String = ""
+    ) -> String? {
+        let trimmedScheme = urlScheme.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bundle = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let schemeRoot: String = {
+            if let range = trimmedScheme.range(of: "://") {
+                return String(trimmedScheme[..<range.lowerBound])
+            }
+            return trimmedScheme
+        }()
+        let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        // 1. Match by Bundle Identifier
+        switch bundle {
+        // 国内拥有独立专职唤端 AppLink 域名（AASA /* /client/* /page/*）的应用
+        case "com.bytedance.ee.lark": return "https://applink.feishu.cn/client/chat/open"
+        case "com.laiwang.dingtalk": return "https://applink.dingtalk.com/page/conversation"
+        case "com.zhihu.ios": return "https://oia.zhihu.com/"
+        // 苹果原生（系统级 Associated Domains 免唤醒直达）
+        case "com.apple.maps": return "https://maps.apple.com/"
+        case "com.apple.appstore": return "https://apps.apple.com/"
+        case "com.apple.music": return "https://music.apple.com/"
+        case "com.apple.podcasts": return "https://podcasts.apple.com/"
+        case "com.apple.tv", "com.apple.tvwatchlist": return "https://tv.apple.com/"
+        // 海外社交与通讯
+        case "net.whatsapp.whatsapp": return "https://wa.me/"
+        case "ph.telegra.telegraph": return "https://t.me/"
+        case "com.atebits.tweetie2": return "https://x.com/home"
+        case "com.burbn.instagram": return "https://www.instagram.com/"
+        case "com.burbn.barcelona": return "https://www.threads.net/"
+        case "com.facebook.facebook": return "https://www.facebook.com/"
+        case "com.reddit.reddit": return "https://www.reddit.com/"
+        case "com.hammerandchisel.discord": return "https://discord.com/channels/@me"
+        case "com.tinyspeck.chatlyio": return "https://app.slack.com/client"
+        case "jp.naver.line": return "https://line.me/R/"
+        case "com.linkedin.linkedin": return "https://www.linkedin.com/feed/"
+        // 海外影音与流媒体
+        case "com.google.ios.youtube": return "https://www.youtube.com/"
+        case "com.google.ios.youtubemusic": return "https://music.youtube.com/"
+        case "com.spotify.client": return "https://open.spotify.com/"
+        case "com.netflix.netflix": return "https://www.netflix.com/browse"
+        case "com.zhiliaoapp.musically": return "https://www.tiktok.com/foryou"
+        case "tv.twitch": return "https://www.twitch.tv/"
+        // 效率、AI 与消费
+        case "com.google.maps": return "https://www.google.com/maps"
+        case "com.google.gmail": return "https://mail.google.com/mail/"
+        case "com.google.drive": return "https://drive.google.com/drive/my-drive"
+        case "com.google.gemini": return "https://gemini.google.com/app"
+        case "notion.id": return "https://www.notion.so/"
+        case "com.github.stormbreaker": return "https://github.com/"
+        case "com.figma.mirror": return "https://www.figma.com/files/recent"
+        case "com.openai.chat": return "https://chatgpt.com/"
+        case "com.anthropic.claude": return "https://claude.ai/new"
+        case "ai.perplexity.app": return "https://www.perplexity.ai/"
+        case "ai.x.grokapp": return "https://grok.com/"
+        case "com.amazon.amazon", "com.amazon.amazoncn", "com.amazon.mobile.shopping": return "https://www.amazon.com/"
+        case "com.ubercab.uberclient": return "https://m.uber.com/"
+        case "com.airbnb.app": return "https://www.airbnb.com/"
+        default: break
+        }
+
+        // 2. Match by URL Scheme root
+        switch schemeRoot {
+        case "feishu": return "https://applink.feishu.cn/client/chat/open"
+        case "dingtalk": return "https://applink.dingtalk.com/page/conversation"
+        case "zhihu": return "https://oia.zhihu.com/"
+        case "maps": return "https://maps.apple.com/"
+        case "itms-apps": return "https://apps.apple.com/"
+        case "music": return "https://music.apple.com/"
+        case "podcasts": return "https://podcasts.apple.com/"
+        case "videos": return "https://tv.apple.com/"
+        case "whatsapp": return "https://wa.me/"
+        case "tg": return "https://t.me/"
+        case "twitter": return "https://x.com/home"
+        case "instagram": return "https://www.instagram.com/"
+        case "barcelona": return "https://www.threads.net/"
+        case "fb": return "https://www.facebook.com/"
+        case "reddit": return "https://www.reddit.com/"
+        case "discord": return "https://discord.com/channels/@me"
+        case "slack": return "https://app.slack.com/client"
+        case "line": return "https://line.me/R/"
+        case "linkedin": return "https://www.linkedin.com/feed/"
+        case "youtube": return "https://www.youtube.com/"
+        case "youtubemusic": return "https://music.youtube.com/"
+        case "spotify": return "https://open.spotify.com/"
+        case "nflx": return "https://www.netflix.com/browse"
+        case "snssdk1233": return "https://www.tiktok.com/foryou"
+        case "twitch": return "https://www.twitch.tv/"
+        case "comgooglemaps": return "https://www.google.com/maps"
+        case "googlegmail": return "https://mail.google.com/mail/"
+        case "googledrive": return "https://drive.google.com/drive/my-drive"
+        case "notion": return "https://www.notion.so/"
+        case "github": return "https://github.com/"
+        case "figma": return "https://www.figma.com/files/recent"
+        case "chatgpt": return "https://chatgpt.com/"
+        case "claude": return "https://claude.ai/new"
+        case "perplexity": return "https://www.perplexity.ai/"
+        case "grok": return "https://grok.com/"
+        case "amazon": return "https://www.amazon.com/"
+        case "uber": return "https://m.uber.com/"
+        case "airbnb": return "https://www.airbnb.com/"
+        default: break
+        }
+
+        // 3. Fallback match by normalized display name
+        switch normalizedName {
+        case "飞书", "lark": return "https://applink.feishu.cn/client/chat/open"
+        case "钉钉": return "https://applink.dingtalk.com/page/conversation"
+        case "知乎": return "https://oia.zhihu.com/"
+        case "apple tv": return "https://tv.apple.com/"
+        case "apple music": return "https://music.apple.com/"
+        case "apple 地图": return "https://maps.apple.com/"
+        case "播客": return "https://podcasts.apple.com/"
+        case "app store": return "https://apps.apple.com/"
+        case "whatsapp": return "https://wa.me/"
+        case "telegram": return "https://t.me/"
+        case "x", "twitter": return "https://x.com/home"
+        case "instagram": return "https://www.instagram.com/"
+        case "threads": return "https://www.threads.net/"
+        case "facebook": return "https://www.facebook.com/"
+        case "reddit": return "https://www.reddit.com/"
+        case "discord": return "https://discord.com/channels/@me"
+        case "slack": return "https://app.slack.com/client"
+        case "line": return "https://line.me/R/"
+        case "linkedin": return "https://www.linkedin.com/feed/"
+        case "youtube": return "https://www.youtube.com/"
+        case "spotify": return "https://open.spotify.com/"
+        case "netflix": return "https://www.netflix.com/browse"
+        case "tiktok": return "https://www.tiktok.com/foryou"
+        case "twitch": return "https://www.twitch.tv/"
+        case "google maps": return "https://www.google.com/maps"
+        case "gmail": return "https://mail.google.com/mail/"
+        case "google drive": return "https://drive.google.com/drive/my-drive"
+        case "gemini": return "https://gemini.google.com/app"
+        case "notion": return "https://www.notion.so/"
+        case "github": return "https://github.com/"
+        case "figma": return "https://www.figma.com/files/recent"
+        case "chatgpt": return "https://chatgpt.com/"
+        case "claude": return "https://claude.ai/new"
+        case "perplexity": return "https://www.perplexity.ai/"
+        case "grok": return "https://grok.com/"
+        case "amazon": return "https://www.amazon.com/"
+        case "uber": return "https://m.uber.com/"
+        case "airbnb": return "https://www.airbnb.com/"
+        default: return nil
+        }
+    }
+
+    public var builtInUniversalLinkString: String? {
+        Self.builtInUniversalLink(bundleIdentifier: bundleIdentifier, urlScheme: urlScheme, name: name)
+    }
+
+    /// True when `urlScheme` is empty or a bare root launcher like `youtube://` (preserving custom deep paths!).
+    private var allowsBuiltInUniversalLink: Bool {
+        let trimmed = urlScheme.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        guard let range = trimmed.range(of: "://") else { return false }
+        let suffix = trimmed[range.upperBound...]
+        return suffix.isEmpty || suffix == "/"
+    }
+
+    /// Resolved `https://` Universal Link for iOS 18.1+ `KIWILaunchUniversalLinkIntent` (`OpenURLIntent`),
+    /// or `nil` to fall back cleanly to KIWI's dark-screen native URL-scheme launcher.
+    public var resolvedUniversalLinkURL: URL? {
+        if isUniversalLinkExplicitlyDisabled {
+            return nil
+        }
+        let customTrimmed = universalLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !customTrimmed.isEmpty {
+            if let customURL = URL(string: customTrimmed),
+               customURL.scheme?.lowercased() == "https",
+               let host = customURL.host, !host.isEmpty {
+                return customURL
+            }
+            return nil
+        }
+        guard shortcutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              allowsBuiltInUniversalLink,
+              let builtIn = builtInUniversalLinkString,
+              let builtInURL = URL(string: builtIn) else {
+            return nil
+        }
+        return builtInURL
+    }
+
+    /// True when this item has a configured direct URL scheme, Universal Link, or explicit user-created Shortcut name
+    public var hasConfiguredLaunchTarget: Bool {
+        !urlScheme.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        !shortcutName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        resolvedUniversalLinkURL != nil
+    }
+
+    /// Resolves direct URL scheme first, then explicit Apple Shortcuts launcher (`shortcuts://run-shortcut?name=...`),
+    /// then custom Universal Link, falling back safely to KIWI's Folder configuration tab.
     public var launchURL: URL {
         let trimmedScheme = urlScheme.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedScheme.isEmpty, let url = URL(string: trimmedScheme) {
@@ -1004,6 +1212,9 @@ public struct LauncherAppItem: Codable, Identifiable, Equatable, Hashable, Senda
            let encoded = trimmedShortcut.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
            let sURL = URL(string: "shortcuts://run-shortcut?name=\(encoded)") {
             return sURL
+        }
+        if let universalURL = resolvedUniversalLinkURL {
+            return universalURL
         }
         let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         return URL(string: "kiwi://open?tab=folders&app=\(encodedName)") ?? URL(string: "kiwi://open?tab=folders")!
@@ -1029,6 +1240,7 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
     public static let currentStyleSchemaVersion: Int = 2
 
     public var useIndependentStyle: Bool
+    public var useIndependentAccent: Bool
     public var customStyle: KIWIVisualStyle
     public var customAccent: KIWIAccentPreset
     public var backgroundOpacity: Double
@@ -1038,10 +1250,14 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
     public var useDotMatrixFont: Bool
     /// When true, hides app icons and renders Shortcuts-style glass tiles with glowing dot-matrix app names only!
     public var textOnlyDotMatrix: Bool
+    /// When true (default), iOS 18.1+ Home Screen widgets launch supported apps directly via `OpenURLIntent` (Universal Links)
+    /// without waking KIWI, automatically falling back to KIWI's camouflaged zero-flash relay for scheme-only apps.
+    public var preferUniversalLinks: Bool
     public var styleSchemaVersion: Int
 
     public init(
         useIndependentStyle: Bool = false,
+        useIndependentAccent: Bool = false,
         customStyle: KIWIVisualStyle = .liquidGlass,
         customAccent: KIWIAccentPreset = .cyberCyan,
         backgroundOpacity: Double = 0.03,
@@ -1050,9 +1266,11 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         coloredGlyphs: Bool = false,
         useDotMatrixFont: Bool = true,
         textOnlyDotMatrix: Bool = false,
+        preferUniversalLinks: Bool = true,
         styleSchemaVersion: Int = FolderStyleSettings.currentStyleSchemaVersion
     ) {
         self.useIndependentStyle = useIndependentStyle
+        self.useIndependentAccent = useIndependentAccent
         self.customStyle = customStyle
         self.customAccent = customAccent
         self.backgroundOpacity = backgroundOpacity
@@ -1061,23 +1279,27 @@ public struct FolderStyleSettings: Codable, Equatable, Hashable, Sendable {
         self.coloredGlyphs = coloredGlyphs
         self.useDotMatrixFont = useDotMatrixFont
         self.textOnlyDotMatrix = textOnlyDotMatrix
+        self.preferUniversalLinks = preferUniversalLinks
         self.styleSchemaVersion = styleSchemaVersion
     }
 
     private enum CodingKeys: String, CodingKey {
-        case useIndependentStyle, customStyle, customAccent, backgroundOpacity
-        case iconCornerRatio, showFolderHeader, coloredGlyphs, useDotMatrixFont, textOnlyDotMatrix, styleSchemaVersion
+        case useIndependentStyle, useIndependentAccent, customStyle, customAccent, backgroundOpacity
+        case iconCornerRatio, showFolderHeader, coloredGlyphs, useDotMatrixFont, textOnlyDotMatrix
+        case preferUniversalLinks, styleSchemaVersion
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         useIndependentStyle = try c.decodeIfPresent(Bool.self, forKey: .useIndependentStyle) ?? false
+        useIndependentAccent = try c.decodeIfPresent(Bool.self, forKey: .useIndependentAccent) ?? false
         customStyle = try c.decodeIfPresent(KIWIVisualStyle.self, forKey: .customStyle) ?? .liquidGlass
         customAccent = try c.decodeIfPresent(KIWIAccentPreset.self, forKey: .customAccent) ?? .cyberCyan
         backgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.03
         iconCornerRatio = try c.decodeIfPresent(Double.self, forKey: .iconCornerRatio) ?? 0.24
         showFolderHeader = try c.decodeIfPresent(Bool.self, forKey: .showFolderHeader) ?? true
         textOnlyDotMatrix = try c.decodeIfPresent(Bool.self, forKey: .textOnlyDotMatrix) ?? false
+        preferUniversalLinks = try c.decodeIfPresent(Bool.self, forKey: .preferUniversalLinks) ?? true
         let decodedSchema = try c.decodeIfPresent(Int.self, forKey: .styleSchemaVersion) ?? 1
         if decodedSchema < Self.currentStyleSchemaVersion {
             // One-time upgrade from legacy schema v1: adopt default Dot-Matrix Style + theme-synced icons!
@@ -1143,7 +1365,9 @@ public struct LauncherFolder: Codable, Identifiable, Equatable, Hashable, Sendab
         guard styleSettings.useIndependentStyle else { return global }
         var custom = global
         custom.style = styleSettings.customStyle
-        custom.accent = styleSettings.customAccent
+        if styleSettings.useIndependentAccent {
+            custom.accent = styleSettings.customAccent
+        }
         custom.glassOpacityLevel = styleSettings.backgroundOpacity
         return custom
     }
@@ -1307,6 +1531,84 @@ public struct DotTextBannerConfig: Codable, Equatable, Hashable, Sendable {
 
 // MARK: - 8. Teenage Engineering / Braun Dot-Matrix Cassette & Focus Soundscape Models
 
+public enum ThirdPartyMusicPlatform: String, Codable, CaseIterable, Identifiable, Sendable {
+    case appleMusic = "appleMusic"
+    case qqMusic = "qqMusic"
+    case netease = "netease"
+    case sodaMusic = "sodaMusic"
+    case spotify = "spotify"
+    case kugou = "kugou"
+    case cosmos = "cosmos"
+    case youtubeMusic = "youtubeMusic"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .appleMusic: return "Apple Music"
+        case .qqMusic: return "QQ音乐"
+        case .netease: return "网易云音乐"
+        case .sodaMusic: return "汽水音乐"
+        case .spotify: return "Spotify"
+        case .kugou: return "酷狗音乐"
+        case .cosmos: return "小宇宙"
+        case .youtubeMusic: return "YouTube Music"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .appleMusic: return "MUSIC"
+        case .qqMusic: return "QQ音乐"
+        case .netease: return "网易云"
+        case .sodaMusic: return "汽水音乐"
+        case .spotify: return "SPOTIFY"
+        case .kugou: return "酷狗"
+        case .cosmos: return "小宇宙"
+        case .youtubeMusic: return "YT MUSIC"
+        }
+    }
+
+    public var urlScheme: String {
+        switch self {
+        case .appleMusic: return "music://"
+        case .qqMusic: return "qqmusic://"
+        case .netease: return "orpheus://"
+        case .sodaMusic: return "luna://"
+        case .spotify: return "spotify://"
+        case .kugou: return "kugouURL://"
+        case .cosmos: return "cosmos://"
+        case .youtubeMusic: return "youtubemusic://"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .appleMusic: return "music.note"
+        case .qqMusic: return "music.note.list"
+        case .netease: return "headphones"
+        case .sodaMusic: return "waveform.circle.fill"
+        case .spotify: return "waveform"
+        case .kugou: return "music.mic"
+        case .cosmos: return "dot.radiowaves.left.and.right"
+        case .youtubeMusic: return "play.circle.fill"
+        }
+    }
+
+    public var tintHex: String {
+        switch self {
+        case .appleMusic: return "#FB7185"
+        case .qqMusic: return "#22C55E"
+        case .netease: return "#EF4444"
+        case .sodaMusic: return "#34D399"
+        case .spotify: return "#22C55E"
+        case .kugou: return "#38BDF8"
+        case .cosmos: return "#818CF8"
+        case .youtubeMusic: return "#EF4444"
+        }
+    }
+}
+
 public enum NowPlayingAudioSourceMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case systemMusic = "systemMusic"
     case focusSoundscape = "focusSoundscape"
@@ -1315,7 +1617,7 @@ public enum NowPlayingAudioSourceMode: String, Codable, CaseIterable, Identifiab
 
     public var displayName: String {
         switch self {
-        case .systemMusic: return "系统音乐 (Apple Music)"
+        case .systemMusic: return "外部音乐平台"
         case .focusSoundscape: return "内置专注声景"
         }
     }
@@ -1403,78 +1705,107 @@ public enum FocusSoundscapePreset: String, Codable, CaseIterable, Identifiable, 
 public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
     public var sourceMode: NowPlayingAudioSourceMode
     public var deckStyle: NowPlayingDeckStyle
+    public var preferredPlatform: ThirdPartyMusicPlatform
     public var trackTitle: String
     public var artistName: String
     public var albumTitle: String
     public var isSystemPlaying: Bool
+    public var isOtherAppAudioPlaying: Bool
+    public var isThirdPartyPausedByKIWI: Bool
     public var elapsedSeconds: Double
     public var durationSeconds: Double
     public var selectedSoundscape: FocusSoundscapePreset
     public var isSoundscapePlaying: Bool
     public var soundscapeVolume: Double
     public var syncSoundscapeWithWorkTimer: Bool
+    public var thirdPartyPlayShortcutName: String
+    public var thirdPartyNextShortcutName: String
     public var reelPhaseStep: Int
     public var sampledAt: Date
 
     public init(
         sourceMode: NowPlayingAudioSourceMode = .systemMusic,
         deckStyle: NowPlayingDeckStyle = .dualReelCassette,
+        preferredPlatform: ThirdPartyMusicPlatform = .appleMusic,
         trackTitle: String = "",
         artistName: String = "",
         albumTitle: String = "",
         isSystemPlaying: Bool = false,
+        isOtherAppAudioPlaying: Bool = false,
+        isThirdPartyPausedByKIWI: Bool = false,
         elapsedSeconds: Double = 0,
         durationSeconds: Double = 0,
         selectedSoundscape: FocusSoundscapePreset = .mechKeycaps,
         isSoundscapePlaying: Bool = false,
         soundscapeVolume: Double = 0.58,
         syncSoundscapeWithWorkTimer: Bool = true,
+        thirdPartyPlayShortcutName: String = "",
+        thirdPartyNextShortcutName: String = "",
         reelPhaseStep: Int = 0,
         sampledAt: Date = .distantPast
     ) {
         self.sourceMode = sourceMode
         self.deckStyle = deckStyle
+        self.preferredPlatform = preferredPlatform
         self.trackTitle = trackTitle
         self.artistName = artistName
         self.albumTitle = albumTitle
         self.isSystemPlaying = isSystemPlaying
+        self.isOtherAppAudioPlaying = isOtherAppAudioPlaying
+        self.isThirdPartyPausedByKIWI = isThirdPartyPausedByKIWI
         self.elapsedSeconds = max(0, elapsedSeconds)
         self.durationSeconds = max(0, durationSeconds)
         self.selectedSoundscape = selectedSoundscape
         self.isSoundscapePlaying = isSoundscapePlaying
         self.soundscapeVolume = min(max(soundscapeVolume, 0.05), 1.0)
         self.syncSoundscapeWithWorkTimer = syncSoundscapeWithWorkTimer
+        self.thirdPartyPlayShortcutName = thirdPartyPlayShortcutName
+        self.thirdPartyNextShortcutName = thirdPartyNextShortcutName
         self.reelPhaseStep = reelPhaseStep
         self.sampledAt = sampledAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sourceMode, deckStyle, trackTitle, artistName, albumTitle
-        case isSystemPlaying, elapsedSeconds, durationSeconds
+        case sourceMode, deckStyle, preferredPlatform, trackTitle, artistName, albumTitle
+        case isSystemPlaying, isOtherAppAudioPlaying, isThirdPartyPausedByKIWI, elapsedSeconds, durationSeconds
         case selectedSoundscape, isSoundscapePlaying, soundscapeVolume
-        case syncSoundscapeWithWorkTimer, reelPhaseStep, sampledAt
+        case syncSoundscapeWithWorkTimer, thirdPartyPlayShortcutName, thirdPartyNextShortcutName
+        case reelPhaseStep, sampledAt
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sourceMode = try c.decodeIfPresent(NowPlayingAudioSourceMode.self, forKey: .sourceMode) ?? .systemMusic
         deckStyle = try c.decodeIfPresent(NowPlayingDeckStyle.self, forKey: .deckStyle) ?? .dualReelCassette
+        preferredPlatform = try c.decodeIfPresent(ThirdPartyMusicPlatform.self, forKey: .preferredPlatform) ?? .appleMusic
         trackTitle = try c.decodeIfPresent(String.self, forKey: .trackTitle) ?? ""
         artistName = try c.decodeIfPresent(String.self, forKey: .artistName) ?? ""
         albumTitle = try c.decodeIfPresent(String.self, forKey: .albumTitle) ?? ""
         isSystemPlaying = try c.decodeIfPresent(Bool.self, forKey: .isSystemPlaying) ?? false
+        isOtherAppAudioPlaying = try c.decodeIfPresent(Bool.self, forKey: .isOtherAppAudioPlaying) ?? false
+        isThirdPartyPausedByKIWI = try c.decodeIfPresent(Bool.self, forKey: .isThirdPartyPausedByKIWI) ?? false
         elapsedSeconds = max(0, try c.decodeIfPresent(Double.self, forKey: .elapsedSeconds) ?? 0)
         durationSeconds = max(0, try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 0)
         selectedSoundscape = try c.decodeIfPresent(FocusSoundscapePreset.self, forKey: .selectedSoundscape) ?? .mechKeycaps
         isSoundscapePlaying = try c.decodeIfPresent(Bool.self, forKey: .isSoundscapePlaying) ?? false
         soundscapeVolume = min(max(try c.decodeIfPresent(Double.self, forKey: .soundscapeVolume) ?? 0.58, 0.05), 1.0)
         syncSoundscapeWithWorkTimer = try c.decodeIfPresent(Bool.self, forKey: .syncSoundscapeWithWorkTimer) ?? true
+        thirdPartyPlayShortcutName = try c.decodeIfPresent(String.self, forKey: .thirdPartyPlayShortcutName) ?? ""
+        thirdPartyNextShortcutName = try c.decodeIfPresent(String.self, forKey: .thirdPartyNextShortcutName) ?? ""
         reelPhaseStep = try c.decodeIfPresent(Int.self, forKey: .reelPhaseStep) ?? 0
         sampledAt = try c.decodeIfPresent(Date.self, forKey: .sampledAt) ?? .distantPast
     }
 
+    public var isThirdPartyPlatform: Bool {
+        preferredPlatform != .appleMusic
+    }
+
     public var hasSystemTrack: Bool {
         !trackTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var isAutoThirdPartyAudioActive: Bool {
+        sourceMode == .systemMusic && !hasSystemTrack && (isOtherAppAudioPlaying || isThirdPartyPausedByKIWI)
     }
 
     public var effectiveIsPlaying: Bool {
@@ -1482,19 +1813,28 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
         case .focusSoundscape:
             return isSoundscapePlaying
         case .systemMusic:
-            return isSystemPlaying || (!hasSystemTrack && isSoundscapePlaying)
+            return isSystemPlaying || isOtherAppAudioPlaying
         }
     }
 
     public var effectiveShowsSoundscape: Bool {
-        sourceMode == .focusSoundscape || (!hasSystemTrack && isSoundscapePlaying)
+        sourceMode == .focusSoundscape
     }
 
     public var displayTitle: String {
         if effectiveShowsSoundscape {
             return selectedSoundscape.displayName
         }
-        return hasSystemTrack ? trackTitle : "未在播放音乐"
+        if hasSystemTrack {
+            return trackTitle
+        }
+        if isOtherAppAudioPlaying {
+            return isThirdPartyPlatform ? "\(preferredPlatform.displayName) · 正在播放" : "第三方音频 · 正在播放"
+        }
+        if isThirdPartyPausedByKIWI {
+            return isThirdPartyPlatform ? "\(preferredPlatform.displayName) · 已暂停" : "第三方音频 · 已暂停"
+        }
+        return "等待播放音乐"
     }
 
     public var displaySubtitle: String {
@@ -1503,33 +1843,75 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
         }
         if hasSystemTrack {
             let trimmedArtist = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmedArtist.isEmpty ? "SYSTEM AUDIO" : trimmedArtist
+            return trimmedArtist.isEmpty ? "Apple Music" : trimmedArtist
         }
-        return "点按 ▶ 播放音乐或切换专注声景"
+        if isOtherAppAudioPlaying {
+            return "已自动适配当前媒体 · 点按即可暂停"
+        }
+        if isThirdPartyPausedByKIWI {
+            return "已暂停外部媒体 · 点按继续播放"
+        }
+        return "自动适配第三方音乐与 Apple Music"
     }
 
     public var progressFraction: Double {
         if effectiveShowsSoundscape {
             return isSoundscapePlaying ? 0.62 : 0.35
         }
-        guard durationSeconds > 1 else { return hasSystemTrack ? 0.35 : 0.0 }
-        return min(max(elapsedSeconds / durationSeconds, 0.0), 1.0)
+        if durationSeconds > 1 {
+            return min(max(elapsedSeconds / durationSeconds, 0.0), 1.0)
+        }
+        if isOtherAppAudioPlaying {
+            return 0.56
+        }
+        if isThirdPartyPausedByKIWI {
+            return 0.42
+        }
+        return hasSystemTrack ? 0.35 : 0.0
     }
 
     public var formattedTimeBadge: String {
         if effectiveShowsSoundscape {
             return isSoundscapePlaying ? "LIVE" : "IDLE"
         }
-        guard durationSeconds > 1 else { return hasSystemTrack ? "PLAY" : "IDLE" }
-        let cur = max(0, Int(elapsedSeconds.rounded()))
-        return String(format: "%02d:%02d", cur / 60, cur % 60)
+        if durationSeconds > 1 {
+            let cur = max(0, Int(elapsedSeconds.rounded()))
+            return String(format: "%02d:%02d", cur / 60, cur % 60)
+        }
+        if isOtherAppAudioPlaying {
+            return "LIVE"
+        }
+        if isThirdPartyPausedByKIWI {
+            return "PAUSED"
+        }
+        return hasSystemTrack ? "PLAY" : "AUTO"
+    }
+
+    /// Builds a WidgetKit-safe zero-flash relay URL for third-party music apps or optional Apple Shortcuts media control.
+    public func thirdPartyRelayURL(shortcutName: String = "", platformOverride: ThirdPartyMusicPlatform? = nil) -> URL {
+        let targetPlatform = platformOverride ?? preferredPlatform
+        let trimmedShortcut = shortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let directString: String
+        if !trimmedShortcut.isEmpty,
+           let encodedName = trimmedShortcut.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            directString = "shortcuts://run-shortcut?name=\(encodedName)"
+        } else {
+            directString = targetPlatform.urlScheme
+        }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        if let encoded = directString.addingPercentEncoding(withAllowedCharacters: unreserved),
+           let relay = URL(string: "kiwi://launch?target=\(encoded)") {
+            return relay
+        }
+        return URL(string: "kiwi://open?tab=studio&action=musicCassette")!
     }
 }
 
-// MARK: - 9. AI Subscription Pricing Ledger & Live Global Token Market Models
+// MARK: - 9. Regional AI Subscription Pricing, Unified FX Conversion & X Quota Reset News Models
 
 public enum AIPricingDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case officialTiers = "officialTiers"
+    case quotaNews = "quotaNews"
     case tokenMarket = "tokenMarket"
     case mySubscriptions = "mySubscriptions"
 
@@ -1537,18 +1919,231 @@ public enum AIPricingDisplayMode: String, Codable, CaseIterable, Identifiable, S
 
     public var displayName: String {
         switch self {
-        case .officialTiers: return "主流 AI 订阅官方行情"
-        case .tokenMarket: return "全球模型 API 实时单价"
-        case .mySubscriptions: return "我的 AI 月度订阅账本"
+        case .officialTiers: return "各区 AI 订阅行情"
+        case .quotaNews: return "X 额度重置与快讯"
+        case .tokenMarket: return "全球模型 API 单价"
+        case .mySubscriptions: return "我的 AI 月供账本"
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .officialTiers: return "订阅行情"
+        case .officialTiers: return "各区订阅"
+        case .quotaNews: return "重置快讯"
         case .tokenMarket: return "API单价"
         case .mySubscriptions: return "我的月供"
         }
+    }
+}
+
+public enum AIPricingRegion: String, Codable, CaseIterable, Identifiable, Sendable {
+    case us = "US"
+    case tr = "TR"
+    case jp = "JP"
+    case hk = "HK"
+    case ng = "NG"
+    case gb = "GB"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .us: return "美区"
+        case .tr: return "土耳其区"
+        case .jp: return "日区"
+        case .hk: return "港区"
+        case .ng: return "尼日利亚区"
+        case .gb: return "英区"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .us: return "美区"
+        case .tr: return "土区"
+        case .jp: return "日区"
+        case .hk: return "港区"
+        case .ng: return "尼区"
+        case .gb: return "英区"
+        }
+    }
+
+    public var flag: String {
+        switch self {
+        case .us: return "🇺🇸"
+        case .tr: return "🇹🇷"
+        case .jp: return "🇯🇵"
+        case .hk: return "🇭🇰"
+        case .ng: return "🇳🇬"
+        case .gb: return "🇬🇧"
+        }
+    }
+
+    public var currencyCode: String {
+        switch self {
+        case .us: return "USD"
+        case .tr: return "TRY"
+        case .jp: return "JPY"
+        case .hk: return "HKD"
+        case .ng: return "NGN"
+        case .gb: return "GBP"
+        }
+    }
+
+    public var currencySymbol: String {
+        switch self {
+        case .us: return "$"
+        case .tr: return "₺"
+        case .jp: return "JP¥"
+        case .hk: return "HK$"
+        case .ng: return "₦"
+        case .gb: return "£"
+        }
+    }
+}
+
+public enum AIPricingUnifiedCurrency: String, Codable, CaseIterable, Identifiable, Sendable {
+    case cny = "CNY"
+    case usd = "USD"
+    case hkd = "HKD"
+    case jpy = "JPY"
+
+    public var id: String { rawValue }
+
+    public var symbol: String {
+        switch self {
+        case .cny: return "¥"
+        case .usd: return "$"
+        case .hkd: return "HK$"
+        case .jpy: return "JP¥"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .cny: return "CNY ¥"
+        case .usd: return "USD $"
+        case .hkd: return "HKD"
+        case .jpy: return "JPY"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .cny: return "人民币 ¥"
+        case .usd: return "美元 $"
+        case .hkd: return "港币 HK$"
+        case .jpy: return "日元 JP¥"
+        }
+    }
+}
+
+public struct AIRegionalSubscriptionItem: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: UUID
+    public var serviceName: String
+    public var platform: AIQuotaPlatform
+    public var region: AIPricingRegion
+    public var localPrice: Double
+    public var previousLocalPrice: Double?
+    public var channelNote: String
+
+    public init(
+        id: UUID = UUID(),
+        serviceName: String,
+        platform: AIQuotaPlatform,
+        region: AIPricingRegion,
+        localPrice: Double,
+        previousLocalPrice: Double? = nil,
+        channelNote: String = ""
+    ) {
+        self.id = id
+        self.serviceName = serviceName
+        self.platform = platform
+        self.region = region
+        self.localPrice = max(0, localPrice)
+        self.previousLocalPrice = previousLocalPrice
+        self.channelNote = channelNote
+    }
+
+    public var formattedLocalPrice: String {
+        let sym = region.currencySymbol
+        if region == .jp || region == .ng || localPrice >= 1000 {
+            return String(format: "%@%.0f", sym, localPrice.rounded())
+        }
+        if abs(localPrice.rounded() - localPrice) < 0.005 {
+            return String(format: "%@%.0f", sym, localPrice.rounded())
+        }
+        return String(format: "%@%.2f", sym, localPrice)
+    }
+}
+
+public enum AINewsCategory: String, Codable, CaseIterable, Sendable {
+    case quotaReset = "quotaReset"
+    case pricingUpdate = "pricingUpdate"
+    case officialX = "officialX"
+
+    public var badgeText: String {
+        switch self {
+        case .quotaReset: return "额度重置预告"
+        case .pricingUpdate: return "各区调价"
+        case .officialX: return "X 官方快讯"
+        }
+    }
+
+    public var tintHex: String {
+        switch self {
+        case .quotaReset: return "#34D399"
+        case .pricingUpdate: return "#FBBF24"
+        case .officialX: return "#5CE1F5"
+        }
+    }
+}
+
+public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var summary: String
+    public var authorHandle: String
+    public var category: AINewsCategory
+    public var publishedLabel: String
+    public var sourceURL: String
+    public var isResetHighlight: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        summary: String,
+        authorHandle: String,
+        category: AINewsCategory,
+        publishedLabel: String,
+        sourceURL: String,
+        isResetHighlight: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.summary = summary
+        self.authorHandle = authorHandle
+        self.category = category
+        self.publishedLabel = publishedLabel
+        self.sourceURL = sourceURL
+        self.isResetHighlight = isResetHighlight
+    }
+
+    public var xProfileScreenName: String? {
+        let cleaned = authorHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.hasPrefix("@"), cleaned.count > 1 else { return nil }
+        return String(cleaned.dropFirst())
+    }
+
+    public var resolvedWebURL: URL? {
+        if let direct = URL(string: sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+           direct.scheme != nil {
+            return direct
+        }
+        if let screen = xProfileScreenName {
+            return URL(string: "https://x.com/\(screen)")
+        }
+        return nil
     }
 }
 
@@ -1660,45 +2255,99 @@ public struct AITokenMarketQuote: Codable, Identifiable, Equatable, Hashable, Se
 public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
     public var displayMode: AIPricingDisplayMode
     public var preferCNYDisplay: Bool
+    public var unifiedCurrency: AIPricingUnifiedCurrency
+    public var selectedRegionalService: String
+    public var regionalSubscriptions: [AIRegionalSubscriptionItem]
     public var subscriptionTiers: [AISubscriptionTierItem]
     public var marketQuotes: [AITokenMarketQuote]
     public var usdToCnyRate: Double?
+    public var fxRatesFromUSD: [String: Double]
+    public var historicalFxRatesFromUSD: [String: Double]
+    public var newsItems: [AIMarketNewsItem]
+    public var customNewsFeedURL: String
     public var fxSourceDate: String
     public var lastSyncedAt: Date
     public var lastSyncError: String
 
+    public static let referenceFxRatesFromUSD: [String: Double] = [
+        "USD": 1.0,
+        "CNY": 7.24,
+        "TRY": 36.40,
+        "JPY": 152.50,
+        "HKD": 7.78,
+        "NGN": 1545.0,
+        "GBP": 0.79
+    ]
+
+    public static let referenceHistorical30dFxRatesFromUSD: [String: Double] = [
+        "USD": 1.0,
+        "CNY": 7.20,
+        "TRY": 35.10,
+        "JPY": 155.80,
+        "HKD": 7.78,
+        "NGN": 1610.0,
+        "GBP": 0.78
+    ]
+
     public init(
         displayMode: AIPricingDisplayMode = .officialTiers,
-        preferCNYDisplay: Bool = false,
+        preferCNYDisplay: Bool = true,
+        unifiedCurrency: AIPricingUnifiedCurrency = .cny,
+        selectedRegionalService: String = "ChatGPT Plus",
+        regionalSubscriptions: [AIRegionalSubscriptionItem] = Self.defaultRegionalSubscriptions(),
         subscriptionTiers: [AISubscriptionTierItem] = Self.defaultOfficialSubscriptionTiers(),
         marketQuotes: [AITokenMarketQuote] = [],
         usdToCnyRate: Double? = nil,
+        fxRatesFromUSD: [String: Double] = [:],
+        historicalFxRatesFromUSD: [String: Double] = [:],
+        newsItems: [AIMarketNewsItem] = Self.defaultCuratedXNews(),
+        customNewsFeedURL: String = "",
         fxSourceDate: String = "",
         lastSyncedAt: Date = .distantPast,
         lastSyncError: String = ""
     ) {
         self.displayMode = displayMode
         self.preferCNYDisplay = preferCNYDisplay
+        self.unifiedCurrency = unifiedCurrency
+        self.selectedRegionalService = selectedRegionalService
+        self.regionalSubscriptions = regionalSubscriptions
         self.subscriptionTiers = subscriptionTiers
         self.marketQuotes = marketQuotes
         self.usdToCnyRate = usdToCnyRate
+        self.fxRatesFromUSD = fxRatesFromUSD
+        self.historicalFxRatesFromUSD = historicalFxRatesFromUSD
+        self.newsItems = newsItems
+        self.customNewsFeedURL = customNewsFeedURL
         self.fxSourceDate = fxSourceDate
         self.lastSyncedAt = lastSyncedAt
         self.lastSyncError = lastSyncError
     }
 
     private enum CodingKeys: String, CodingKey {
-        case displayMode, preferCNYDisplay, subscriptionTiers, marketQuotes
-        case usdToCnyRate, fxSourceDate, lastSyncedAt, lastSyncError
+        case displayMode, preferCNYDisplay, unifiedCurrency, selectedRegionalService
+        case regionalSubscriptions, subscriptionTiers, marketQuotes
+        case usdToCnyRate, fxRatesFromUSD, historicalFxRatesFromUSD
+        case newsItems, customNewsFeedURL, fxSourceDate, lastSyncedAt, lastSyncError
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         displayMode = try c.decodeIfPresent(AIPricingDisplayMode.self, forKey: .displayMode) ?? .officialTiers
-        preferCNYDisplay = try c.decodeIfPresent(Bool.self, forKey: .preferCNYDisplay) ?? false
+        let decodedPreferCNY = try c.decodeIfPresent(Bool.self, forKey: .preferCNYDisplay) ?? true
+        preferCNYDisplay = decodedPreferCNY
+        unifiedCurrency = try c.decodeIfPresent(AIPricingUnifiedCurrency.self, forKey: .unifiedCurrency)
+            ?? (decodedPreferCNY ? .cny : .usd)
+        selectedRegionalService = try c.decodeIfPresent(String.self, forKey: .selectedRegionalService) ?? "ChatGPT Plus"
+        let decodedRegional = try c.decodeIfPresent([AIRegionalSubscriptionItem].self, forKey: .regionalSubscriptions)
+        regionalSubscriptions = (decodedRegional?.isEmpty == false) ? decodedRegional! : Self.defaultRegionalSubscriptions()
         subscriptionTiers = try c.decodeIfPresent([AISubscriptionTierItem].self, forKey: .subscriptionTiers) ?? Self.defaultOfficialSubscriptionTiers()
         marketQuotes = try c.decodeIfPresent([AITokenMarketQuote].self, forKey: .marketQuotes) ?? []
         usdToCnyRate = try c.decodeIfPresent(Double.self, forKey: .usdToCnyRate)
+        fxRatesFromUSD = try c.decodeIfPresent([String: Double].self, forKey: .fxRatesFromUSD) ?? [:]
+        historicalFxRatesFromUSD = try c.decodeIfPresent([String: Double].self, forKey: .historicalFxRatesFromUSD) ?? [:]
+        let decodedNews = try c.decodeIfPresent([AIMarketNewsItem].self, forKey: .newsItems)
+        newsItems = (decodedNews?.isEmpty == false) ? decodedNews! : Self.defaultCuratedXNews()
+        customNewsFeedURL = try c.decodeIfPresent(String.self, forKey: .customNewsFeedURL) ?? ""
         fxSourceDate = try c.decodeIfPresent(String.self, forKey: .fxSourceDate) ?? ""
         lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? .distantPast
         lastSyncError = try c.decodeIfPresent(String.self, forKey: .lastSyncError) ?? ""
@@ -1706,6 +2355,7 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
 
     public var hasLiveFX: Bool {
         if let r = usdToCnyRate, r > 1.0 { return true }
+        if let r = fxRatesFromUSD["CNY"], r > 1.0 { return true }
         return false
     }
 
@@ -1713,37 +2363,210 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         !marketQuotes.isEmpty
     }
 
+    public func effectiveRate(for currencyCode: String, historical: Bool = false) -> Double {
+        let code = currencyCode.uppercased()
+        if code == "USD" { return 1.0 }
+        if historical {
+            if let h = historicalFxRatesFromUSD[code], h > 0 { return h }
+            return Self.referenceHistorical30dFxRatesFromUSD[code] ?? Self.referenceFxRatesFromUSD[code] ?? 1.0
+        }
+        if let live = fxRatesFromUSD[code], live > 0 { return live }
+        if code == "CNY", let cny = usdToCnyRate, cny > 1.0 { return cny }
+        return Self.referenceFxRatesFromUSD[code] ?? 1.0
+    }
+
+    public func convertedAmount(
+        _ amount: Double,
+        from sourceCurrency: String,
+        to target: AIPricingUnifiedCurrency? = nil,
+        historical: Bool = false
+    ) -> Double {
+        let dest = target ?? unifiedCurrency
+        let srcRate = max(0.0001, effectiveRate(for: sourceCurrency, historical: historical))
+        let dstRate = max(0.0001, effectiveRate(for: dest.rawValue, historical: historical))
+        let inUSD = amount / srcRate
+        return inUSD * dstRate
+    }
+
+    public func formatInUnifiedCurrency(_ amount: Double, target: AIPricingUnifiedCurrency? = nil) -> String {
+        let dest = target ?? unifiedCurrency
+        let v = max(0.0, amount)
+        if dest == .jpy || v >= 1000 {
+            return String(format: "%@%.0f", dest.symbol, v.rounded())
+        }
+        if v >= 100 {
+            return String(format: "%@%.1f", dest.symbol, v)
+        }
+        return String(format: "%@%.2f", dest.symbol, v)
+    }
+
+    public func unifiedPrice(for item: AIRegionalSubscriptionItem, target: AIPricingUnifiedCurrency? = nil) -> Double {
+        convertedAmount(item.localPrice, from: item.region.currencyCode, to: target, historical: false)
+    }
+
+    public func formattedUnifiedPrice(for item: AIRegionalSubscriptionItem, target: AIPricingUnifiedCurrency? = nil) -> String {
+        formatInUnifiedCurrency(unifiedPrice(for: item, target: target), target: target)
+    }
+
+    /// Computes percentage change in unified currency vs 30-day prior FX & previous local price (`+` = price rose / got costlier, `-` = price dropped / cheaper).
+    public func changePercent(for item: AIRegionalSubscriptionItem) -> Double {
+        let nowUnified = unifiedPrice(for: item)
+        let prevLocal = item.previousLocalPrice ?? item.localPrice
+        let prevUnified = convertedAmount(prevLocal, from: item.region.currencyCode, to: unifiedCurrency, historical: true)
+        guard prevUnified > 0.0001 else { return 0.0 }
+        return ((nowUnified - prevUnified) / prevUnified) * 100.0
+    }
+
+    public func trendDisplay(for item: AIRegionalSubscriptionItem) -> (badge: String, isUp: Bool, isDown: Bool) {
+        let delta = changePercent(for: item)
+        if delta > 0.08 {
+            return (String(format: "▲ +%.1f%%", delta), true, false)
+        }
+        if delta < -0.08 {
+            return (String(format: "▼ %.1f%%", delta), false, true)
+        }
+        return ("— 0.0%", false, false)
+    }
+
+    public var availableRegionalServiceNames: [String] {
+        var ordered: [String] = []
+        for item in regionalSubscriptions where !ordered.contains(item.serviceName) {
+            ordered.append(item.serviceName)
+        }
+        return ordered
+    }
+
+    public func filteredRegionalItems(service: String? = nil) -> [AIRegionalSubscriptionItem] {
+        let target = service ?? selectedRegionalService
+        let list: [AIRegionalSubscriptionItem]
+        if target == "ALL" || target.isEmpty {
+            list = regionalSubscriptions
+        } else {
+            let exact = regionalSubscriptions.filter { $0.serviceName == target }
+            list = exact.isEmpty ? regionalSubscriptions : exact
+        }
+        return list.sorted { unifiedPrice(for: $0) < unifiedPrice(for: $1) }
+    }
+
     public var subscribedItems: [AISubscriptionTierItem] {
         subscriptionTiers.filter(\.isSubscribed)
     }
 
-    /// Total monthly spend across user-checked subscriptions in USD (when FX available or USD-only)
+    /// Total monthly spend across user-checked subscriptions in USD
     public var totalSubscribedMonthlyUSD: Double {
-        subscribedItems.reduce(0.0) { $0 + $1.priceInUSD(usdToCny: usdToCnyRate) }
+        subscribedItems.reduce(0.0) { $0 + $1.priceInUSD(usdToCny: effectiveRate(for: "CNY")) }
     }
 
     public var formattedMonthlyBurnHeadline: String {
         guard !subscribedItems.isEmpty else {
-            return preferCNYDisplay ? "¥0" : "$0"
+            return "\(unifiedCurrency.symbol)0"
         }
-        if preferCNYDisplay, let fx = usdToCnyRate, fx > 1.0 {
-            let totalCNY = subscribedItems.reduce(0.0) { acc, item in
-                acc + (item.currency == "CNY" ? item.monthlyPrice : item.monthlyPrice * fx)
-            }
-            return AIQuotaAccount.formatMonetaryValue(totalCNY, symbol: "¥", compactCap: true)
-        }
-        return AIQuotaAccount.formatMonetaryValue(totalSubscribedMonthlyUSD, symbol: "$", compactCap: true)
+        let total = convertedAmount(totalSubscribedMonthlyUSD, from: "USD", to: unifiedCurrency)
+        return formatInUnifiedCurrency(total)
     }
 
     public var formattedDailyAmortizedText: String {
         guard !subscribedItems.isEmpty else { return "未勾选已订套餐" }
-        if preferCNYDisplay, let fx = usdToCnyRate, fx > 1.0 {
-            let dailyCNY = subscribedItems.reduce(0.0) { acc, item in
-                acc + (item.currency == "CNY" ? item.monthlyPrice : item.monthlyPrice * fx)
-            } / 30.0
-            return String(format: "日均 ¥%.1f", dailyCNY)
-        }
-        return String(format: "日均 $%.2f", totalSubscribedMonthlyUSD / 30.0)
+        let total = convertedAmount(totalSubscribedMonthlyUSD, from: "USD", to: unifiedCurrency)
+        return "日均 \(formatInUnifiedCurrency(total / 30.0))"
+    }
+
+    public static func defaultRegionalSubscriptions() -> [AIRegionalSubscriptionItem] {
+        [
+            // ChatGPT Plus (US / TR / JP / HK / NG / UK)
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .us, localPrice: 20.0, previousLocalPrice: 20.0, channelNote: "美区官网 / App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .tr, localPrice: 699.99, previousLocalPrice: 649.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .jp, localPrice: 3000, previousLocalPrice: 3000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .ng, localPrice: 31500, previousLocalPrice: 29900, channelNote: "尼区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .gb, localPrice: 19.99, previousLocalPrice: 19.99, channelNote: "英区 App Store"),
+
+            // Claude Pro (US / TR / JP / HK / UK)
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .us, localPrice: 20.0, previousLocalPrice: 20.0, channelNote: "美区官网 / App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .tr, localPrice: 699.99, previousLocalPrice: 699.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .jp, localPrice: 3000, previousLocalPrice: 3000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .gb, localPrice: 18.0, previousLocalPrice: 18.0, channelNote: "英区官网"),
+
+            // Google AI Pro / Gemini (US / TR / JP / HK)
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .us, localPrice: 19.99, previousLocalPrice: 19.99, channelNote: "美区 Google One"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .tr, localPrice: 719.99, previousLocalPrice: 649.99, channelNote: "土区 Google One"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .jp, localPrice: 2900, previousLocalPrice: 2900, channelNote: "日区 Google One"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 Google One"),
+
+            // SuperGrok (US / TR / JP / HK)
+            AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .us, localPrice: 30.0, previousLocalPrice: 30.0, channelNote: "美区 X / Grok"),
+            AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .tr, localPrice: 999.99, previousLocalPrice: 949.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .jp, localPrice: 4500, previousLocalPrice: 4500, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .hk, localPrice: 238.0, previousLocalPrice: 238.0, channelNote: "港区 App Store"),
+
+            // Claude Max 5x (US / TR / JP / HK)
+            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .us, localPrice: 100.0, previousLocalPrice: 100.0, channelNote: "美区官网"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .tr, localPrice: 3599.99, previousLocalPrice: 3499.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .jp, localPrice: 15000, previousLocalPrice: 15000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .hk, localPrice: 788.0, previousLocalPrice: 788.0, channelNote: "港区 App Store"),
+
+            // ChatGPT Pro (US / TR / JP / HK)
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .us, localPrice: 200.0, previousLocalPrice: 200.0, channelNote: "美区官网"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .tr, localPrice: 7299.99, previousLocalPrice: 6999.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .jp, localPrice: 30000, previousLocalPrice: 30000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .hk, localPrice: 1580.0, previousLocalPrice: 1580.0, channelNote: "港区 App Store")
+        ]
+    }
+
+    public static func defaultCuratedXNews() -> [AIMarketNewsItem] {
+        [
+            AIMarketNewsItem(
+                id: "v2-gemini-mohansolo-reset",
+                title: "Gemini / Antigravity 额度重置规则与 @_mohansolo 追踪",
+                summary: "Antigravity Pro / Ultra 采用 5 小时滚动请求窗口与周度模型池双层配额；每逢 Gemini 新模型发布、重大限流修复或算力池扩容，负责人 Varun Mohan (@_mohansolo) 会在服务端触发全量用户 quota reset（清零已用配额并立即恢复满额池）。点击右上角「刷新」即可直接在当前卡片拉取 @_mohansolo 与多新闻源最新 reset 动态。",
+                authorHandle: "@_mohansolo",
+                category: .quotaReset,
+                publishedLabel: "Gemini 重置规则",
+                sourceURL: "https://x.com/_mohansolo",
+                isResetHighlight: true
+            ),
+            AIMarketNewsItem(
+                id: "v2-codex-tibo-reset",
+                title: "OpenAI Codex 额度重置机制与 Tibo (@thsottiaux) 追踪",
+                summary: "Codex（ChatGPT Plus / Pro）采用 5 小时滚动任务窗口 + 7 天累计配额双层限制；Codex 负责人 Tibo (@thsottiaux) 发布的 reset 动态主要涵盖服务端全局配额重置、banked resets（故障或高峰补偿额外重置次数）及限时双倍（2x）额度窗口，筛选结果直接在此完整展示。",
+                authorHandle: "@thsottiaux",
+                category: .quotaReset,
+                publishedLabel: "Codex 重置规则",
+                sourceURL: "https://x.com/thsottiaux",
+                isResetHighlight: true
+            ),
+            AIMarketNewsItem(
+                id: "v2-claude-reset-window",
+                title: "Claude Code (Pro / Max 5x / Max 20x) 重置窗口说明",
+                summary: "Claude Code 采用自首次发送消息起算的 5 小时滚动会话重置（非自然整点）叠加 7 天滚动总上限，Sonnet 与 Opus 分池计算；Anthropic 状态页与社区监测到的临时额度重置、高峰放宽或周末 2x 窗口将直接同步汇总显示。",
+                authorHandle: "@ClaudeAI",
+                category: .quotaReset,
+                publishedLabel: "Claude 重置规则",
+                sourceURL: "https://status.anthropic.com",
+                isResetHighlight: true
+            ),
+            AIMarketNewsItem(
+                id: "v2-cursor-quota-cycle",
+                title: "Cursor Pro / Ultra 月度快速请求重置与限免窗口",
+                summary: "Cursor 按个人账单周期每 30 天自动重置快速请求池（Pro 含 500 次 Fast Requests，Ultra 享高倍率池）；每逢新旗舰模型上线首周，官方常开启免扣池体验窗口或调低倍率消耗。",
+                authorHandle: "@cursor_ai",
+                category: .quotaReset,
+                publishedLabel: "Cursor 重置规则",
+                sourceURL: "https://cursor.com",
+                isResetHighlight: true
+            ),
+            AIMarketNewsItem(
+                id: "v2-news-reset-digest",
+                title: "多源聚合通道：X 公开流 + Google News / Reddit / HN",
+                summary: "已接入 @_mohansolo、Tibo (@thsottiaux) 公开推文流，并叠加 Google News 中英文快讯、Reddit 社区实测、Hacker News 与 OpenAI / Anthropic 状态源，按 reset / quota / rate limit 自动筛选并直接页内展示全文摘要。",
+                authorHandle: "@AIResetWire",
+                category: .pricingUpdate,
+                publishedLabel: "多源聚合",
+                sourceURL: "https://news.ycombinator.com",
+                isResetHighlight: false
+            )
+        ]
     }
 
     /// Official published AI developer plan pricing tiers (user can toggle `isSubscribed` or edit prices)

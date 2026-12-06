@@ -15,52 +15,318 @@ import WidgetKit
 public final class NowPlayingAndSoundService: @unchecked Sendable {
     public static let shared = NowPlayingAndSoundService()
 
-    private init() {}
+    public enum UniversalToggleOutcome: Sendable, Equatable {
+        case appleMusicPaused
+        case appleMusicResumed
+        case thirdPartyPaused
+        case thirdPartyResumed(wasHoldingInProcess: Bool)
+        case idleNoActiveMedia
+    }
 
-    /// Samples Apple Music / System Music Player state safely without blocking or triggering unwanted auth prompts in extensions.
+    private let lock = NSLock()
+    #if canImport(AVFoundation)
+    private var pauseHolderPlayer: AVAudioPlayer?
+    private var isHoldingThirdPartyPause: Bool = false
+    private var autoReleaseWorkItem: DispatchWorkItem?
+    private lazy var silentWAVData: Data = Self.makeSilentWAV(sampleRate: 8000, durationSeconds: 0.25)
+    #endif
+
+    private init() {
+        #if canImport(AVFoundation)
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] note in
+            guard let self,
+                  let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType),
+                  type == .began else {
+                return
+            }
+            // Another app (e.g. QQ Music / Spotify / Phone call) took audio focus: drop our silent pause holder cleanly.
+            let wasHolding = self.releaseThirdPartyPauseHolder(notifyOthers: false)
+            if wasHolding {
+                _ = KIWIStore.updateNowPlaying { state in
+                    state.isThirdPartyPausedByKIWI = false
+                    state.isOtherAppAudioPlaying = true
+                    state.isSystemPlaying = true
+                    state.sampledAt = Date()
+                }
+                #if canImport(WidgetKit)
+                WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
+                #endif
+            }
+        }
+        #endif
+    }
+
+    public var isCurrentlyHoldingThirdPartyPause: Bool {
+        #if canImport(AVFoundation)
+        lock.lock()
+        defer { lock.unlock() }
+        return isHoldingThirdPartyPause
+        #else
+        return false
+        #endif
+    }
+
+    #if canImport(AVFoundation)
+    private static func makeSilentWAV(sampleRate: Int, durationSeconds: Double) -> Data {
+        let frames = max(512, Int(Double(sampleRate) * durationSeconds))
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let blockAlign = numChannels * (bitsPerSample / 8)
+        let byteRate = UInt32(sampleRate) * UInt32(blockAlign)
+        let dataByteCount = UInt32(frames) * UInt32(blockAlign)
+        let riffChunkSize = 36 + dataByteCount
+
+        var data = Data(capacity: Int(44 + dataByteCount))
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            Swift.withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: "RIFF".utf8)
+        appendLE(riffChunkSize)
+        data.append(contentsOf: "WAVE".utf8)
+        data.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(numChannels)
+        appendLE(UInt32(sampleRate))
+        appendLE(byteRate)
+        appendLE(blockAlign)
+        appendLE(bitsPerSample)
+        data.append(contentsOf: "data".utf8)
+        appendLE(dataByteCount)
+        data.append(Data(count: Int(dataByteCount)))
+        return data
+    }
+
+    @discardableResult
+    private func engageThirdPartyPauseHolder() -> Bool {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+
+            let player = try AVAudioPlayer(data: silentWAVData, fileTypeHint: AVFileType.wav.rawValue)
+            player.numberOfLoops = -1
+            player.volume = 0.0
+            player.prepareToPlay()
+            player.play()
+
+            lock.lock()
+            pauseHolderPlayer?.stop()
+            pauseHolderPlayer = player
+            isHoldingThirdPartyPause = true
+            autoReleaseWorkItem?.cancel()
+            let releaseTask = DispatchWorkItem { [weak self] in
+                _ = self?.releaseThirdPartyPauseHolder(notifyOthers: false)
+            }
+            autoReleaseWorkItem = releaseTask
+            lock.unlock()
+
+            // Safety auto-release after 30 minutes so silent session never lingers indefinitely
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1800, execute: releaseTask)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    public func releaseThirdPartyPauseHolder(notifyOthers: Bool) -> Bool {
+        lock.lock()
+        let wasHolding = isHoldingThirdPartyPause
+        autoReleaseWorkItem?.cancel()
+        autoReleaseWorkItem = nil
+        pauseHolderPlayer?.stop()
+        pauseHolderPlayer = nil
+        isHoldingThirdPartyPause = false
+        lock.unlock()
+
+        if notifyOthers {
+            let session = AVAudioSession.sharedInstance()
+            if !wasHolding {
+                try? session.setCategory(.playback, mode: .default, options: [])
+                try? session.setActive(true)
+            }
+            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+        }
+        return wasHolding
+    }
+    #endif
+
+    /// Samples Apple Music & live third-party audio activity (`AVAudioSession.isOtherAudioPlaying`) automatically
+    /// with zero user configuration required.
     public func sampleSystemMusic(existing: NowPlayingSnapshot) -> NowPlayingSnapshot {
         var updated = existing
         updated.sampledAt = Date()
 
+        var otherAudioActive = false
+        #if KIWI_WIDGET_EXTENSION
+        // Inside the separate Widget Extension process, the host KIWI app's own background audio session
+        // (either our silent pause holder or Focus Soundscape) reports `isOtherAudioPlaying == true`!
+        // Never misread KIWI's own pause holder as external music playing!
+        if existing.isThirdPartyPausedByKIWI {
+            updated.isOtherAppAudioPlaying = false
+            updated.isSystemPlaying = false
+            updated.isThirdPartyPausedByKIWI = true
+            return updated
+        }
+        #if canImport(AVFoundation)
+        if !existing.isSoundscapePlaying {
+            otherAudioActive = AVAudioSession.sharedInstance().isOtherAudioPlaying
+        }
+        #endif
+        #else
+        #if canImport(AVFoundation)
+        let audioSession = AVAudioSession.sharedInstance()
+        otherAudioActive = audioSession.isOtherAudioPlaying
+        if otherAudioActive && isCurrentlyHoldingThirdPartyPause {
+            // User manually pressed Play in the third-party app
+            _ = releaseThirdPartyPauseHolder(notifyOthers: false)
+            updated.isThirdPartyPausedByKIWI = false
+        }
+        #endif
+        #endif
+
         #if canImport(MediaPlayer)
         let authStatus = MPMediaLibrary.authorizationStatus()
-        guard authStatus == .authorized else {
-            // Preserve user's soundscape settings; clear stale track if permission not granted
-            if authStatus == .denied || authStatus == .restricted {
-                updated.trackTitle = ""
-                updated.artistName = ""
-                updated.albumTitle = ""
-                updated.isSystemPlaying = false
+        if authStatus == .authorized {
+            let player = MPMusicPlayerController.systemMusicPlayer
+            let amPlaying = (player.playbackState == .playing)
+            if amPlaying, let item = player.nowPlayingItem {
+                updated.trackTitle = item.title ?? ""
+                updated.artistName = item.artist ?? ""
+                updated.albumTitle = item.albumTitle ?? ""
+                updated.durationSeconds = max(0, item.playbackDuration)
+                let rawElapsed = player.currentPlaybackTime
+                updated.elapsedSeconds = (rawElapsed.isFinite && rawElapsed >= 0)
+                    ? min(max(0, rawElapsed), max(updated.durationSeconds, rawElapsed))
+                    : 0
+                updated.isSystemPlaying = true
+                updated.isOtherAppAudioPlaying = false
+                updated.isThirdPartyPausedByKIWI = false
+                return updated
             }
+
+            if otherAudioActive {
+                // Any third-party app (QQ Music, NetEase, Spotify, Soda Music, Xiaoyuzhou, etc.) is playing!
+                updated.isOtherAppAudioPlaying = true
+                updated.isSystemPlaying = true
+                updated.isThirdPartyPausedByKIWI = false
+                // Clear stale paused Apple Music track metadata if it matches the paused Apple Music queue
+                if let amTitle = player.nowPlayingItem?.title,
+                   !amTitle.isEmpty,
+                   amTitle == updated.trackTitle {
+                    updated.trackTitle = ""
+                    updated.artistName = ""
+                    updated.albumTitle = ""
+                    updated.elapsedSeconds = 0
+                    updated.durationSeconds = 0
+                }
+                return updated
+            }
+
+            if isCurrentlyHoldingThirdPartyPause || existing.isThirdPartyPausedByKIWI {
+                updated.isOtherAppAudioPlaying = false
+                updated.isSystemPlaying = false
+                updated.isThirdPartyPausedByKIWI = true
+                return updated
+            }
+
+            if let item = player.nowPlayingItem {
+                updated.trackTitle = item.title ?? ""
+                updated.artistName = item.artist ?? ""
+                updated.albumTitle = item.albumTitle ?? ""
+                updated.durationSeconds = max(0, item.playbackDuration)
+                let rawElapsed = player.currentPlaybackTime
+                updated.elapsedSeconds = (rawElapsed.isFinite && rawElapsed >= 0)
+                    ? min(max(0, rawElapsed), max(updated.durationSeconds, rawElapsed))
+                    : 0
+                updated.isSystemPlaying = false
+                updated.isOtherAppAudioPlaying = false
+                updated.isThirdPartyPausedByKIWI = false
+                return updated
+            }
+        }
+        #endif
+
+        if otherAudioActive {
+            updated.isOtherAppAudioPlaying = true
+            updated.isSystemPlaying = true
+            updated.isThirdPartyPausedByKIWI = false
             return updated
         }
 
-        let player = MPMusicPlayerController.systemMusicPlayer
-        let state = player.playbackState
-        updated.isSystemPlaying = (state == .playing)
+        if isCurrentlyHoldingThirdPartyPause || existing.isThirdPartyPausedByKIWI {
+            updated.isOtherAppAudioPlaying = false
+            updated.isSystemPlaying = false
+            updated.isThirdPartyPausedByKIWI = true
+            return updated
+        }
 
-        if let item = player.nowPlayingItem {
-            updated.trackTitle = item.title ?? ""
-            updated.artistName = item.artist ?? ""
-            updated.albumTitle = item.albumTitle ?? ""
-            updated.durationSeconds = max(0, item.playbackDuration)
-            let rawElapsed = player.currentPlaybackTime
-            if rawElapsed.isFinite && rawElapsed >= 0 {
-                updated.elapsedSeconds = min(max(0, rawElapsed), max(updated.durationSeconds, rawElapsed))
-            } else {
-                updated.elapsedSeconds = 0
-            }
-        } else {
+        updated.isOtherAppAudioPlaying = false
+        updated.isSystemPlaying = false
+        if !updated.isThirdPartyPlatform {
             updated.trackTitle = ""
             updated.artistName = ""
             updated.albumTitle = ""
             updated.elapsedSeconds = 0
             updated.durationSeconds = 0
-            updated.isSystemPlaying = false
+        }
+        return updated
+    }
+
+    /// Zero-config universal Play/Pause controller adapting automatically to Apple Music and ANY active third-party
+    /// audio app (QQ Music, NetEase, Spotify, Soda Music, Podcasts, Bilibili, etc.) via public AVAudioSession interruption.
+    public func toggleUniversalSystemAudio(existing: NowPlayingSnapshot) -> UniversalToggleOutcome {
+        #if canImport(MediaPlayer)
+        let amAuthorized = (MPMediaLibrary.authorizationStatus() == .authorized)
+        if amAuthorized {
+            let player = MPMusicPlayerController.systemMusicPlayer
+            if player.playbackState == .playing {
+                player.pause()
+                return .appleMusicPaused
+            }
         }
         #endif
 
-        return updated
+        #if canImport(AVFoundation)
+        let session = AVAudioSession.sharedInstance()
+        let otherPlaying = session.isOtherAudioPlaying
+
+        if otherPlaying && !isCurrentlyHoldingThirdPartyPause {
+            // Pause currently playing third-party app via non-mixing AVAudioSession interruption
+            if engageThirdPartyPauseHolder() {
+                return .thirdPartyPaused
+            }
+        }
+
+        if isCurrentlyHoldingThirdPartyPause || existing.isThirdPartyPausedByKIWI {
+            // Resume previously interrupted third-party app via `.notifyOthersOnDeactivation`
+            let wasHolding = releaseThirdPartyPauseHolder(notifyOthers: true)
+            return .thirdPartyResumed(wasHoldingInProcess: wasHolding)
+        }
+        #endif
+
+        #if canImport(MediaPlayer)
+        if MPMediaLibrary.authorizationStatus() == .authorized {
+            let player = MPMusicPlayerController.systemMusicPlayer
+            if player.nowPlayingItem != nil {
+                player.play()
+                return .appleMusicResumed
+            }
+        }
+        #endif
+
+        #if canImport(AVFoundation)
+        // Best-effort notify any recently suspended third-party player even after a cold intent launch
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        #endif
+        return .idleNoActiveMedia
     }
 
     #if !KIWI_WIDGET_EXTENSION && canImport(MediaPlayer)
@@ -108,6 +374,177 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
         case nextTrack
         case previousTrack
     }
+
+    #if !KIWI_WIDGET_EXTENSION
+    @MainActor
+    public func performInAppTogglePlayPause(store: KIWIStore, forceSystemMusic: Bool = false) {
+        if forceSystemMusic && store.nowPlaying.sourceMode != .systemMusic {
+            store.nowPlaying.sourceMode = .systemMusic
+        }
+        if store.nowPlaying.sourceMode == .focusSoundscape {
+            store.nowPlaying.isSoundscapePlaying.toggle()
+            store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 1) % 8
+            store.nowPlaying.sampledAt = Date()
+            #if canImport(AVFoundation)
+            if store.nowPlaying.isSoundscapePlaying {
+                _ = releaseThirdPartyPauseHolder(notifyOthers: false)
+            }
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+            #endif
+            store.saveAndReloadWidgets()
+            return
+        }
+
+        if store.nowPlaying.isSoundscapePlaying {
+            store.nowPlaying.isSoundscapePlaying = false
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.stop()
+            #endif
+        }
+
+        let initial = store.nowPlaying
+        let outcome = toggleUniversalSystemAudio(existing: initial)
+
+        Task { @MainActor in
+            var updated = store.nowPlaying
+            updated.sourceMode = .systemMusic
+            updated.isSoundscapePlaying = false
+
+            switch outcome {
+            case .thirdPartyPaused:
+                updated.isSystemPlaying = false
+                updated.isOtherAppAudioPlaying = false
+                updated.isThirdPartyPausedByKIWI = true
+            case .thirdPartyResumed(let wasHoldingInProcess):
+                if wasHoldingInProcess {
+                    updated.isSystemPlaying = true
+                    updated.isOtherAppAudioPlaying = true
+                    updated.isThirdPartyPausedByKIWI = false
+                } else {
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    #if canImport(AVFoundation)
+                    let resumedLive = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                    #else
+                    let resumedLive = false
+                    #endif
+                    updated.isSystemPlaying = resumedLive
+                    updated.isOtherAppAudioPlaying = resumedLive
+                    updated.isThirdPartyPausedByKIWI = false
+                }
+            case .appleMusicPaused:
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                let sampled = self.sampleSystemMusic(existing: initial)
+                updated.trackTitle = sampled.trackTitle
+                updated.artistName = sampled.artistName
+                updated.albumTitle = sampled.albumTitle
+                updated.elapsedSeconds = sampled.elapsedSeconds
+                updated.durationSeconds = sampled.durationSeconds
+                updated.isSystemPlaying = false
+                updated.isOtherAppAudioPlaying = false
+                updated.isThirdPartyPausedByKIWI = false
+            case .appleMusicResumed:
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                let sampled = self.sampleSystemMusic(existing: initial)
+                updated.trackTitle = sampled.trackTitle
+                updated.artistName = sampled.artistName
+                updated.albumTitle = sampled.albumTitle
+                updated.elapsedSeconds = sampled.elapsedSeconds
+                updated.durationSeconds = sampled.durationSeconds
+                updated.isSystemPlaying = true
+                updated.isOtherAppAudioPlaying = false
+                updated.isThirdPartyPausedByKIWI = false
+            case .idleNoActiveMedia:
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                updated = self.sampleSystemMusic(existing: initial)
+                updated.sourceMode = .systemMusic
+                updated.isSoundscapePlaying = false
+            }
+
+            updated.reelPhaseStep = (updated.reelPhaseStep + 1) % 8
+            updated.sampledAt = Date()
+            store.nowPlaying = updated
+            store.saveAndReloadWidgets()
+        }
+    }
+
+    @MainActor
+    public func performInAppNext(store: KIWIStore) {
+        if store.nowPlaying.sourceMode == .focusSoundscape {
+            let all = FocusSoundscapePreset.allCases
+            let curIdx = all.firstIndex(of: store.nowPlaying.selectedSoundscape) ?? 0
+            store.nowPlaying.selectedSoundscape = all[(curIdx + 1) % all.count]
+            store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 2) % 8
+            store.nowPlaying.sampledAt = Date()
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+            #endif
+            store.saveAndReloadWidgets()
+            return
+        }
+
+        let initial = store.nowPlaying
+        performSystemTransport(.nextTrack)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            var sampled = self.sampleSystemMusic(existing: initial)
+            sampled.reelPhaseStep = (sampled.reelPhaseStep + 2) % 8
+            sampled.sampledAt = Date()
+            store.nowPlaying = sampled
+            store.saveAndReloadWidgets()
+        }
+    }
+
+    @MainActor
+    public func performInAppPrevious(store: KIWIStore) {
+        if store.nowPlaying.sourceMode == .focusSoundscape {
+            let all = FocusSoundscapePreset.allCases
+            let curIdx = all.firstIndex(of: store.nowPlaying.selectedSoundscape) ?? 0
+            store.nowPlaying.selectedSoundscape = all[(curIdx - 1 + all.count) % all.count]
+            store.nowPlaying.reelPhaseStep = (store.nowPlaying.reelPhaseStep + 6) % 8
+            store.nowPlaying.sampledAt = Date()
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
+            #endif
+            store.saveAndReloadWidgets()
+            return
+        }
+
+        let initial = store.nowPlaying
+        performSystemTransport(.previousTrack)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            var sampled = self.sampleSystemMusic(existing: initial)
+            sampled.reelPhaseStep = (sampled.reelPhaseStep + 6) % 8
+            sampled.sampledAt = Date()
+            store.nowPlaying = sampled
+            store.saveAndReloadWidgets()
+        }
+    }
+
+    @MainActor
+    public func performInAppSwitchSource(store: KIWIStore) {
+        let nextMode: NowPlayingAudioSourceMode = (store.nowPlaying.sourceMode == .systemMusic) ? .focusSoundscape : .systemMusic
+        var updated = store.nowPlaying
+        updated.sourceMode = nextMode
+        if nextMode == .systemMusic {
+            updated.isSoundscapePlaying = false
+            #if canImport(AVFoundation)
+            KIWIFocusSoundEngine.shared.stop()
+            #endif
+            updated = sampleSystemMusic(existing: updated)
+            updated.sourceMode = .systemMusic
+        }
+        updated.reelPhaseStep = (updated.reelPhaseStep + 1) % 8
+        updated.sampledAt = Date()
+        store.nowPlaying = updated
+        #if canImport(AVFoundation)
+        if nextMode == .focusSoundscape {
+            KIWIFocusSoundEngine.shared.syncWithSnapshot(updated)
+        }
+        #endif
+        store.saveAndReloadWidgets()
+    }
+    #endif
 }
 
 // MARK: - Host-App Procedural Focus Soundscape Synthesizer (Zero Bundled Audio Bloat · Seamless 8s Stereo WAV Loop)
@@ -168,12 +605,16 @@ public final class KIWIFocusSoundEngine: ObservableObject {
     }
 
     public func stop() {
+        let wasActive = isPlayingAudio || audioPlayer != nil || synthesisTask != nil
         synthesisTask?.cancel()
         synthesisTask = nil
         audioPlayer?.stop()
         audioPlayer = nil
         isPlayingAudio = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        // Only deactivate AVAudioSession if Focus Soundscape was actually running AND we aren't holding a third-party pause!
+        if wasActive && !NowPlayingAndSoundService.shared.isCurrentlyHoldingThirdPartyPause {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 
     private func playWAVData(_ data: Data, volume: Float) {
@@ -378,7 +819,7 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
     public func perform() async throws -> some IntentResult {
         let initial = KIWIStore.loadSnapshot().nowPlaying
 
-        if initial.sourceMode == .focusSoundscape || (!initial.hasSystemTrack && initial.isSoundscapePlaying) {
+        if initial.sourceMode == .focusSoundscape {
             let merged = KIWIStore.updateNowPlaying { state in
                 state.sourceMode = .focusSoundscape
                 state.isSoundscapePlaying.toggle()
@@ -389,25 +830,78 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
             await MainActor.run {
                 KIWIStore.shared.nowPlaying = merged.nowPlaying
                 #if canImport(AVFoundation)
+                if merged.nowPlaying.isSoundscapePlaying {
+                    _ = NowPlayingAndSoundService.shared.releaseThirdPartyPauseHolder(notifyOthers: false)
+                }
                 KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
                 #endif
             }
             #endif
         } else {
-            NowPlayingAndSoundService.shared.performSystemTransport(.togglePlayPause)
-            try? await Task.sleep(nanoseconds: 160_000_000)
-            let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: initial)
+            #if !KIWI_WIDGET_EXTENSION && canImport(AVFoundation)
+            if initial.isSoundscapePlaying {
+                await MainActor.run {
+                    KIWIFocusSoundEngine.shared.stop()
+                }
+            }
+            #endif
+            let outcome = NowPlayingAndSoundService.shared.toggleUniversalSystemAudio(existing: initial)
+            var refreshedMeta = initial
+            var coldResumeVerifiedPlaying = false
+            if case .thirdPartyResumed(let wasHoldingInProcess) = outcome {
+                if wasHoldingInProcess {
+                    coldResumeVerifiedPlaying = true
+                } else {
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    #if canImport(AVFoundation)
+                    coldResumeVerifiedPlaying = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                    #else
+                    coldResumeVerifiedPlaying = false
+                    #endif
+                }
+            } else if outcome == .idleNoActiveMedia || outcome == .appleMusicPaused || outcome == .appleMusicResumed {
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                refreshedMeta = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: initial)
+            }
             let merged = KIWIStore.updateNowPlaying { state in
-                state.trackTitle = sampled.trackTitle
-                state.artistName = sampled.artistName
-                state.albumTitle = sampled.albumTitle
-                state.isSystemPlaying = sampled.hasSystemTrack ? sampled.isSystemPlaying : !state.isSystemPlaying
-                state.elapsedSeconds = sampled.elapsedSeconds
-                state.durationSeconds = sampled.durationSeconds
-                // If no Apple Music track is queued, seamlessly fall back to playing Focus Soundscape!
-                if !sampled.hasSystemTrack {
-                    state.sourceMode = .focusSoundscape
-                    state.isSoundscapePlaying = true
+                state.sourceMode = .systemMusic
+                state.isSoundscapePlaying = false
+                switch outcome {
+                case .thirdPartyPaused:
+                    state.isSystemPlaying = false
+                    state.isOtherAppAudioPlaying = false
+                    state.isThirdPartyPausedByKIWI = true
+                case .thirdPartyResumed:
+                    state.isSystemPlaying = coldResumeVerifiedPlaying
+                    state.isOtherAppAudioPlaying = coldResumeVerifiedPlaying
+                    state.isThirdPartyPausedByKIWI = false
+                case .appleMusicPaused:
+                    state.trackTitle = refreshedMeta.trackTitle
+                    state.artistName = refreshedMeta.artistName
+                    state.albumTitle = refreshedMeta.albumTitle
+                    state.elapsedSeconds = refreshedMeta.elapsedSeconds
+                    state.durationSeconds = refreshedMeta.durationSeconds
+                    state.isSystemPlaying = false
+                    state.isOtherAppAudioPlaying = false
+                    state.isThirdPartyPausedByKIWI = false
+                case .appleMusicResumed:
+                    state.trackTitle = refreshedMeta.trackTitle
+                    state.artistName = refreshedMeta.artistName
+                    state.albumTitle = refreshedMeta.albumTitle
+                    state.elapsedSeconds = refreshedMeta.elapsedSeconds
+                    state.durationSeconds = refreshedMeta.durationSeconds
+                    state.isSystemPlaying = true
+                    state.isOtherAppAudioPlaying = false
+                    state.isThirdPartyPausedByKIWI = false
+                case .idleNoActiveMedia:
+                    state.trackTitle = refreshedMeta.trackTitle
+                    state.artistName = refreshedMeta.artistName
+                    state.albumTitle = refreshedMeta.albumTitle
+                    state.elapsedSeconds = refreshedMeta.elapsedSeconds
+                    state.durationSeconds = refreshedMeta.durationSeconds
+                    state.isSystemPlaying = refreshedMeta.isSystemPlaying
+                    state.isOtherAppAudioPlaying = refreshedMeta.isOtherAppAudioPlaying
+                    state.isThirdPartyPausedByKIWI = refreshedMeta.isThirdPartyPausedByKIWI
                 }
                 state.reelPhaseStep = (state.reelPhaseStep + 1) % 8
                 state.sampledAt = Date()
@@ -415,9 +909,6 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
             #if !KIWI_WIDGET_EXTENSION
             await MainActor.run {
                 KIWIStore.shared.nowPlaying = merged.nowPlaying
-                #if canImport(AVFoundation)
-                KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
-                #endif
             }
             #endif
         }
@@ -438,7 +929,7 @@ public struct NowPlayingNextIntent: AudioPlaybackIntent {
     public func perform() async throws -> some IntentResult {
         let initial = KIWIStore.loadSnapshot().nowPlaying
 
-        if initial.sourceMode == .focusSoundscape || !initial.hasSystemTrack {
+        if initial.sourceMode == .focusSoundscape {
             let all = FocusSoundscapePreset.allCases
             let curIdx = all.firstIndex(of: initial.selectedSoundscape) ?? 0
             let nextPreset = all[(curIdx + 1) % all.count]
@@ -492,7 +983,7 @@ public struct NowPlayingPreviousIntent: AudioPlaybackIntent {
     public func perform() async throws -> some IntentResult {
         let initial = KIWIStore.loadSnapshot().nowPlaying
 
-        if initial.sourceMode == .focusSoundscape || !initial.hasSystemTrack {
+        if initial.sourceMode == .focusSoundscape {
             let all = FocusSoundscapePreset.allCases
             let curIdx = all.firstIndex(of: initial.selectedSoundscape) ?? 0
             let prevPreset = all[(curIdx - 1 + all.count) % all.count]

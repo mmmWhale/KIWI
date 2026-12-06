@@ -67,6 +67,14 @@ struct KIWITimelineEntry: TimelineEntry {
         if folders.isEmpty {
             return KIWIStore.defaultSnapshot(now: date).folders[0]
         }
+        if let fid = configuration.selectedFolderID,
+           let matched = folders.first(where: { $0.id.uuidString == fid }) {
+            return matched
+        }
+        if let title = configuration.selectedFolderTitle,
+           let matched = folders.first(where: { $0.title == title }) {
+            return matched
+        }
         let idx = max(0, min(folders.count - 1, configuration.slotIndex - 1))
         return folders[idx]
     }
@@ -289,16 +297,23 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
             )
 
         case .nowPlaying:
-            let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: snap.nowPlaying)
-            if sampled != snap.nowPlaying {
-                snap = KIWIStore.updateNowPlaying { state in
-                    state.trackTitle = sampled.trackTitle
-                    state.artistName = sampled.artistName
-                    state.albumTitle = sampled.albumTitle
-                    state.isSystemPlaying = sampled.isSystemPlaying
-                    state.elapsedSeconds = sampled.elapsedSeconds
-                    state.durationSeconds = sampled.durationSeconds
-                    state.sampledAt = sampled.sampledAt
+            // If an interactive AudioPlaybackIntent or host-app control just wrote the authoritative state (< 5s ago),
+            // NEVER let the separate Widget Extension process overwrite it (avoids cross-process AVAudioSession inversion!).
+            let audioAge = abs(now.timeIntervalSince(snap.nowPlaying.sampledAt))
+            if audioAge >= 5.0 {
+                let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: snap.nowPlaying)
+                if sampled != snap.nowPlaying {
+                    snap = KIWIStore.updateNowPlaying { state in
+                        state.trackTitle = sampled.trackTitle
+                        state.artistName = sampled.artistName
+                        state.albumTitle = sampled.albumTitle
+                        state.isSystemPlaying = sampled.isSystemPlaying
+                        state.isOtherAppAudioPlaying = sampled.isOtherAppAudioPlaying
+                        state.isThirdPartyPausedByKIWI = sampled.isThirdPartyPausedByKIWI
+                        state.elapsedSeconds = sampled.elapsedSeconds
+                        state.durationSeconds = sampled.durationSeconds
+                        state.sampledAt = sampled.sampledAt
+                    }
                 }
             }
             nextReloadSeconds = snap.nowPlaying.effectiveIsPlaying ? 180 : 15 * 60
@@ -310,6 +325,9 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
                 snap = KIWIStore.mergeAIPricingRuntime(
                     quotes: live.quotes,
                     usdToCnyRate: live.usdToCnyRate,
+                    fxRatesFromUSD: live.fxRatesFromUSD,
+                    historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
+                    newsItems: live.newsItems,
                     fxSourceDate: live.fxDate,
                     errorMessage: live.errorMessage
                 )
@@ -1425,8 +1443,15 @@ struct KIWILargeFolderWidget: Widget {
             intent: KIWIFolderWidgetIntent.self,
             provider: KIWITimelineProvider<KIWIFolderWidgetIntent>()
         ) { entry in
+            let widgetTapURL: URL = {
+                let folder = entry.resolvedFolder
+                if folder.gridLayout == .grid1x1, let first = folder.apps.first {
+                    return first.widgetRelayLaunchURL
+                }
+                return URL(string: "kiwi://open?tab=folders")!
+            }()
             KIWILargeFolderWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=folders"))
+                .widgetURL(widgetTapURL)
                 .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)
         }
         .configurationDisplayName("透明大文件夹")
@@ -1665,7 +1690,8 @@ struct KIWINowPlayingMatrixWidgetEntryView: View {
                 nowPlaying: np,
                 theme: entry.effectiveTheme,
                 size: mapFamilyToSize(family),
-                deckStyleOverride: entry.configuration.nowPlayingDeckOverride.toDeckStyle
+                deckStyleOverride: entry.configuration.nowPlayingDeckOverride.toDeckStyle,
+                platformOverride: entry.configuration.musicPlatformOverride.toMusicPlatform
             )
         }
     }
@@ -1681,11 +1707,11 @@ struct KIWINowPlayingMatrixWidget: Widget {
             provider: KIWITimelineProvider<KIWINowPlayingWidgetIntent>(scope: .nowPlaying)
         ) { entry in
             KIWINowPlayingMatrixWidgetEntryView(entry: entry)
-                .widgetURL(URL(string: "kiwi://open?tab=tools"))
+                .widgetURL(URL(string: "kiwi://open?tab=studio&action=musicCassette"))
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
         .configurationDisplayName("点阵磁带与专注声景")
-        .description("Teenage Engineering / Braun 机械美学双转轮点阵磁带与频谱柱，支持控制音乐及内置专注声景。")
+        .description("支持 QQ音乐、网易云、Spotify、Apple Music 与内置专注声景的双转轮点阵磁带与频谱柱。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1703,10 +1729,12 @@ struct KIWIAIPricingMatrixWidgetEntryView: View {
         case .accessoryInline:
             if mode == .mySubscriptions {
                 Text("AI订阅 \(pricing.formattedMonthlyBurnHeadline)/月")
-            } else if let fx = pricing.usdToCnyRate, fx > 1.0 {
-                Text(String(format: "AI行情 · USD/CNY %.2f", fx))
+            } else if mode == .quotaNews, let firstNews = pricing.newsItems.first {
+                Text("⚡ \(firstNews.authorHandle) \(firstNews.title)")
+            } else if let lowest = pricing.filteredRegionalItems().first {
+                Text("\(lowest.region.flag)\(lowest.region.shortName) \(pricing.formattedUnifiedPrice(for: lowest)) \(pricing.trendDisplay(for: lowest).badge)")
             } else {
-                Text("AI行情 · PRO $20 / MAX $200")
+                Text("各区 AI 订阅行情")
             }
 
         case .accessoryRectangular:
@@ -1715,21 +1743,28 @@ struct KIWIAIPricingMatrixWidgetEntryView: View {
                     Text(mode.shortLabel)
                         .font(.caption.bold())
                     Spacer()
-                    if let fx = pricing.usdToCnyRate, fx > 1.0 {
-                        Text(String(format: "汇率 %.2f", fx))
-                            .font(.caption2.monospacedDigit())
-                    }
+                    Text(pricing.unifiedCurrency.shortBadge)
+                        .font(.caption2.monospacedDigit())
                 }
                 if mode == .mySubscriptions {
                     Text("\(pricing.formattedMonthlyBurnHeadline)/月 · \(pricing.formattedDailyAmortizedText)")
                         .font(.caption2.monospacedDigit())
                         .lineLimit(1)
+                } else if mode == .quotaNews, let firstNews = pricing.newsItems.first {
+                    Text("\(firstNews.authorHandle) · \(firstNews.title)")
+                        .font(.caption2)
+                        .lineLimit(1)
                 } else if let topQuote = pricing.marketQuotes.first, mode == .tokenMarket {
                     Text("\(topQuote.shortName) \(topQuote.formattedPairUSD)")
                         .font(.caption2.monospacedDigit())
                         .lineLimit(1)
+                } else if let lowest = pricing.filteredRegionalItems().first {
+                    let trend = pricing.trendDisplay(for: lowest)
+                    Text("\(pricing.selectedRegionalService) \(lowest.region.shortName) \(pricing.formattedUnifiedPrice(for: lowest)) \(trend.badge)")
+                        .font(.caption2.monospacedDigit())
+                        .lineLimit(1)
                 } else {
-                    Text("Claude/Codex Pro $20 · Max $200")
+                    Text("美/土/日/港各区订阅比价")
                         .font(.caption2.monospacedDigit())
                         .lineLimit(1)
                 }

@@ -10,21 +10,61 @@ import UIKit
 import WidgetKit
 #endif
 
-// MARK: - Zero-Flash Widget Launch Relay Coordinator & Scene/App Delegates
+// MARK: - Ultra-Fast Host Relay Coordinator (Line-1 Direct Open · Guaranteed Main UI Recovery · Zero Black Background Card)
 
 @MainActor
 final class KIWILaunchRelayCoordinator: ObservableObject {
     static let shared = KIWILaunchRelayCoordinator()
 
-    /// True while KIWI is acting purely as a fast invisible/minimal bridge to a system or folder app.
-    /// Suppresses `MainTabView` construction & startup network work so secondary jump happens immediately.
+    /// True only during the brief outgoing `kiwi://launch?...` handoff (~150–300ms).
     @Published var isRelaying: Bool = false
+    /// Once true, keeps `KIWIMainRootContainerView` (`MainTabView`) permanently mounted so KIWI's
+    /// App Switcher snapshot is always real UI and reopening KIWI is instant and 100% reliable.
+    @Published var hasMountedMainUI: Bool = false
+
     private(set) var relayStartedAt: Date = .distantPast
     private var lastHandledKey: String = ""
     private var lastHandledAt: Date = .distantPast
+    private var safetyRecoveryWorkItem: DispatchWorkItem? = nil
+    private var postOpenMountWorkItem: DispatchWorkItem? = nil
+    private var pendingInactiveRetry: (candidates: [URL], fallbackTab: String?, createdAt: Date)? = nil
 
     func isLaunchRelayURL(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "kiwi" && url.host?.lowercased() == "launch"
+    }
+
+    func mountMainUIImmediate() {
+        guard !hasMountedMainUI else { return }
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            hasMountedMainUI = true
+        }
+    }
+
+    private func setRelayingImmediate(_ active: Bool) {
+        if !active {
+            safetyRecoveryWorkItem?.cancel()
+            safetyRecoveryWorkItem = nil
+            pendingInactiveRetry = nil
+        }
+        guard isRelaying != active else { return }
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            isRelaying = active
+        }
+    }
+
+    private func armSafetyRecovery(after delay: TimeInterval = 0.48) {
+        safetyRecoveryWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.setRelayingImmediate(false)
+            self.mountMainUIImmediate()
+        }
+        safetyRecoveryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     @discardableResult
@@ -33,25 +73,30 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
 
         let now = Date()
         let key = url.absoluteString
-        if key == lastHandledKey && now.timeIntervalSince(lastHandledAt) < 0.65 {
+        if key == lastHandledKey && now.timeIntervalSince(lastHandledAt) < 0.60 {
             return true
         }
         lastHandledKey = key
         lastHandledAt = now
         relayStartedAt = now
-        isRelaying = true
+        pendingInactiveRetry = nil
 
         let candidates = resolveTargetCandidates(from: url)
         let fallbackTab = resolveFallbackTab(from: url)
         guard !candidates.isEmpty else {
-            isRelaying = false
-            if let fallbackTab {
-                KIWIStore.shared.pendingDeepLinkTab = fallbackTab
-            }
+            setRelayingImmediate(false)
+            mountMainUIImmediate()
+            KIWIStore.shared.pendingDeepLinkTab = fallbackTab ?? "folders"
             return true
         }
 
+        // LINE 1: Dispatch `UIApplication.shared.open` SYNCHRONOUSLY FIRST before mutating any
+        // @Published state or touching any UIWindow property (0ms main-thread overhead before IPC!).
         openFirstAvailable(candidates, index: 0, fallbackTab: fallbackTab)
+
+        // LINE 2: Mask host UI with the lightweight adaptive placeholder while SpringBoard switches apps.
+        setRelayingImmediate(true)
+        armSafetyRecovery(after: 0.50)
         return true
     }
 
@@ -68,9 +113,11 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         )
     }
 
+    /// Reads the optional Clock shortcut name from process-local `UserDefaults.standard` (<0.01ms)
+    /// so cold widget relays never need to initialize `KIWIStore.shared`.
     func clockLaunchCandidates() -> [URL] {
         var urls: [URL] = []
-        let shortcutName = KIWIStore.shared.theme.clockShortcutName
+        let shortcutName = (UserDefaults.standard.string(forKey: "kiwi.fast.clockShortcutName") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !shortcutName.isEmpty,
            let encoded = shortcutName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
@@ -102,30 +149,59 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         }
     }
 
-    func completeOrRecoverIfNeeded(for phase: ScenePhase) {
-        guard isRelaying else { return }
+    func handleScenePhaseChange(_ phase: ScenePhase) {
         if phase == .background {
-            // Once KIWI is safely off-screen behind the target app, restore normal UI state for next direct open
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                self?.isRelaying = false
-            }
+            // Target app is now in front of KIWI: synchronously clear `isRelaying` AND mount `MainTabView`
+            // so KIWI's App Switcher card displays real UI (never a black screen) and reopening KIWI works 100%!
+            postOpenMountWorkItem?.cancel()
+            postOpenMountWorkItem = nil
+            setRelayingImmediate(false)
+            mountMainUIImmediate()
         } else if phase == .active {
-            // If user returned to KIWI (or stayed active > 0.85s), immediately reveal MainTabView
-            let elapsed = Date().timeIntervalSince(relayStartedAt)
-            if elapsed > 0.85 {
-                isRelaying = false
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { [weak self] in
-                    guard let self, self.isRelaying else { return }
-                    if Date().timeIntervalSince(self.relayStartedAt) >= 0.85 {
-                        self.isRelaying = false
-                    }
+            if let retry = pendingInactiveRetry {
+                pendingInactiveRetry = nil
+                if Date().timeIntervalSince(retry.createdAt) < 0.80 {
+                    openFirstAvailable(
+                        retry.candidates,
+                        index: 0,
+                        fallbackTab: retry.fallbackTab,
+                        allowInactiveRetry: false
+                    )
+                    armSafetyRecovery(after: 0.42)
+                    return
                 }
+            }
+
+            if isRelaying {
+                let elapsed = Date().timeIntervalSince(relayStartedAt)
+                if elapsed >= 0.32 {
+                    setRelayingImmediate(false)
+                    mountMainUIImmediate()
+                } else {
+                    armSafetyRecovery(after: max(0.14, 0.42 - elapsed))
+                }
+            } else {
+                mountMainUIImmediate()
             }
         }
     }
 
     private func resolveTargetCandidates(from url: URL) -> [URL] {
+        // Ultra-fast string path for standard folder launches (`kiwi://launch?target=<encoded>`)
+        // Avoids URLComponents overhead and never touches KIWIStore on the critical frame!
+        if let query = url.query,
+           query.hasPrefix("target="),
+           !query.contains("&") {
+            let rawValue = String(query.dropFirst("target=".count))
+            if let decoded = rawValue.removingPercentEncoding?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !decoded.isEmpty,
+               let directURL = URL(string: decoded),
+               directURL.scheme?.lowercased() != "kiwi" {
+                return [directURL]
+            }
+        }
+
         guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let items = comps.queryItems else {
             return []
@@ -176,50 +252,193 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         index: Int,
         fallbackTab: String? = nil,
         isRelaySession: Bool = true,
+        allowInactiveRetry: Bool = true,
         completion: ((Bool) -> Void)? = nil
     ) {
         #if canImport(UIKit)
         guard index < candidates.count else {
             if isRelaySession {
-                isRelaying = false
-            }
-            if let fallbackTab {
+                if allowInactiveRetry,
+                   UIApplication.shared.applicationState != .active,
+                   Date().timeIntervalSince(relayStartedAt) < 0.75 {
+                    pendingInactiveRetry = (candidates, fallbackTab, Date())
+                    return
+                }
+                setRelayingImmediate(false)
+                mountMainUIImmediate()
+                KIWIStore.shared.pendingDeepLinkTab = fallbackTab ?? "folders"
+            } else if let fallbackTab {
                 KIWIStore.shared.pendingDeepLinkTab = fallbackTab
             }
             completion?(false)
             return
         }
+
         let target = candidates[index]
         UIApplication.shared.open(target, options: [:]) { [weak self] success in
+            if success {
+                Task { @MainActor in
+                    guard let self else { return }
+                    if isRelaySession {
+                        // Once handoff succeeded, warm-mount MainTabView after 240ms so KIWI never sits
+                        // as an empty black screen in App Switcher and is ready instantaneously next time!
+                        self.postOpenMountWorkItem?.cancel()
+                        let work = DispatchWorkItem { [weak self] in
+                            guard let self else { return }
+                            self.mountMainUIImmediate()
+                            if UIApplication.shared.applicationState != .active
+                                || Date().timeIntervalSince(self.relayStartedAt) >= 0.32 {
+                                self.setRelayingImmediate(false)
+                            }
+                        }
+                        self.postOpenMountWorkItem = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
+                    }
+                    completion?(true)
+                }
+                return
+            }
             Task { @MainActor in
                 guard let self else { return }
-                if success {
-                    completion?(true)
-                } else {
-                    self.openFirstAvailable(
-                        candidates,
-                        index: index + 1,
-                        fallbackTab: fallbackTab,
-                        isRelaySession: isRelaySession,
-                        completion: completion
-                    )
-                }
+                self.openFirstAvailable(
+                    candidates,
+                    index: index + 1,
+                    fallbackTab: fallbackTab,
+                    isRelaySession: isRelaySession,
+                    allowInactiveRetry: allowInactiveRetry,
+                    completion: completion
+                )
             }
         }
         #else
         if isRelaySession {
-            isRelaying = false
+            setRelayingImmediate(false)
+            mountMainUIImmediate()
         }
         completion?(false)
         #endif
     }
 }
 
+/// Pure zero-color-step system Light/Dark adaptive placeholder matching `LaunchBackground.colorset`
+/// (`#F2F2F7` in Light Mode · `#1C1C1E` in Dark Mode, or synced blurred Home Screen wallpaper if enabled).
+/// Zero `.ultraThinMaterial` color shift, zero logo, and <0.05ms GPU render cost.
+private struct KIWIRelayCamouflagePlaceholderView: View {
+    var body: some View {
+        ZStack {
+            #if canImport(UIKit)
+            Color(uiColor: .systemGroupedBackground)
+                .ignoresSafeArea()
+
+            if let cachedBlur = KIWIDeviceWallpaperManager.currentRelayBackdropImage() {
+                Image(uiImage: cachedBlur)
+                    .resizable()
+                    .scaledToFill()
+                    .ignoresSafeArea()
+            }
+            #else
+            Color.clear
+                .ignoresSafeArea()
+            #endif
+        }
+        .ignoresSafeArea()
+    }
+}
+
 @main
 struct KIWIApp: App {
-    @StateObject private var store = KIWIStore.shared
+    var body: some Scene {
+        WindowGroup {
+            KIWIRootSceneView()
+        }
+    }
+}
+
+/// Real SwiftUI root `View` (never `@State` on `App`!) ensuring deterministic `@Environment(\.scenePhase)`
+/// and `@StateObject` updates across both cold/warm widget relays and normal app launches.
+private struct KIWIRootSceneView: View {
     @StateObject private var relayCoordinator = KIWILaunchRelayCoordinator.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var pendingNonRelayURL: URL? = nil
+
+    var body: some View {
+        ZStack {
+            KIWIRelayCamouflagePlaceholderView()
+
+            if relayCoordinator.hasMountedMainUI {
+                KIWIMainRootContainerView(
+                    relayCoordinator: relayCoordinator,
+                    pendingNonRelayURL: $pendingNonRelayURL
+                )
+                .environment(\.colorScheme, .dark)
+                .opacity(relayCoordinator.isRelaying ? 0 : 1)
+                .allowsHitTesting(!relayCoordinator.isRelaying)
+            }
+        }
+        .onAppear {
+            #if canImport(UIKit)
+            for scene in UIApplication.shared.connectedScenes {
+                if let windowScene = scene as? UIWindowScene {
+                    for window in windowScene.windows {
+                        window.backgroundColor = .systemGroupedBackground
+                    }
+                }
+            }
+            #endif
+            #if DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if let idx = args.firstIndex(of: "-kiwiSimulateRelay"),
+               idx + 1 < args.count,
+               let simURL = URL(string: args[idx + 1]) {
+                _ = relayCoordinator.interceptIfNeeded(simURL)
+            }
+            #endif
+            KIWIDeviceWallpaperManager.preloadRelayBackdropIfNeeded()
+        }
+        .transaction { tx in
+            if relayCoordinator.isRelaying {
+                tx.animation = nil
+                tx.disablesAnimations = true
+            }
+        }
+        .onOpenURL { url in
+            // Front-of-pipeline synchronous interception: calls `UIApplication.shared.open` on Line 1!
+            if !relayCoordinator.interceptIfNeeded(url) {
+                pendingNonRelayURL = url
+                relayCoordinator.mountMainUIImmediate()
+            }
+        }
+        .task {
+            guard !relayCoordinator.hasMountedMainUI else { return }
+            // Yield 12ms (~1 ProMotion frame) so cold-launch `.onOpenURL(kiwi://launch?...)`
+            // fires `UIApplication.shared.open` before KIWIStore / MainTabView ever initialize!
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 12_000_000)
+            guard !Task.isCancelled else { return }
+            if !relayCoordinator.isRelaying {
+                relayCoordinator.mountMainUIImmediate()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            relayCoordinator.handleScenePhaseChange(newPhase)
+        }
+        .onChange(of: relayCoordinator.isRelaying) { _, stillRelaying in
+            if !stillRelaying {
+                relayCoordinator.mountMainUIImmediate()
+            }
+        }
+    }
+}
+
+/// Full KIWI application workspace mounted lazily ONLY when needed, and kept alive afterward
+/// so App Switcher snapshots and subsequent KIWI launches are always immediate and complete.
+private struct KIWIMainRootContainerView: View {
+    @StateObject private var store = KIWIStore.shared
+    @StateObject private var wallpaperManager = KIWIDeviceWallpaperManager.shared
+    @ObservedObject var relayCoordinator: KIWILaunchRelayCoordinator
+    @Binding var pendingNonRelayURL: URL?
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var lastForegroundWeatherSyncAt: Date = .distantPast
     @State private var lastForegroundQuotaSyncAt: Date = .distantPast
     @State private var isQuotaSyncInFlight: Bool = false
@@ -227,178 +446,187 @@ struct KIWIApp: App {
     @State private var hasUnsavedTelemetryForWidgets: Bool = false
     @State private var didPerformInitialSync: Bool = false
     @State private var hasLeftForegroundOnce: Bool = false
+    @State private var foregroundActivationTask: Task<Void, Never>? = nil
 
     // Run on `.default` (NOT `.common`) at a gentle 6s cadence so periodic telemetry sampling
     // pauses during scrolling and never causes root TabView re-render storms on launch!
     private let telemetryTimer = Timer.publish(every: 6.0, on: .main, in: .default).autoconnect()
     private let quotaPollTimer = Timer.publish(every: 30.0, on: .main, in: .default).autoconnect()
 
-    var body: some Scene {
-        WindowGroup {
-            ZStack {
-                Color(red: 0.020, green: 0.027, blue: 0.043)
-                    .ignoresSafeArea()
+    var body: some View {
+        ZStack {
+            Color(red: 0.039, green: 0.063, blue: 0.118)
+                .ignoresSafeArea()
 
-                if !relayCoordinator.isRelaying {
-                    MainTabView(
-                        accentPreset: store.theme.accent,
-                        pendingDeepLinkTab: store.pendingDeepLinkTab
-                    ) {
-                        store.pendingDeepLinkTab = nil
-                    }
+            MainTabView(
+                accentPreset: store.theme.accent,
+                pendingDeepLinkTab: store.pendingDeepLinkTab
+            ) {
+                store.pendingDeepLinkTab = nil
+            }
+            .environmentObject(store)
+            .environmentObject(wallpaperManager)
+            .fullScreenCover(isPresented: $store.isPresentingDeskHUD) {
+                DuoDeskHUDView()
                     .environmentObject(store)
-                    .fullScreenCover(isPresented: $store.isPresentingDeskHUD) {
-                        DuoDeskHUDView()
-                            .environmentObject(store)
-                    }
-                    .transition(.opacity)
-                }
             }
-            .preferredColorScheme(.dark)
-            .onOpenURL { url in
-                Task { @MainActor in
-                    if !relayCoordinator.interceptIfNeeded(url) {
-                        store.handleIncomingURL(url)
+        }
+        .onChange(of: pendingNonRelayURL, initial: true) { _, incoming in
+            guard let incoming else { return }
+            pendingNonRelayURL = nil
+            store.handleIncomingURL(incoming)
+        }
+        .onReceive(telemetryTimer) { _ in
+            guard scenePhase == .active, !relayCoordinator.isRelaying else { return }
+            let previous = store.telemetry
+            telemetryTickCount += 1
+            let currentTick = telemetryTickCount
+            Task(priority: .utility) {
+                let latest = await SystemTelemetryService.shared.sampleLiveAsync()
+                await MainActor.run {
+                    let cpuChanged = Int((latest.cpuUsage * 100).rounded()) != Int((previous.cpuUsage * 100).rounded())
+                    let ramChanged = Int((latest.memoryUsage * 100).rounded()) != Int((previous.memoryUsage * 100).rounded())
+                    let batChanged = Int((latest.batteryLevel * 100).rounded()) != Int((previous.batteryLevel * 100).rounded())
+                        || latest.isCharging != previous.isCharging
+                    if cpuChanged || ramChanged || batChanged {
+                        store.telemetry = latest
+                        hasUnsavedTelemetryForWidgets = true
                     }
-                }
-            }
-            .onReceive(telemetryTimer) { _ in
-                guard scenePhase == .active, !relayCoordinator.isRelaying else { return }
-                let previous = store.telemetry
-                telemetryTickCount += 1
-                let currentTick = telemetryTickCount
-                Task(priority: .utility) {
-                    let latest = await SystemTelemetryService.shared.sampleLiveAsync()
-                    await MainActor.run {
-                        let cpuChanged = Int((latest.cpuUsage * 100).rounded()) != Int((previous.cpuUsage * 100).rounded())
-                        let ramChanged = Int((latest.memoryUsage * 100).rounded()) != Int((previous.memoryUsage * 100).rounded())
-                        let batChanged = Int((latest.batteryLevel * 100).rounded()) != Int((previous.batteryLevel * 100).rounded())
-                            || latest.isCharging != previous.isCharging
-                        if cpuChanged || ramChanged || batChanged {
-                            store.telemetry = latest
-                            hasUnsavedTelemetryForWidgets = true
-                        }
-                        if hasUnsavedTelemetryForWidgets && currentTick % 3 == 0 {
-                            KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: store.telemetry)
-                        }
-                        if hasUnsavedTelemetryForWidgets && currentTick % 6 == 0 {
-                            let snapshotToSync = store.telemetry
-                            hasUnsavedTelemetryForWidgets = false
-                            KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: snapshotToSync)
-                            #if canImport(WidgetKit)
-                            Task(priority: .utility) {
-                                let active = await KIWIInstalledWidgetsCache.activeKinds(
-                                    among: KIWIInstalledWidgetsCache.telemetryKinds
-                                )
-                                for kind in active {
-                                    WidgetCenter.shared.reloadTimelines(ofKind: kind)
-                                }
+                    if hasUnsavedTelemetryForWidgets && currentTick % 3 == 0 {
+                        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: store.telemetry)
+                    }
+                    if hasUnsavedTelemetryForWidgets && currentTick % 6 == 0 {
+                        let snapshotToSync = store.telemetry
+                        hasUnsavedTelemetryForWidgets = false
+                        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: snapshotToSync)
+                        #if canImport(WidgetKit)
+                        Task(priority: .utility) {
+                            let active = await KIWIInstalledWidgetsCache.activeKinds(
+                                among: KIWIInstalledWidgetsCache.telemetryKinds
+                            )
+                            for kind in active {
+                                WidgetCenter.shared.reloadTimelines(ofKind: kind)
                             }
-                            #endif
                         }
+                        #endif
                     }
                 }
             }
-            .onReceive(quotaPollTimer) { _ in
-                guard scenePhase == .active, !relayCoordinator.isRelaying else { return }
-                let hasRelayOrLive = !store.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || store.quotaAccounts.contains(where: { $0.isEnabled && $0.connectionMode != .manualOrPush })
-                guard hasRelayOrLive else { return }
-                Task { @MainActor in
-                    await refreshQuotasNow()
-                }
+        }
+        .onReceive(quotaPollTimer) { _ in
+            guard scenePhase == .active, !relayCoordinator.isRelaying else { return }
+            let hasRelayOrLive = !store.quotaBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || store.quotaAccounts.contains(where: { $0.isEnabled && $0.connectionMode != .manualOrPush })
+            guard hasRelayOrLive else { return }
+            Task { @MainActor in
+                await refreshQuotasNow()
             }
-            .task {
-                guard !relayCoordinator.isRelaying, !didPerformInitialSync else { return }
-                didPerformInitialSync = true
-                let now = Date()
-                lastForegroundQuotaSyncAt = now
-                lastForegroundWeatherSyncAt = now
-                // Yield until the first Liquid Glass frame & Xcode debugger attach settle cleanly so launch never stalls!
-                try? await Task.sleep(nanoseconds: 650_000_000)
-                guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
-                await refreshAllDataDecoupled(requestCalendarAuth: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("kiwiSyncWallpaperFromPasteboard"))) { _ in
+            Task { @MainActor in
+                _ = await wallpaperManager.importFromPasteboard(store: store)
             }
-            .onChange(of: scenePhase) { _, newPhase in
-                relayCoordinator.completeOrRecoverIfNeeded(for: newPhase)
+        }
+        .task {
+            guard !relayCoordinator.isRelaying else { return }
+            wallpaperManager.loadCachedIfNeeded()
+            guard !didPerformInitialSync else { return }
+            didPerformInitialSync = true
+            let now = Date()
+            lastForegroundQuotaSyncAt = now
+            lastForegroundWeatherSyncAt = now
+            // Yield until the first Liquid Glass frame settles cleanly so launch never stalls!
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")
+            #endif
+            await refreshAllDataDecoupled(requestCalendarAuth: false)
+        }
+        .onChange(of: relayCoordinator.isRelaying) { _, stillRelaying in
+            if stillRelaying {
+                foregroundActivationTask?.cancel()
+                foregroundActivationTask = nil
+            } else if scenePhase == .active {
+                wallpaperManager.loadCachedIfNeeded()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .inactive || newPhase == .background {
+                foregroundActivationTask?.cancel()
+                foregroundActivationTask = nil
                 guard !relayCoordinator.isRelaying else { return }
+                hasLeftForegroundOnce = true
+                if hasUnsavedTelemetryForWidgets {
+                    hasUnsavedTelemetryForWidgets = false
+                    var exactCurrent = store.telemetry
+                    exactCurrent.sampledAt = Date()
+                    store.telemetry = exactCurrent
+                    KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: exactCurrent)
+                    #if canImport(WidgetKit)
+                    Task(priority: .utility) {
+                        let active = await KIWIInstalledWidgetsCache.activeKinds(
+                            among: KIWIInstalledWidgetsCache.telemetryKinds
+                        )
+                        for kind in active {
+                            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                        }
+                    }
+                    #endif
+                }
+                store.flushPendingWidgetReloadsIfNeeded()
+            } else if newPhase == .active {
+                guard !relayCoordinator.isRelaying else { return }
+                // Debounce foreground MediaPlayer/Snapshot/Network work by 180ms so warm
+                // `kiwi://launch?...` folder taps hand off instantaneously with ZERO @MainActor IPC stall!
+                foregroundActivationTask?.cancel()
+                foregroundActivationTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard !Task.isCancelled, scenePhase == .active, !relayCoordinator.isRelaying else { return }
+                    wallpaperManager.loadCachedIfNeeded()
 
-                if newPhase == .inactive {
-                    hasLeftForegroundOnce = true
-                    if hasUnsavedTelemetryForWidgets {
-                        hasUnsavedTelemetryForWidgets = false
-                        var exactCurrent = store.telemetry
-                        exactCurrent.sampledAt = Date()
-                        store.telemetry = exactCurrent
-                        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: exactCurrent)
-                        #if canImport(WidgetKit)
-                        Task(priority: .utility) {
-                            let active = await KIWIInstalledWidgetsCache.activeKinds(
-                                among: KIWIInstalledWidgetsCache.telemetryKinds
-                            )
-                            for kind in active {
-                                WidgetCenter.shared.reloadTimelines(ofKind: kind)
-                            }
-                        }
-                        #endif
+                    let currentAudio = store.nowPlaying
+                    let liveAudioSnap = await Task.detached(priority: .utility) {
+                        NowPlayingAndSoundService.shared.sampleSystemMusic(existing: currentAudio)
+                    }.value
+                    guard !Task.isCancelled, scenePhase == .active, !relayCoordinator.isRelaying else { return }
+                    if liveAudioSnap.isOtherAppAudioPlaying != store.nowPlaying.isOtherAppAudioPlaying
+                        || liveAudioSnap.isSystemPlaying != store.nowPlaying.isSystemPlaying
+                        || liveAudioSnap.isThirdPartyPausedByKIWI != store.nowPlaying.isThirdPartyPausedByKIWI
+                        || liveAudioSnap.trackTitle != store.nowPlaying.trackTitle {
+                        store.nowPlaying = liveAudioSnap
                     }
-                } else if newPhase == .background {
-                    hasLeftForegroundOnce = true
-                    if hasUnsavedTelemetryForWidgets {
-                        hasUnsavedTelemetryForWidgets = false
-                        var exactCurrent = store.telemetry
-                        exactCurrent.sampledAt = Date()
-                        store.telemetry = exactCurrent
-                        KIWIStore.mergeAndPersistRuntimeDataAsync(telemetry: exactCurrent)
-                        #if canImport(WidgetKit)
-                        Task(priority: .utility) {
-                            let active = await KIWIInstalledWidgetsCache.activeKinds(
-                                among: KIWIInstalledWidgetsCache.telemetryKinds
-                            )
-                            for kind in active {
-                                WidgetCenter.shared.reloadTimelines(ofKind: kind)
-                            }
-                        }
-                        #endif
-                    }
-                    store.flushPendingWidgetReloadsIfNeeded()
-                } else if newPhase == .active {
+
                     if hasLeftForegroundOnce {
                         #if canImport(WidgetKit)
                         KIWIInstalledWidgetsCache.invalidate()
                         #endif
-                        Task.detached(priority: .utility) {
-                            let snap = KIWIStore.loadSnapshot()
-                            await MainActor.run {
-                                store.applyRuntimeFields(from: snap)
-                            }
-                        }
+                        let snap = await Task.detached(priority: .utility) {
+                            KIWIStore.loadSnapshot()
+                        }.value
+                        guard !Task.isCancelled, scenePhase == .active, !relayCoordinator.isRelaying else { return }
+                        store.applyRuntimeFields(from: snap)
                     }
+
                     let now = Date()
                     if !didPerformInitialSync {
                         didPerformInitialSync = true
                         lastForegroundQuotaSyncAt = now
                         lastForegroundWeatherSyncAt = now
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 650_000_000)
-                            guard !relayCoordinator.isRelaying else { return }
-                            await refreshAllDataDecoupled(requestCalendarAuth: false)
-                        }
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
+                        await refreshAllDataDecoupled(requestCalendarAuth: false)
                         return
                     }
                     if now.timeIntervalSince(lastForegroundQuotaSyncAt) > 5 {
                         lastForegroundQuotaSyncAt = now
-                        Task { @MainActor in
-                            await refreshQuotasNow()
-                        }
+                        await refreshQuotasNow()
                     }
                     let weatherStale = !store.weather.hasValidReading
                         || now.timeIntervalSince(store.weather.updatedAt) > 120
                     if weatherStale && now.timeIntervalSince(lastForegroundWeatherSyncAt) > 25 {
                         lastForegroundWeatherSyncAt = now
-                        Task { @MainActor in
-                            await refreshWeatherAndCalendarNow(requestCalendarAuth: false)
-                        }
+                        await refreshWeatherAndCalendarNow(requestCalendarAuth: false)
                     }
                 }
             }

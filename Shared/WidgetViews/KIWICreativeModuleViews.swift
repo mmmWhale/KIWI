@@ -322,6 +322,7 @@ public struct NowPlayingMatrixContentView: View {
     public var theme: KIWIThemeConfiguration
     public var size: KIWICardSize
     public var deckStyleOverride: NowPlayingDeckStyle?
+    public var platformOverride: ThirdPartyMusicPlatform?
     public var liveReelRadiansOverride: Double?
 
     public init(
@@ -329,13 +330,22 @@ public struct NowPlayingMatrixContentView: View {
         theme: KIWIThemeConfiguration,
         size: KIWICardSize = .medium,
         deckStyleOverride: NowPlayingDeckStyle? = nil,
+        platformOverride: ThirdPartyMusicPlatform? = nil,
         liveReelRadiansOverride: Double? = nil
     ) {
         self.nowPlaying = nowPlaying
         self.theme = theme
         self.size = size
         self.deckStyleOverride = deckStyleOverride
+        self.platformOverride = platformOverride
         self.liveReelRadiansOverride = liveReelRadiansOverride
+    }
+
+    private var effectiveNowPlaying: NowPlayingSnapshot {
+        guard let platformOverride else { return nowPlaying }
+        var copy = nowPlaying
+        copy.preferredPlatform = platformOverride
+        return copy
     }
 
     private var effectiveDeckStyle: NowPlayingDeckStyle {
@@ -344,7 +354,7 @@ public struct NowPlayingMatrixContentView: View {
 
     private var spectrumHeights: [Int] {
         let base = nowPlaying.selectedSoundscape.spectrumProfile
-        guard nowPlaying.effectiveIsPlaying else {
+        guard effectiveNowPlaying.effectiveIsPlaying else {
             return Array(repeating: 1, count: 12)
         }
         let shift = abs(nowPlaying.reelPhaseStep) % base.count
@@ -352,14 +362,20 @@ public struct NowPlayingMatrixContentView: View {
     }
 
     public var body: some View {
+        let np = effectiveNowPlaying
         let primaryCol = theme.resolvedDotColor
         let accentCol = theme.resolvedAccentColor
         let glowStrength = theme.resolvedGlowMultiplier
         let primaryTextCol = theme.resolvedWidgetPrimaryText
         let secondaryTextCol = theme.resolvedWidgetSecondaryText
         let mutedTextCol = theme.resolvedWidgetMutedText
-        let isPlaying = nowPlaying.effectiveIsPlaying
-        let reelAngle = liveReelRadiansOverride ?? (Double(nowPlaying.reelPhaseStep) * (.pi / 4.0))
+        let isPlaying = np.effectiveIsPlaying
+        let canSkipTracks = np.effectiveShowsSoundscape || np.hasSystemTrack
+        let deckBadgeSmall = np.effectiveShowsSoundscape ? "TAPE" : (np.hasSystemTrack ? "MUSIC" : "AUDIO")
+        let deckBadgeWide = np.effectiveShowsSoundscape
+            ? "BRAUN FOCUS DECK"
+            : (np.hasSystemTrack ? "APPLE MUSIC · CASSETTE" : "AUTO AUDIO · CASSETTE")
+        let reelAngle = liveReelRadiansOverride ?? (Double(np.reelPhaseStep) * (.pi / 4.0))
 
         switch size {
         case .small:
@@ -375,7 +391,7 @@ public struct NowPlayingMatrixContentView: View {
                     )
 
                     KIWIWidgetTintedText(
-                        nowPlaying.effectiveShowsSoundscape ? "TAPE" : "PLAY",
+                        deckBadgeSmall,
                         size: 11,
                         weight: .bold,
                         design: .monospaced,
@@ -385,9 +401,9 @@ public struct NowPlayingMatrixContentView: View {
 
                     Spacer(minLength: 2)
 
-                    Button(intent: SwitchNowPlayingSourceIntent()) {
+                    switchSourceActionButton {
                         KIWIWidgetActionCapsule(
-                            title: nowPlaying.effectiveShowsSoundscape ? "声景" : "音乐",
+                            title: np.effectiveShowsSoundscape ? "声景" : "音乐",
                             systemImage: nil,
                             fontSize: 9.5,
                             iconSize: 0,
@@ -397,12 +413,11 @@ public struct NowPlayingMatrixContentView: View {
                             foregroundColor: accentCol
                         )
                     }
-                    .buttonStyle(.plain)
                 }
 
                 if effectiveDeckStyle == .dualReelCassette {
                     DotMatrixCassetteDeckView(
-                        progress: nowPlaying.progressFraction,
+                        progress: np.progressFraction,
                         reelPhaseRadians: reelAngle,
                         isPlaying: isPlaying,
                         primaryColor: primaryCol,
@@ -424,7 +439,7 @@ public struct NowPlayingMatrixContentView: View {
                 }
 
                 KIWIWidgetTintedText(
-                    nowPlaying.displayTitle,
+                    np.displayTitle,
                     size: 11.5,
                     weight: .semibold,
                     design: .rounded,
@@ -436,7 +451,7 @@ public struct NowPlayingMatrixContentView: View {
                 Spacer(minLength: 0)
 
                 HStack(spacing: 6) {
-                    Button(intent: NowPlayingTogglePlayIntent()) {
+                    togglePlayActionButton {
                         KIWIWidgetActionCapsule(
                             title: isPlaying ? "暂停" : "播放",
                             systemImage: isPlaying ? "pause.fill" : "play.fill",
@@ -449,21 +464,34 @@ public struct NowPlayingMatrixContentView: View {
                             expandFullWidth: true
                         )
                     }
-                    .buttonStyle(.plain)
 
-                    Button(intent: NowPlayingNextIntent()) {
-                        KIWIWidgetActionCapsule(
-                            title: "",
-                            systemImage: "forward.end.fill",
-                            fontSize: 10,
-                            iconSize: 9.5,
-                            horizontalPadding: 7.5,
-                            verticalPadding: 4.5,
-                            fillColor: accentCol.opacity(0.20),
-                            foregroundColor: accentCol
-                        )
+                    if canSkipTracks {
+                        nextActionButton {
+                            KIWIWidgetActionCapsule(
+                                title: "",
+                                systemImage: "forward.end.fill",
+                                fontSize: 10,
+                                iconSize: 9.5,
+                                horizontalPadding: 7.5,
+                                verticalPadding: 4.5,
+                                fillColor: accentCol.opacity(0.20),
+                                foregroundColor: accentCol
+                            )
+                        }
+                    } else {
+                        switchSourceActionButton {
+                            KIWIWidgetActionCapsule(
+                                title: "",
+                                systemImage: "waveform",
+                                fontSize: 10,
+                                iconSize: 9.5,
+                                horizontalPadding: 7.5,
+                                verticalPadding: 4.5,
+                                fillColor: accentCol.opacity(0.20),
+                                foregroundColor: accentCol
+                            )
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -481,7 +509,7 @@ public struct NowPlayingMatrixContentView: View {
                     )
 
                     KIWIWidgetTintedText(
-                        nowPlaying.effectiveShowsSoundscape ? "BRAUN FOCUS DECK" : "DOT CASSETTE PLAYER",
+                        deckBadgeWide,
                         size: 12,
                         weight: .bold,
                         design: .monospaced,
@@ -493,7 +521,7 @@ public struct NowPlayingMatrixContentView: View {
                     Spacer(minLength: 4)
 
                     KIWIWidgetTintedText(
-                        nowPlaying.formattedTimeBadge,
+                        np.formattedTimeBadge,
                         size: 11.5,
                         weight: .semibold,
                         design: .monospaced,
@@ -502,10 +530,10 @@ public struct NowPlayingMatrixContentView: View {
                         preserveColorInClearMode: theme.hasCustomChromaticDotColor
                     )
 
-                    Button(intent: SwitchNowPlayingSourceIntent()) {
+                    switchSourceActionButton {
                         KIWIWidgetActionCapsule(
-                            title: nowPlaying.effectiveShowsSoundscape ? "声景模式" : "系统音乐",
-                            systemImage: nowPlaying.effectiveShowsSoundscape ? "waveform" : "music.note",
+                            title: np.effectiveShowsSoundscape ? "声景模式" : "自动媒体",
+                            systemImage: np.effectiveShowsSoundscape ? "waveform" : "music.note",
                             fontSize: 10,
                             iconSize: 9,
                             horizontalPadding: 7.5,
@@ -514,7 +542,6 @@ public struct NowPlayingMatrixContentView: View {
                             foregroundColor: accentCol
                         )
                     }
-                    .buttonStyle(.plain)
                 }
 
                 // 50% Centerline-Aligned Main Deck: Left Track Metadata & Tactile Keys | Right Dual-Reel Cassette or 7-Row Spectrum
@@ -523,7 +550,7 @@ public struct NowPlayingMatrixContentView: View {
                     HStack(alignment: .center, spacing: 14) {
                         VStack(alignment: .leading, spacing: 5) {
                             KIWIWidgetTintedText(
-                                nowPlaying.displayTitle,
+                                np.displayTitle,
                                 size: size == .large ? 15 : 13.5,
                                 weight: .bold,
                                 design: .rounded,
@@ -533,7 +560,7 @@ public struct NowPlayingMatrixContentView: View {
                             )
 
                             KIWIWidgetTintedText(
-                                nowPlaying.displaySubtitle,
+                                np.displaySubtitle,
                                 size: 11,
                                 weight: .medium,
                                 design: .monospaced,
@@ -544,49 +571,63 @@ public struct NowPlayingMatrixContentView: View {
 
                             Spacer(minLength: 2)
 
-                            // Mechanical Transport Key Row (`[ |◀ ]  [ ▶ PLAY ]  [ ▶| ]`)
+                            // Mechanical Transport Key Row (Always Real Interactive Play/Pause!)
                             HStack(spacing: 6) {
-                                Button(intent: NowPlayingPreviousIntent()) {
-                                    KIWIWidgetActionCapsule(
-                                        title: "",
-                                        systemImage: "backward.end.fill",
-                                        fontSize: 10,
-                                        iconSize: 9.5,
-                                        horizontalPadding: 8,
-                                        verticalPadding: 5,
-                                        fillColor: accentCol.opacity(0.18),
-                                        foregroundColor: accentCol
-                                    )
+                                if canSkipTracks {
+                                    previousActionButton {
+                                        KIWIWidgetActionCapsule(
+                                            title: "",
+                                            systemImage: "backward.end.fill",
+                                            fontSize: 10,
+                                            iconSize: 9.5,
+                                            horizontalPadding: 8,
+                                            verticalPadding: 5,
+                                            fillColor: accentCol.opacity(0.18),
+                                            foregroundColor: accentCol
+                                        )
+                                    }
                                 }
-                                .buttonStyle(.plain)
 
-                                Button(intent: NowPlayingTogglePlayIntent()) {
+                                togglePlayActionButton {
                                     KIWIWidgetActionCapsule(
                                         title: isPlaying ? "PAUSE" : "PLAY",
                                         systemImage: isPlaying ? "pause.fill" : "play.fill",
                                         fontSize: 10,
                                         iconSize: 9.5,
-                                        horizontalPadding: 10,
+                                        horizontalPadding: 11,
                                         verticalPadding: 5,
                                         fillColor: accentCol,
                                         foregroundColor: Color.black.opacity(0.92)
                                     )
                                 }
-                                .buttonStyle(.plain)
 
-                                Button(intent: NowPlayingNextIntent()) {
-                                    KIWIWidgetActionCapsule(
-                                        title: "",
-                                        systemImage: "forward.end.fill",
-                                        fontSize: 10,
-                                        iconSize: 9.5,
-                                        horizontalPadding: 8,
-                                        verticalPadding: 5,
-                                        fillColor: accentCol.opacity(0.18),
-                                        foregroundColor: accentCol
-                                    )
+                                if canSkipTracks {
+                                    nextActionButton {
+                                        KIWIWidgetActionCapsule(
+                                            title: "",
+                                            systemImage: "forward.end.fill",
+                                            fontSize: 10,
+                                            iconSize: 9.5,
+                                            horizontalPadding: 8,
+                                            verticalPadding: 5,
+                                            fillColor: accentCol.opacity(0.18),
+                                            foregroundColor: accentCol
+                                        )
+                                    }
+                                } else {
+                                    switchSourceActionButton {
+                                        KIWIWidgetActionCapsule(
+                                            title: "声景",
+                                            systemImage: "waveform",
+                                            fontSize: 10,
+                                            iconSize: 9.5,
+                                            horizontalPadding: 8,
+                                            verticalPadding: 5,
+                                            fillColor: accentCol.opacity(0.18),
+                                            foregroundColor: accentCol
+                                        )
+                                    }
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .frame(width: halfW, alignment: .leading)
@@ -594,7 +635,7 @@ public struct NowPlayingMatrixContentView: View {
                         // Right 50% Visual Deck
                         if effectiveDeckStyle == .dualReelCassette {
                             DotMatrixCassetteDeckView(
-                                progress: nowPlaying.progressFraction,
+                                progress: np.progressFraction,
                                 reelPhaseRadians: reelAngle,
                                 isPlaying: isPlaying,
                                 primaryColor: primaryCol,
@@ -620,7 +661,6 @@ public struct NowPlayingMatrixContentView: View {
                 .frame(height: size == .large ? 76 : 64)
 
                 if size == .large {
-                    // Large card bonus: 7-Row Full-Width Equalizer Bar + Preset Quick Strip
                     Rectangle()
                         .fill(Color.white.opacity(0.08))
                         .frame(height: 0.75)
@@ -637,7 +677,7 @@ public struct NowPlayingMatrixContentView: View {
 
                     HStack {
                         KIWIWidgetTintedText(
-                            nowPlaying.selectedSoundscape.tapeCode,
+                            np.effectiveShowsSoundscape ? np.selectedSoundscape.tapeCode : "PLATFORM · \(np.preferredPlatform.displayName)",
                             size: 10.5,
                             weight: .semibold,
                             design: .monospaced,
@@ -646,7 +686,7 @@ public struct NowPlayingMatrixContentView: View {
                         )
                         Spacer()
                         KIWIWidgetTintedText(
-                            nowPlaying.syncSoundscapeWithWorkTimer ? "⏱ 联动工作计时器" : "独立声景磁带",
+                            np.syncSoundscapeWithWorkTimer ? "⏱ 联动工作计时器" : "独立磁带机模式",
                             size: 10.5,
                             weight: .medium,
                             design: .rounded,
@@ -658,9 +698,77 @@ public struct NowPlayingMatrixContentView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func togglePlayActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: NowPlayingTogglePlayIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppTogglePlayPause(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    @ViewBuilder
+    private func nextActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: NowPlayingNextIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppNext(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    @ViewBuilder
+    private func previousActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: NowPlayingPreviousIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppPrevious(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    @ViewBuilder
+    private func switchSourceActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: SwitchNowPlayingSourceIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppSwitchSource(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
 }
 
-// MARK: - 4. KIWIAIPricingMatrixWidget Shared Content View (Official Tiers · Live API $/1M · My Monthly Burn)
+// MARK: - 4. KIWIAIPricingMatrixWidget Shared Content View (Regional Prices · X Quota Reset News · Live API $/1M · My Burn)
 
 public struct AIPricingMatrixContentView: View {
     public var pricing: AIPricingMarketSnapshot
@@ -684,24 +792,28 @@ public struct AIPricingMatrixContentView: View {
         modeOverride ?? pricing.displayMode
     }
 
+    private var activeRegionalItems: [AIRegionalSubscriptionItem] {
+        pricing.filteredRegionalItems()
+    }
+
     private var headlineReadout: String {
         switch effectiveMode {
         case .mySubscriptions:
             return pricing.formattedMonthlyBurnHeadline
         case .officialTiers:
-            // Show Pro ($20) or Max ($200) converted by live FX when CNY preferred & available
-            if pricing.preferCNYDisplay, let fx = pricing.usdToCnyRate, fx > 1.0 {
-                return AIQuotaAccount.formatMonetaryValue(20.0 * fx, symbol: "¥", compactCap: true)
+            if let lowest = activeRegionalItems.first {
+                return pricing.formattedUnifiedPrice(for: lowest)
             }
-            return "$20"
+            return pricing.formatInUnifiedCurrency(pricing.convertedAmount(20.0, from: "USD"))
+        case .quotaNews:
+            let resetCount = pricing.newsItems.filter(\.isResetHighlight).count
+            return "\(max(1, resetCount)) 条"
         case .tokenMarket:
             if let first = pricing.marketQuotes.first {
-                if pricing.preferCNYDisplay, let fx = pricing.usdToCnyRate, fx > 1.0 {
-                    return String(format: "¥%.1f", first.inputPerMillionUSD * fx)
-                }
-                return "$\(AITokenMarketQuote.compactRate(first.inputPerMillionUSD))"
+                let converted = pricing.convertedAmount(first.inputPerMillionUSD, from: "USD")
+                return pricing.formatInUnifiedCurrency(converted)
             }
-            return "$--"
+            return "\(pricing.unifiedCurrency.symbol)--"
         }
     }
 
@@ -711,10 +823,16 @@ public struct AIPricingMatrixContentView: View {
             let count = pricing.subscribedItems.count
             return count > 0 ? "\(count) 项已订 · \(pricing.formattedDailyAmortizedText)" : "点击勾选已订阅 AI 套餐"
         case .officialTiers:
-            if let fx = pricing.usdToCnyRate, fx > 1.0 {
-                return String(format: "PRO 基准 · 实时汇率 %.2f", fx)
+            if let lowest = activeRegionalItems.first {
+                let trend = pricing.trendDisplay(for: lowest)
+                return "\(lowest.region.flag)\(lowest.region.shortName)最低 · \(pricing.selectedRegionalService) \(trend.badge)"
             }
-            return "PRO $20 / MAX $200 官方月费"
+            return "美/土/日/港各区订阅折算"
+        case .quotaNews:
+            if let top = pricing.newsItems.first {
+                return "\(top.authorHandle) · 额度重置直览"
+            }
+            return "Gemini / Codex 额度重置直览"
         case .tokenMarket:
             if let first = pricing.marketQuotes.first {
                 return "\(first.shortName) · 每百万输入"
@@ -728,14 +846,21 @@ public struct AIPricingMatrixContentView: View {
         case .mySubscriptions:
             let subs = pricing.subscribedItems
             guard !subs.isEmpty else { return [1, 1, 1, 1, 1, 1] }
-            let maxUSD = max(20.0, subs.map { $0.priceInUSD(usdToCny: pricing.usdToCnyRate) }.max() ?? 200.0)
+            let maxUSD = max(20.0, subs.map { $0.priceInUSD(usdToCny: pricing.effectiveRate(for: "CNY")) }.max() ?? 200.0)
             return subs.map { item in
-                let ratio = item.priceInUSD(usdToCny: pricing.usdToCnyRate) / maxUSD
+                let ratio = item.priceInUSD(usdToCny: pricing.effectiveRate(for: "CNY")) / maxUSD
                 return max(1, min(7, Int((ratio * 7.0).rounded())))
             }
         case .officialTiers:
-            // Visualizes $20 Pro vs $100 Max 5x vs $200 Max 20x/Pro vs $250 Ultra tiers
-            return [2, 2, 4, 6, 2, 6, 2, 7]
+            let list = activeRegionalItems
+            guard !list.isEmpty else { return [3, 4, 5, 6, 4, 5] }
+            let prices = list.map { pricing.unifiedPrice(for: $0) }
+            let maxP = max(1.0, prices.max() ?? 200.0)
+            return prices.map { p in
+                max(2, min(7, Int(((p / maxP) * 7.0).rounded())))
+            }
+        case .quotaNews:
+            return [6, 3, 7, 4, 5, 7, 3, 6]
         case .tokenMarket:
             guard !pricing.marketQuotes.isEmpty else { return [2, 3, 2, 4, 2, 3] }
             let maxOut = max(1.0, pricing.marketQuotes.map(\.outputPerMillionUSD).max() ?? 15.0)
@@ -747,48 +872,78 @@ public struct AIPricingMatrixContentView: View {
         }
     }
 
-    private var tickerRows: [(code: String, title: String, value: String)] {
+    private struct TickerRow {
+        let code: String
+        let title: String
+        let value: String
+        let deltaBadge: String?
+        let isUp: Bool
+        let isDown: Bool
+    }
+
+    private var tickerRows: [TickerRow] {
         switch effectiveMode {
+        case .officialTiers:
+            let count = (size == .large || size == .extraLarge) ? 5 : 3
+            return activeRegionalItems.prefix(count).map { item in
+                let trend = pricing.trendDisplay(for: item)
+                return TickerRow(
+                    code: item.region.rawValue,
+                    title: "\(item.region.flag) \(item.region.shortName) \(item.formattedLocalPrice)",
+                    value: pricing.formattedUnifiedPrice(for: item),
+                    deltaBadge: trend.badge,
+                    isUp: trend.isUp,
+                    isDown: trend.isDown
+                )
+            }
+
+        case .quotaNews:
+            let count = (size == .large || size == .extraLarge) ? 5 : 3
+            return pricing.newsItems.prefix(count).map { news in
+                TickerRow(
+                    code: news.isResetHighlight ? "重置" : "X",
+                    title: news.title,
+                    value: news.authorHandle,
+                    deltaBadge: nil,
+                    isUp: false,
+                    isDown: news.isResetHighlight
+                )
+            }
+
         case .tokenMarket:
             if pricing.marketQuotes.isEmpty {
                 return [
-                    ("CLD", "Claude Sonnet", "点刷新拉取"),
-                    ("CDX", "OpenAI GPT", "实时 $/1M"),
-                    ("DSK", "DeepSeek API", "官方公开行情")
+                    TickerRow(code: "CLD", title: "Claude Sonnet", value: "点刷新拉取", deltaBadge: nil, isUp: false, isDown: false),
+                    TickerRow(code: "CDX", title: "OpenAI GPT", value: "实时 $/1M", deltaBadge: nil, isUp: false, isDown: false),
+                    TickerRow(code: "DSK", title: "DeepSeek API", value: "官方公开行情", deltaBadge: nil, isUp: false, isDown: false)
                 ]
             }
             return pricing.marketQuotes.prefix(size == .large ? 5 : 3).map { q in
-                if pricing.preferCNYDisplay, let fx = pricing.usdToCnyRate, fx > 1.0 {
-                    let inCNY = AITokenMarketQuote.compactRate(q.inputPerMillionUSD * fx)
-                    let outCNY = AITokenMarketQuote.compactRate(q.outputPerMillionUSD * fx)
-                    return (q.providerCode, q.shortName, "¥\(inCNY)/¥\(outCNY)")
-                }
-                return (q.providerCode, q.shortName, q.formattedPairUSD)
+                let inConv = pricing.formatInUnifiedCurrency(pricing.convertedAmount(q.inputPerMillionUSD, from: "USD"))
+                let outConv = pricing.formatInUnifiedCurrency(pricing.convertedAmount(q.outputPerMillionUSD, from: "USD"))
+                return TickerRow(
+                    code: q.providerCode,
+                    title: q.shortName,
+                    value: "\(inConv)/\(outConv)",
+                    deltaBadge: nil,
+                    isUp: false,
+                    isDown: false
+                )
             }
 
         case .mySubscriptions:
             let subs = pricing.subscribedItems
-            if subs.isEmpty {
-                return pricing.subscriptionTiers.prefix(3).map { t in
-                    (t.platform.shortCode, t.tierName, t.formattedPrice(preferCNY: pricing.preferCNYDisplay, usdToCny: pricing.usdToCnyRate) + "/月")
-                }
-            }
-            return subs.prefix(size == .large ? 5 : 3).map { t in
-                (t.platform.shortCode, t.tierName, t.formattedPrice(preferCNY: pricing.preferCNYDisplay, usdToCny: pricing.usdToCnyRate) + "/月")
-            }
-
-        case .officialTiers:
-            // Pick diverse representative tiers across Claude, Codex, Cursor, Antigravity
-            let picks: [AISubscriptionTierItem] = [
-                pricing.subscriptionTiers.first(where: { $0.tierName.contains("Claude Max 20x") }),
-                pricing.subscriptionTiers.first(where: { $0.tierName.contains("Claude Pro") }),
-                pricing.subscriptionTiers.first(where: { $0.tierName.contains("ChatGPT Pro") }),
-                pricing.subscriptionTiers.first(where: { $0.tierName.contains("Cursor Pro") }),
-                pricing.subscriptionTiers.first(where: { $0.tierName.contains("Google AI Pro") })
-            ].compactMap { $0 }
-            let source = picks.isEmpty ? pricing.subscriptionTiers : picks
+            let source = subs.isEmpty ? pricing.subscriptionTiers : subs
             return source.prefix(size == .large ? 5 : 3).map { t in
-                (t.platform.shortCode, t.tierName, t.formattedPrice(preferCNY: pricing.preferCNYDisplay, usdToCny: pricing.usdToCnyRate) + "/m")
+                let converted = pricing.convertedAmount(t.monthlyPrice, from: t.currency)
+                return TickerRow(
+                    code: t.platform.shortCode,
+                    title: t.tierName,
+                    value: pricing.formatInUnifiedCurrency(converted) + "/月",
+                    deltaBadge: nil,
+                    isUp: false,
+                    isDown: false
+                )
             }
         }
     }
@@ -800,9 +955,11 @@ public struct AIPricingMatrixContentView: View {
         let primaryTextCol = theme.resolvedWidgetPrimaryText
         let secondaryTextCol = theme.resolvedWidgetSecondaryText
         let mutedTextCol = theme.resolvedWidgetMutedText
+        let upColor = Color(red: 1.0, green: 0.42, blue: 0.38)
+        let downColor = Color(red: 0.24, green: 0.88, blue: 0.62)
 
         VStack(alignment: .leading, spacing: size == .small ? 7 : (size == .large ? 11 : 8)) {
-            // Header Row: Indicator + Mode Title + Currency ($/¥) & Refresh Intents
+            // Header Row: Indicator + Mode Title + Unified Currency & Refresh Intents
             HStack(alignment: .center, spacing: 5) {
                 KIWIWidgetStatusIndicator(
                     isCapsule: theme.style == .materialYou,
@@ -830,7 +987,7 @@ public struct AIPricingMatrixContentView: View {
 
                 Button(intent: ToggleAIPricingCurrencyIntent()) {
                     KIWIWidgetActionCapsule(
-                        title: pricing.preferCNYDisplay ? "CNY ¥" : "USD $",
+                        title: pricing.unifiedCurrency.shortBadge,
                         systemImage: nil,
                         fontSize: 9.5,
                         iconSize: 0,
@@ -870,7 +1027,7 @@ public struct AIPricingMatrixContentView: View {
                     glowColor: theme.resolvedDotGlowColor,
                     glowIntensity: glowStrength,
                     inactiveOpacity: theme.style == .dotMatrixPure ? 0.12 : 0.08,
-                    enabled: theme.useDotMatrixDigits
+                    enabled: theme.useDotMatrixDigits && effectiveMode != .quotaNews
                 )
                 .fixedSize()
 
@@ -895,7 +1052,6 @@ public struct AIPricingMatrixContentView: View {
                     preserveColorInClearMode: theme.hasCustomChromaticDotColor
                 )
             } else {
-                // Medium & Large: 50% Centerline-Locked Left Dot-Matrix Readout | Right 7-Row Market Bars or Ticker
                 GeometryReader { geo in
                     let halfW = max(90, (geo.size.width - 14) * 0.5)
                     HStack(alignment: .center, spacing: 14) {
@@ -908,7 +1064,7 @@ public struct AIPricingMatrixContentView: View {
                                 glowColor: theme.resolvedDotGlowColor,
                                 glowIntensity: glowStrength,
                                 inactiveOpacity: theme.style == .dotMatrixPure ? 0.12 : 0.08,
-                                enabled: theme.useDotMatrixDigits
+                                enabled: theme.useDotMatrixDigits && effectiveMode != .quotaNews
                             )
                             .lineLimit(1)
                             .minimumScaleFactor(0.65)
@@ -925,14 +1081,13 @@ public struct AIPricingMatrixContentView: View {
                         }
                         .frame(width: halfW, alignment: .leading)
 
-                        // Right Half: Crisp 3-row live market ticker in Medium, or 7-row matrix in Large (with full table below!)
                         if size == .medium {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(Array(tickerRows.prefix(3).enumerated()), id: \.offset) { _, row in
                                     HStack(spacing: 4) {
                                         KIWIWidgetTintedText(
                                             row.title,
-                                            size: 10.5,
+                                            size: 10,
                                             weight: .semibold,
                                             design: .rounded,
                                             color: primaryTextCol.opacity(0.90),
@@ -942,7 +1097,7 @@ public struct AIPricingMatrixContentView: View {
                                         Spacer(minLength: 2)
                                         KIWIWidgetTintedText(
                                             row.value,
-                                            size: 10.5,
+                                            size: 10,
                                             weight: .bold,
                                             design: .monospaced,
                                             color: accentCol,
@@ -950,6 +1105,17 @@ public struct AIPricingMatrixContentView: View {
                                             minimumScaleFactor: 0.72,
                                             preserveColorInClearMode: theme.hasCustomChromaticDotColor
                                         )
+                                        if let delta = row.deltaBadge {
+                                            KIWIWidgetTintedText(
+                                                delta,
+                                                size: 8.8,
+                                                weight: .bold,
+                                                design: .monospaced,
+                                                color: row.isUp ? upColor : (row.isDown ? downColor : mutedTextCol),
+                                                monospacedDigits: true,
+                                                preserveColorInClearMode: true
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -978,20 +1144,20 @@ public struct AIPricingMatrixContentView: View {
 
                     VStack(spacing: 7) {
                         ForEach(Array(tickerRows.enumerated()), id: \.offset) { _, row in
-                            HStack(spacing: 7) {
+                            HStack(spacing: 6) {
                                 KIWIWidgetTintedText(
                                     row.code,
-                                    size: 10,
+                                    size: 9.5,
                                     weight: .bold,
                                     design: .monospaced,
-                                    color: mutedTextCol,
-                                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                                    color: row.isDown ? downColor : mutedTextCol,
+                                    preserveColorInClearMode: true
                                 )
-                                .frame(width: 28, alignment: .leading)
+                                .frame(width: 26, alignment: .leading)
 
                                 KIWIWidgetTintedText(
                                     row.title,
-                                    size: 12,
+                                    size: 11.5,
                                     weight: .semibold,
                                     design: .rounded,
                                     color: primaryTextCol,
@@ -1003,13 +1169,25 @@ public struct AIPricingMatrixContentView: View {
 
                                 KIWIWidgetTintedText(
                                     row.value,
-                                    size: 12,
+                                    size: 11.5,
                                     weight: .bold,
                                     design: .monospaced,
                                     color: accentCol,
                                     monospacedDigits: true,
                                     preserveColorInClearMode: theme.hasCustomChromaticDotColor
                                 )
+
+                                if let delta = row.deltaBadge {
+                                    KIWIWidgetTintedText(
+                                        delta,
+                                        size: 9.5,
+                                        weight: .bold,
+                                        design: .monospaced,
+                                        color: row.isUp ? upColor : (row.isDown ? downColor : mutedTextCol),
+                                        monospacedDigits: true,
+                                        preserveColorInClearMode: true
+                                    )
+                                }
                             }
                         }
                     }
@@ -1018,7 +1196,9 @@ public struct AIPricingMatrixContentView: View {
 
                     HStack {
                         KIWIWidgetTintedText(
-                            effectiveMode == .tokenMarket ? "单位：输入/输出 每百万 Token" : "点击左上角标题切换 3 种行情视图",
+                            effectiveMode == .officialTiers
+                                ? "已折算为 \(pricing.unifiedCurrency.displayName) · 含30日涨跌"
+                                : (effectiveMode == .quotaNews ? "来源：X 官方与实时额度追踪" : "点击左上角标题切换 4 种行情视图"),
                             size: 10,
                             weight: .medium,
                             design: .rounded,
@@ -1026,20 +1206,86 @@ public struct AIPricingMatrixContentView: View {
                             preserveColorInClearMode: theme.hasCustomChromaticDotColor
                         )
                         Spacer()
-                        if let fx = pricing.usdToCnyRate, fx > 1.0 {
-                            KIWIWidgetTintedText(
-                                String(format: "USD/CNY %.2f", fx),
-                                size: 10,
-                                weight: .semibold,
-                                design: .monospaced,
-                                color: secondaryTextCol,
-                                monospacedDigits: true,
-                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                            )
-                        }
+                        KIWIWidgetTintedText(
+                            String(format: "USD/CNY %.2f", pricing.effectiveRate(for: "CNY")),
+                            size: 10,
+                            weight: .semibold,
+                            design: .monospaced,
+                            color: secondaryTextCol,
+                            monospacedDigits: true,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func togglePlayActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: NowPlayingTogglePlayIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppTogglePlayPause(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    @ViewBuilder
+    private func nextActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: NowPlayingNextIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppNext(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    @ViewBuilder
+    private func previousActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: NowPlayingPreviousIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppPrevious(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    @ViewBuilder
+    private func switchSourceActionButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        #if KIWI_WIDGET_EXTENSION
+        Button(intent: SwitchNowPlayingSourceIntent()) {
+            label()
+        }
+        .buttonStyle(.plain)
+        #else
+        Button {
+            NowPlayingAndSoundService.shared.performInAppSwitchSource(store: KIWIStore.shared)
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        #endif
     }
 }
