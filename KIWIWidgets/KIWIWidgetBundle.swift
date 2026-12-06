@@ -169,14 +169,29 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
         if scope != .telemetry {
             let piggybackAge = now.timeIntervalSince(snap.telemetry.sampledAt)
             if piggybackAge < 0 || piggybackAge > 25.0 {
-                let activeTelemetryKinds = await KIWIInstalledWidgetsCache.activeKinds(
-                    among: KIWIInstalledWidgetsCache.telemetryKinds
-                )
-                if !activeTelemetryKinds.isEmpty {
-                    let freshTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
-                    snap = KIWIStore.mergeAndPersistRuntimeData(telemetry: freshTelemetry)
-                    for kind in activeTelemetryKinds {
-                        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                if scope == .localOnly {
+                    // Never block instant local folder/countdown/banner timeline rendering on 120ms+ Mach sampling!
+                    Task.detached(priority: .utility) {
+                        let activeTelemetryKinds = await KIWIInstalledWidgetsCache.activeKinds(
+                            among: KIWIInstalledWidgetsCache.telemetryKinds
+                        )
+                        guard !activeTelemetryKinds.isEmpty else { return }
+                        let freshTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
+                        _ = KIWIStore.mergeAndPersistRuntimeData(telemetry: freshTelemetry)
+                        for kind in activeTelemetryKinds {
+                            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                        }
+                    }
+                } else {
+                    let activeTelemetryKinds = await KIWIInstalledWidgetsCache.activeKinds(
+                        among: KIWIInstalledWidgetsCache.telemetryKinds
+                    )
+                    if !activeTelemetryKinds.isEmpty {
+                        let freshTelemetry = await SystemTelemetryService.shared.sampleLiveAsync()
+                        snap = KIWIStore.mergeAndPersistRuntimeData(telemetry: freshTelemetry)
+                        for kind in activeTelemetryKinds {
+                            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+                        }
                     }
                 }
             }

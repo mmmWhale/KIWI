@@ -267,8 +267,16 @@ public final class KIWIStore: ObservableObject {
         Self.ioQueue.asyncAfter(deadline: .now() + 2.5) {
             KeychainVault.migrateAllLegacySecrets(knownAccountKeys: knownKeys)
             #if !KIWI_WIDGET_EXTENSION
-            if let fileURL = Self.sharedSnapshotFileURL, !FileManager.default.fileExists(atPath: fileURL.path) {
-                Self.persistSnapshot(initial)
+            if let fileURL = Self.sharedSnapshotFileURL {
+                if !FileManager.default.fileExists(atPath: fileURL.path) {
+                    Self.persistSnapshot(initial)
+                }
+                // Once the App Group atomic JSON snapshot exists on disk, purge redundant multi-hundred-KB
+                // Base64 icon blobs from process-local `UserDefaults.standard` to keep `cfprefsd` tiny on cold launch!
+                if FileManager.default.fileExists(atPath: fileURL.path),
+                   UserDefaults.standard.object(forKey: Self.snapshotKey) != nil {
+                    UserDefaults.standard.removeObject(forKey: Self.snapshotKey)
+                }
             }
             #endif
         }
@@ -657,9 +665,11 @@ public final class KIWIStore: ObservableObject {
         coordinatedURL: URL?
     ) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        if let coordinatedURL {
-            try? data.write(to: coordinatedURL, options: .atomic)
+        if let coordinatedURL,
+           (try? data.write(to: coordinatedURL, options: .atomic)) != nil {
+            return
         }
+        // Fallback only when App Group container is unavailable (e.g. unsigned simulator preview).
         UserDefaults.standard.set(data, forKey: snapshotKey)
     }
 

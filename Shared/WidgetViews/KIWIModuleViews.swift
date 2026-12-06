@@ -3438,11 +3438,29 @@ private struct DotMatrixFolderSymbolGlyph: View {
     var showDimBackdrop: Bool = false
 
     private static let gridSize = 11
+    private static let handCraftedCacheLock = NSLock()
+    nonisolated(unsafe) private static var handCraftedWeightsCache: [String: [Float]] = [:]
+
+    private static func cachedHandCraftedWeights(name: String, symbolName: String) -> [Float] {
+        let key = "\(name.lowercased())|\(symbolName.lowercased())"
+        handCraftedCacheLock.lock()
+        if let cached = handCraftedWeightsCache[key] {
+            handCraftedCacheLock.unlock()
+            return cached
+        }
+        handCraftedCacheLock.unlock()
+
+        let computed = weightsFromPattern(handCrafted11x11(name: name, symbolName: symbolName))
+        handCraftedCacheLock.lock()
+        handCraftedWeightsCache[key] = computed
+        handCraftedCacheLock.unlock()
+        return computed
+    }
 
     /// Resolves `11×11` LED activation weights (`0.0...1.0`):
     /// 1. If the app has a real App Store / custom photo icon (`customIconData`), automatically draws an 11×11
     ///    dot-matrix silhouette directly from the original app icon!
-    /// 2. Otherwise matches our expanded 45+ hand-crafted 11×11 pixel-art app glyph library!
+    /// 2. Otherwise matches our expanded 45+ hand-crafted 11×11 pixel-art app glyph library (O(1) cached)!
     private var resolvedWeights: [Float] {
         #if canImport(UIKit)
         if let data = app.customIconData, let uiImg = KIWIFolderIconImageCache.image(for: app.id, data: data) {
@@ -3454,7 +3472,7 @@ private struct DotMatrixFolderSymbolGlyph: View {
             )
         }
         #endif
-        return Self.weightsFromPattern(Self.handCrafted11x11(name: app.name, symbolName: app.symbolName))
+        return Self.cachedHandCraftedWeights(name: app.name, symbolName: app.symbolName)
     }
 
     private static func weightsFromPattern(_ rows: [String]) -> [Float] {

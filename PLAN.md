@@ -113,7 +113,7 @@
       2. 杀后台冷启动点击桌面文件夹 Scheme 应用：不初始化 `KIWIStore` / `MainTabView` 即瞬间拉起目标应用。
   - **建议提交**：`perf(startup): zero-delay host cold start via read-only launch option check and lazy unvisited tab hosts`
 
-- [ ] **Task 6：大文件夹组件 `11×11` 点阵图标静态缓存、Timeline 去阻塞与持久化写盘瘦身**
+- [x] **Task 6：大文件夹组件 `11×11` 点阵图标静态缓存、Timeline 去阻塞与持久化写盘瘦身**
   - **根因**：
     1. `DotMatrixFolderSymbolGlyph` 每次视图求值都对每个图标重复解析 11 行字符串并居中计算 121 个 Float（4×4 文件夹单次渲染重复计算 16 次）；
     2. `KIWITimelineProvider` 在刷新大文件夹（`scope == .localOnly`）时，若遥测超过 25s 会先同步 `await sampleLiveAsync()`（阻塞约 120ms+）再返回文件夹 Timeline；
