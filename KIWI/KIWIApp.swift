@@ -25,8 +25,8 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
     private(set) var relayStartedAt: Date = .distantPast
     private var lastHandledKey: String = ""
     private var lastHandledAt: Date = .distantPast
+    private var didConfirmTargetOpen: Bool = false
     private var safetyRecoveryWorkItem: DispatchWorkItem? = nil
-    private var postOpenMountWorkItem: DispatchWorkItem? = nil
     private var pendingInactiveRetry: (candidates: [URL], fallbackTab: String?, createdAt: Date)? = nil
 
     func isLaunchRelayURL(_ url: URL) -> Bool {
@@ -47,6 +47,7 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
             safetyRecoveryWorkItem?.cancel()
             safetyRecoveryWorkItem = nil
             pendingInactiveRetry = nil
+            didConfirmTargetOpen = false
         }
         guard isRelaying != active else { return }
         var tx = Transaction(animation: nil)
@@ -56,10 +57,19 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         }
     }
 
-    private func armSafetyRecovery(after delay: TimeInterval = 0.48) {
+    private func armSafetyRecovery(after delay: TimeInterval = 0.95) {
         safetyRecoveryWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, self.isRelaying else { return }
+            #if canImport(UIKit)
+            // If iOS is currently presenting a first-time "Open in <App>?" system confirmation alert
+            // (`applicationState == .inactive`), keep camouflage steady until the user taps Open or Cancel!
+            if UIApplication.shared.applicationState == .inactive,
+               Date().timeIntervalSince(self.relayStartedAt) < 12.0 {
+                self.armSafetyRecovery(after: 0.45)
+                return
+            }
+            #endif
             self.setRelayingImmediate(false)
             self.mountMainUIImmediate()
         }
@@ -79,6 +89,7 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
         lastHandledKey = key
         lastHandledAt = now
         relayStartedAt = now
+        didConfirmTargetOpen = false
         pendingInactiveRetry = nil
 
         let candidates = resolveTargetCandidates(from: url)
@@ -90,13 +101,11 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
             return true
         }
 
-        // LINE 1: Dispatch `UIApplication.shared.open` SYNCHRONOUSLY FIRST before mutating any
-        // @Published state or touching any UIWindow property (0ms main-thread overhead before IPC!).
-        openFirstAvailable(candidates, index: 0, fallbackTab: fallbackTab)
-
-        // LINE 2: Mask host UI with the lightweight adaptive placeholder while SpringBoard switches apps.
+        // LINE 1: Mask host UI synchronously with zero animation so warm snapshots never flash,
+        // and immediately dispatch `UIApplication.shared.open` on the very same turn!
         setRelayingImmediate(true)
-        armSafetyRecovery(after: 0.50)
+        openFirstAvailable(candidates, index: 0, fallbackTab: fallbackTab)
+        armSafetyRecovery(after: 1.05)
         return true
     }
 
@@ -151,34 +160,34 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
         if phase == .background {
-            // Target app is now in front of KIWI: synchronously clear `isRelaying` AND mount `MainTabView`
-            // so KIWI's App Switcher card displays real UI (never a black screen) and reopening KIWI works 100%!
-            postOpenMountWorkItem?.cancel()
-            postOpenMountWorkItem = nil
+            // Target app now 100% covers KIWI: unmask and warm-mount `MainTabView` ONLY off-screen
+            // so SpringBoard never flashes KIWI mid-transition AND KIWI's App Switcher snapshot is real UI!
             setRelayingImmediate(false)
             mountMainUIImmediate()
         } else if phase == .active {
             if let retry = pendingInactiveRetry {
                 pendingInactiveRetry = nil
-                if Date().timeIntervalSince(retry.createdAt) < 0.80 {
+                if Date().timeIntervalSince(retry.createdAt) < 0.90 {
                     openFirstAvailable(
                         retry.candidates,
                         index: 0,
                         fallbackTab: retry.fallbackTab,
                         allowInactiveRetry: false
                     )
-                    armSafetyRecovery(after: 0.42)
+                    armSafetyRecovery(after: 0.90)
                     return
                 }
             }
 
             if isRelaying {
                 let elapsed = Date().timeIntervalSince(relayStartedAt)
-                if elapsed >= 0.32 {
+                // Only unmask in `.active` if sufficient time passed that the user either cancelled a prompt
+                // or manually switched back to KIWI; NEVER unmask during the initial 0..0.75s outgoing transition!
+                if elapsed >= 0.78 {
                     setRelayingImmediate(false)
                     mountMainUIImmediate()
                 } else {
-                    armSafetyRecovery(after: max(0.14, 0.42 - elapsed))
+                    armSafetyRecovery(after: max(0.35, 0.90 - elapsed))
                 }
             } else {
                 mountMainUIImmediate()
@@ -280,19 +289,11 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if isRelaySession {
-                        // Once handoff succeeded, warm-mount MainTabView after 240ms so KIWI never sits
-                        // as an empty black screen in App Switcher and is ready instantaneously next time!
-                        self.postOpenMountWorkItem?.cancel()
-                        let work = DispatchWorkItem { [weak self] in
-                            guard let self else { return }
-                            self.mountMainUIImmediate()
-                            if UIApplication.shared.applicationState != .active
-                                || Date().timeIntervalSince(self.relayStartedAt) >= 0.32 {
-                                self.setRelayingImmediate(false)
-                            }
-                        }
-                        self.postOpenMountWorkItem = work
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
+                        // Hold camouflage completely still until `scenePhase == .background` (~380-450ms)
+                        // so `MainTabView` NEVER pops in mid-transition! Safety fallback remains armed
+                        // in case an in-place system URL never backgrounds the host scene.
+                        self.didConfirmTargetOpen = true
+                        self.armSafetyRecovery(after: 0.95)
                     }
                     completion?(true)
                 }

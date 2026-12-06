@@ -75,7 +75,7 @@
 ---
 
 ### 阶段三：消除热启动二次闪屏与转场中途露底（宿主中转状态机收敛）
-- [ ] **Task 4：重构 `KIWILaunchRelayCoordinator` 转场时序，根治热启动“二次闪屏”与 `240ms` 提前露底**
+- [x] **Task 4：重构 `KIWILaunchRelayCoordinator` 转场时序，根治热启动“二次闪屏”与 `240ms` 提前露底**
   - **根因**：
     1. 当前 `openFirstAvailable` 在 `UIApplication.shared.open` 回调 `success == true` 后仅延迟 **`240ms` / `320ms`** 就在主线程执行 `mountMainUIImmediate()` 与 `setRelayingImmediate(false)`。但 iOS SpringBoard 跨应用缩放过渡动画约需 **`380–450ms`**，导致转场动画后半段 `MainTabView` 突然恢复 `opacity = 1` 闪出一帧主界面，且冷中转时在 `240ms` 处触发 `KIWIStore.shared` 初始化抢占主线程帧率；
     2. 热启动中转时，前后台切换与安全兜底计时器（`0.48s`）边界处理不够严密，若系统弹窗确认（如首次“是否中转打开某某应用”）停留超过 `0.5s`，遮罩会提前消失露出主界面再跳走。
