@@ -2856,7 +2856,7 @@ public struct LargeFolderContentView: View {
         }
     }
 
-    // MARK: - Unified Folder App Launch Trigger (iOS 18.1+ OpenURLIntent Priority + Fast Relay Fallback)
+    // MARK: - Unified Folder App Launch Trigger (Zero-Process System OpenURLIntent + Fast Relay Fallback)
 
     @ViewBuilder
     private func folderAppLaunchTrigger<Label: View>(
@@ -2864,10 +2864,11 @@ public struct LargeFolderContentView: View {
         @ViewBuilder label: () -> Label
     ) -> some View {
         #if KIWI_WIDGET_EXTENSION
-        if #available(iOS 18.1, *),
-           folder.styleSettings.preferUniversalLinks,
+        if folder.styleSettings.preferUniversalLinks,
            let universalURL = app.resolvedUniversalLinkURL {
-            Button(intent: KIWILaunchUniversalLinkIntent(urlString: universalURL.absoluteString)) {
+            // SystemIntent archived directly into WidgetKit snapshot: SpringBoard opens the target app
+            // with ZERO host-app wakeup AND ZERO widget-extension XPC wakeup!
+            Button(intent: OpenURLIntent(universalURL)) {
                 label()
             }
             .buttonStyle(.plain)

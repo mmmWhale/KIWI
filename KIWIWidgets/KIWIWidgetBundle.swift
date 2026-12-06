@@ -1443,12 +1443,15 @@ struct KIWILargeFolderWidget: Widget {
             intent: KIWIFolderWidgetIntent.self,
             provider: KIWITimelineProvider<KIWIFolderWidgetIntent>()
         ) { entry in
-            let widgetTapURL: URL = {
+            let widgetTapURL: URL? = {
                 let folder = entry.resolvedFolder
                 if folder.gridLayout == .grid1x1, let first = folder.apps.first {
+                    if folder.styleSettings.preferUniversalLinks, first.resolvedUniversalLinkURL != nil {
+                        return nil
+                    }
                     return first.widgetRelayLaunchURL
                 }
-                return URL(string: "kiwi://open?tab=folders")!
+                return URL(string: "kiwi://open?tab=folders")
             }()
             KIWILargeFolderWidgetEntryView(entry: entry)
                 .widgetURL(widgetTapURL)

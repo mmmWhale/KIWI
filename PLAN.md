@@ -40,7 +40,7 @@
 ---
 
 ### 阶段二：被启动应用免唤醒直达与小尺寸文件夹全图标可点（Widget 侧提速）
-- [ ] **Task 2：Universal Links 升级为系统原生 `OpenURLIntent` 零扩展唤醒直跳 + 修复 `1×1` 绕过问题**
+- [x] **Task 2：Universal Links 升级为系统原生 `OpenURLIntent` 零扩展唤醒直跳 + 修复 `1×1` 绕过问题**
   - **根因**：
     1. `Shared/WidgetViews/KIWIModuleViews.swift` 当前通过自定义 `KIWILaunchUniversalLinkIntent` 包裹跳转，点击时系统需先 XPC 唤醒 `KIWIWidgets` 扩展进程执行 `perform()` 再返回 `OpenURLIntent`，冷启动扩展白白增加 40–90ms 延迟；而 iOS 18.0+ SDK 中 `OpenURLIntent` 本身即为 `SystemIntent : AppIntent`，可直接传给 `Button(intent: OpenURLIntent(universalURL))` 由 SpringBoard 零进程唤醒直拉目标 App！
     2. `KIWIWidgets/KIWIWidgetBundle.swift` 中 `1×1` 模式整卡 `.widgetURL` 硬编码了 `first.widgetRelayLaunchURL`，边缘点击会绕过 Universal Link 强行唤醒 KIWI。
