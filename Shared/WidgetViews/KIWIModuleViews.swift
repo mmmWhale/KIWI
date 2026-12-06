@@ -2872,6 +2872,13 @@ public struct LargeFolderContentView: View {
                 label()
             }
             .buttonStyle(.plain)
+        } else if size == .small {
+            // WidgetKit ignores multi-target `Link` on `.systemSmall`; `Button(intent:)` gives every
+            // 1×2 / 2×2 Small Folder icon an independent hit target with immediate foreground relay!
+            Button(intent: KIWILaunchAppRelayIntent(relayURLString: app.widgetRelayLaunchURL.absoluteString)) {
+                label()
+            }
+            .buttonStyle(.plain)
         } else {
             Link(destination: app.widgetRelayLaunchURL) {
                 label()

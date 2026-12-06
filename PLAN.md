@@ -56,7 +56,7 @@
     - **真机确认**：点击文件夹中的飞书、钉钉、知乎、Apple Music、地图、App Store、ChatGPT、YouTube、Telegram 等支持 UL 的应用，冷/热状态均直接打开目标 App，后台多任务卡片中甚至不会唤醒产生 KIWI 进程。
   - **建议提交**：`perf(widgets): use direct system OpenURLIntent for zero-extension-wakeup universal link launches`
 
-- [ ] **Task 3：修复 `.systemSmall`（小号 `2×2` / `1×2`）文件夹组件 Scheme 图标点击失效并优化 Intent 直通中转**
+- [x] **Task 3：修复 `.systemSmall`（小号 `2×2` / `1×2`）文件夹组件 Scheme 图标点击失效并优化 Intent 直通中转**
   - **根因**：
     - Apple WidgetKit 限制 `.systemSmall` 小组件**不支持多个 `Link(destination:)` 分区热区**（所有 `Link` 点击均被 SpringBoard 忽略并回退到整卡 `.widgetURL`，导致小号 `2×2` / `1×2` 文件夹点击微信/支付宝/相机时错误打开了 KIWI 的「文件夹编辑页」而非目标 App）；唯独 `Button(intent:)` 在 `.systemSmall` 上支持独立多热区点击！
     - 同时在 iOS 26 / 27 SDK 中 `openAppWhenRun` 已标记弃用，推荐配合 `supportedModes: IntentModes = [.foreground(.immediate)]`。

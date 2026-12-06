@@ -426,6 +426,42 @@ public struct RefreshTodoWidgetIntent: AppIntent {
     }
 }
 
+// MARK: - Immediate Foreground Host Relay Intent (Enables Independent Per-Icon Launch on `.systemSmall` Folders!)
+
+public struct KIWILaunchAppRelayIntent: AppIntent {
+    public static let title: LocalizedStringResource = "极速打开文件夹应用"
+    public static let description = IntentDescription("从桌面小号文件夹独立点击并极速拉起目标 URL Scheme 或快捷指令应用")
+    public static let openAppWhenRun: Bool = true
+    @available(iOS 26.0, *)
+    public static var supportedModes: IntentModes { [.foreground(.immediate)] }
+    public static let isDiscoverable: Bool = false
+
+    @Parameter(title: "中转跳转地址")
+    public var relayURLString: String
+
+    public init() {
+        self.relayURLString = ""
+    }
+
+    public init(relayURLString: String) {
+        self.relayURLString = relayURLString
+    }
+
+    public func perform() async throws -> some IntentResult {
+        #if !KIWI_WIDGET_EXTENSION
+        let trimmed = relayURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        await MainActor.run {
+            guard let url = URL(string: trimmed) else { return }
+            if !KIWILaunchRelayCoordinator.shared.interceptIfNeeded(url) {
+                KIWILaunchRelayCoordinator.shared.mountMainUIImmediate()
+                KIWIStore.shared.handleIncomingURL(url)
+            }
+        }
+        #endif
+        return .result()
+    }
+}
+
 // MARK: - Legacy Serialized Universal Link Intent Compatibility Shim (New Widgets Use Direct System OpenURLIntent)
 
 #if KIWI_WIDGET_EXTENSION
