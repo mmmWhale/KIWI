@@ -349,8 +349,55 @@ private struct KIWIRelayCamouflagePlaceholderView: View {
     }
 }
 
+#if canImport(UIKit)
+/// Standard read-only `UIApplicationDelegate` that inspects incoming cold-launch `UIScene.ConnectionOptions`
+/// BEFORE SwiftUI evaluates Frame 1 — NEVER replaces `UISceneDelegate` (100% safe for iOS 27 Liquid Glass Vertical Rail).
+/// - Cold widget URL relay (`kiwi://launch?...`): dispatches `UIApplication.shared.open` at 0ms before view graph setup!
+/// - Normal direct KIWI launch: sets `hasMountedMainUI = true` synchronously so Frame 1 renders `MainTabView` with zero delay!
+final class KIWIHostLaunchAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let coordinator = KIWILaunchRelayCoordinator.shared
+        var handledRelayURL = false
+
+        for context in options.urlContexts {
+            if coordinator.interceptIfNeeded(context.url) {
+                handledRelayURL = true
+                break
+            }
+        }
+
+        if !handledRelayURL && !coordinator.isRelaying {
+            let hasDebugSimRelay: Bool = {
+                #if DEBUG
+                return ProcessInfo.processInfo.arguments.contains("-kiwiSimulateRelay")
+                #else
+                return false
+                #endif
+            }()
+            let originatedFromWidgetExtension = (options.sourceApplication?.hasSuffix(".widgets") == true)
+            let hasPendingActivity = !options.userActivities.isEmpty || options.handoffUserActivityType != nil
+
+            if !options.urlContexts.isEmpty || (!originatedFromWidgetExtension && !hasPendingActivity && !hasDebugSimRelay) {
+                coordinator.mountMainUIImmediate()
+            }
+        }
+
+        // Return standard default scene configuration untouched (NEVER set custom `delegateClass`!).
+        return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+    }
+}
+#endif
+
 @main
 struct KIWIApp: App {
+    #if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(KIWIHostLaunchAppDelegate.self) private var appDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup {
             KIWIRootSceneView()
@@ -414,10 +461,10 @@ private struct KIWIRootSceneView: View {
         }
         .task {
             guard !relayCoordinator.hasMountedMainUI else { return }
-            // Yield 12ms (~1 ProMotion frame) so cold-launch `.onOpenURL(kiwi://launch?...)`
-            // fires `UIApplication.shared.open` before KIWIStore / MainTabView ever initialize!
+            // Only reached when launched via a widget AppIntent (`KIWILaunchAppRelayIntent`) or debug relay flag:
+            // yield briefly (~8ms) so `perform()` can claim relay mode before falling back to mounting MainTabView.
             await Task.yield()
-            try? await Task.sleep(nanoseconds: 12_000_000)
+            try? await Task.sleep(nanoseconds: 8_000_000)
             guard !Task.isCancelled else { return }
             if !relayCoordinator.isRelaying {
                 relayCoordinator.mountMainUIImmediate()
@@ -542,9 +589,6 @@ private struct KIWIMainRootContainerView: View {
             // Yield until the first Liquid Glass frame settles cleanly so launch never stalls!
             try? await Task.sleep(nanoseconds: 650_000_000)
             guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
-            #if canImport(WidgetKit)
-            WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")
-            #endif
             await refreshAllDataDecoupled(requestCalendarAuth: false)
         }
         .onChange(of: relayCoordinator.isRelaying) { _, stillRelaying in

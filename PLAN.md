@@ -92,7 +92,7 @@
 ---
 
 ### 阶段四：KIWI 本体冷/热启动提速与文件夹渲染/IO 减负
-- [ ] **Task 5：消除 KIWI 本体冷启动首帧空等、惰性化未访问 Tab 容器并移除无条件组件重载**
+- [x] **Task 5：消除 KIWI 本体冷启动首帧空等、惰性化未访问 Tab 容器并移除无条件组件重载**
   - **根因**：
     1. `KIWIRootSceneView` 当前为了等待可能的 `.onOpenURL` 无条件执行 `Task.yield()` + `12ms` 睡眠，导致用户正常冷启动点击 KIWI 本体时，首帧先渲染空背景，第二帧才开始挂载 `KIWIStore` 与 `MainTabView`（两段式跳变 + 启动变慢）；
     2. `MainTabView.swift` 在首帧同时实例化全部 5 个 `Tab` 的 `KIWINavigationTabHost`（5 套 `NavigationStack` + 5 套 `GeometryReader` + 5 套多层渐变 `SimulatedHomeWallpaper`），而用户首帧仅看第 1 个 Tab（主页）；

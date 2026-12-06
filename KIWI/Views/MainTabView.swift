@@ -154,6 +154,7 @@ struct MainTabView: View {
         TabView(selection: $selectedTab) {
             Tab("主页", image: "DuoTabIcon", value: KIWITab.gallery) {
                 KIWINavigationTabHost(
+                    isMounted: true,
                     wallpaperIndex: wpIndex,
                     useDeviceWallpaper: useDeviceWP,
                     wallpaperRevision: wpRevision,
@@ -168,62 +169,50 @@ struct MainTabView: View {
             }
             Tab("文件夹", image: "FolderTabIcon", value: KIWITab.folders) {
                 KIWINavigationTabHost(
+                    isMounted: isTabMounted(.folders),
                     wallpaperIndex: wpIndex,
                     useDeviceWallpaper: useDeviceWP,
                     wallpaperRevision: wpRevision,
                     blurredDeviceWallpaper: blurredWP,
                     accentPreset: accentPreset
                 ) {
-                    if isTabMounted(.folders) {
-                        FolderBuilderView()
-                    } else {
-                        Color.clear
-                    }
+                    FolderBuilderView()
                 }
             }
             Tab("额度", image: "QuotaTabIcon", value: KIWITab.quota) {
                 KIWINavigationTabHost(
+                    isMounted: isTabMounted(.quota),
                     wallpaperIndex: wpIndex,
                     useDeviceWallpaper: useDeviceWP,
                     wallpaperRevision: wpRevision,
                     blurredDeviceWallpaper: blurredWP,
                     accentPreset: accentPreset
                 ) {
-                    if isTabMounted(.quota) {
-                        QuotaConfigView()
-                    } else {
-                        Color.clear
-                    }
+                    QuotaConfigView()
                 }
             }
             Tab("设置", image: "StudioTabIcon", value: KIWITab.studio) {
                 KIWINavigationTabHost(
+                    isMounted: isTabMounted(.studio),
                     wallpaperIndex: wpIndex,
                     useDeviceWallpaper: useDeviceWP,
                     wallpaperRevision: wpRevision,
                     blurredDeviceWallpaper: blurredWP,
                     accentPreset: accentPreset
                 ) {
-                    if isTabMounted(.studio) {
-                        StyleStudioView()
-                    } else {
-                        Color.clear
-                    }
+                    StyleStudioView()
                 }
             }
             Tab("倒计时", image: "CountdownTabIcon", value: KIWITab.tools) {
                 KIWINavigationTabHost(
+                    isMounted: isTabMounted(.tools),
                     wallpaperIndex: wpIndex,
                     useDeviceWallpaper: useDeviceWP,
                     wallpaperRevision: wpRevision,
                     blurredDeviceWallpaper: blurredWP,
                     accentPreset: accentPreset
                 ) {
-                    if isTabMounted(.tools) {
-                        CountdownAndToolsView()
-                    } else {
-                        Color.clear
-                    }
+                    CountdownAndToolsView()
                 }
             }
         }
@@ -278,6 +267,7 @@ struct MainTabView: View {
 /// buttons directly below the signal bar, while isolating concrete tab types from 5×5 generic blowup.
 private struct KIWINavigationTabHost<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let isMounted: Bool
     let wallpaperIndex: Int
     let useDeviceWallpaper: Bool
     let wallpaperRevision: Int
@@ -289,32 +279,39 @@ private struct KIWINavigationTabHost<Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geo in
-                let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
-                let effectiveContentWidth = max(0, geo.size.width - trailingRailInset)
-                let isWide = effectiveContentWidth >= 560 || (horizontalSizeClass == .regular && geo.size.width >= 600)
+            if isMounted {
+                GeometryReader { geo in
+                    let trailingRailInset: CGFloat = (horizontalSizeClass == .regular && geo.safeAreaInsets.trailing < 44) ? 58 : 0
+                    let effectiveContentWidth = max(0, geo.size.width - trailingRailInset)
+                    let isWide = effectiveContentWidth >= 560 || (horizontalSizeClass == .regular && geo.size.width >= 600)
 
-                content()
-                    .environment(\.kiwiIsWideCanvas, isWide)
-                    .environment(\.kiwiContentWidth, effectiveContentWidth)
-                    .environment(\.kiwiContentSize, CGSize(width: effectiveContentWidth, height: geo.size.height))
-                    .padding(.trailing, trailingRailInset)
-                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                    content()
+                        .environment(\.kiwiIsWideCanvas, isWide)
+                        .environment(\.kiwiContentWidth, effectiveContentWidth)
+                        .environment(\.kiwiContentSize, CGSize(width: effectiveContentWidth, height: geo.size.height))
+                        .padding(.trailing, trailingRailInset)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    SimulatedHomeWallpaper(
+                        presetIndex: wallpaperIndex,
+                        useDeviceWallpaper: useDeviceWallpaper,
+                        wallpaperRevision: wallpaperRevision,
+                        blurredDeviceWallpaper: blurredDeviceWallpaper,
+                        accentPreset: accentPreset
+                    )
+                    .equatable()
+                    .ignoresSafeArea()
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            } else {
+                Color(red: 0.024, green: 0.039, blue: 0.078)
+                    .ignoresSafeArea()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                SimulatedHomeWallpaper(
-                    presetIndex: wallpaperIndex,
-                    useDeviceWallpaper: useDeviceWallpaper,
-                    wallpaperRevision: wallpaperRevision,
-                    blurredDeviceWallpaper: blurredDeviceWallpaper,
-                    accentPreset: accentPreset
-                )
-                .equatable()
-                .ignoresSafeArea()
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         }
     }
 }
