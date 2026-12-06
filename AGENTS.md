@@ -56,6 +56,12 @@
    - **原因**：桌面磁带组件点击 `AudioPlaybackIntent` 刚写盘的 5 秒内，`KIWIWidgets` 独立扩展进程的 `TimelineProvider` 不得用滞后的 `MPMusicPlayerController` 状态反向覆盖 `nowPlaying`，否则会导致播放/暂停按钮状态来回跳变。
 7. **严禁将 `MainTabView` 改回自定义底部栏或破坏直属 `NavigationStack` 结构**：
    - **原因**：iOS 27 在 iPhone Duo 上依赖原生 `TabView` + `Tab(...)` 自动生成电量图标下方的系统级 Liquid Glass 右侧竖向侧栏（Vertical Rail），且每个 `Tab` 内直属单个 `NavigationStack` 才能保证顶部安全区与无胶囊大标题正常对齐。
+8. **严禁回退大文件夹零闪屏与冷热分流启动架构**：
+   - **原因**：
+     1) `KIWI/Info.plist` 的 `UIUserInterfaceStyle = Dark` 与 `LaunchBackground.colorset`（`#060A14`）须与主界面底色严格一致，改回浅色会导致日间冷启动及中转爆白屏；
+     2) 文件夹 Universal Links 须直接绑定系统级 `OpenURLIntent(universalURL)`（零进程唤醒），`.systemSmall` 非 UL 图标须走 `KIWILaunchAppRelayIntent`（WidgetKit 小尺寸忽略多区域 `Link`）；
+     3) `KIWIHostLaunchAppDelegate` 仅允许只读检查 `options.urlContexts` 分流正常启动与冷中转，**严禁设置自定义 `UISceneConfiguration.delegateClass`**；
+     4) `KIWILaunchRelayCoordinator` 须等到 `scenePhase == .background` 才退遮罩预热主界面，严禁在跨应用转场未结束（如 200–350ms）时提前置回 `isRelaying = false`。
 
 ---
 

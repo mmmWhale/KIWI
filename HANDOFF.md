@@ -1,85 +1,45 @@
 # KIWI 账号切换交接班记录 (`HANDOFF.md`)
 
-- **更新时间**：2026-12-06 21:12 (+08:00)
-- **当前所处阶段**：已完成全链路根因诊断、双目标真实构建体检，并生成 `AGENTS.md`、`PLAN.md`、`HANDOFF.md`。**尚未修改任何业务 Swift/Plist 代码**（严格遵守 `AGENTS.md` 第 6 条「复杂功能先规划、确认后再按单个可验证功能点分段实施」）。
-- **接班账号直接入口**：用户确认方案后，按 `PLAN.md` 从 **Task 0（可选基线提交） -> Task 1 -> Task 2 -> Task 3 -> Task 4 -> Task 5 -> Task 6** 逐项实施、逐项 `xcodebuild` 验证、逐项勾选 `[x]` 并提醒 `git commit`。
+- **更新时间**：2026-12-06 22:13 (+08:00)
+- **当前所处阶段**：`PLAN.md` 中 **Task 0 ~ Task 6 已全部实施完毕**，每一步均通过 `KIWI` + `KIWIWidgets` 双 Target 零错误、零警告真实 `xcodebuild` 验证并独立 `git commit`，工作区干净。
+- **接班账号直接入口**：当前代码已处于随时可安装真机验收或开启下一项新功能的状态；若真机实测有细节微调反馈，请结合控制台日志与下方第 4 节防回归红线最小化调整。
 
 ---
 
-## 1. 当前 Git 与构建基线状态
-- **最新已提交 Commit (`HEAD`)**：`64de1f3` — `feat(ios): add Duo Desk HUD (flex/tent/book), dot-matrix cassette & focus soundscape, AI pricing market widget, and text-only dot-matrix folder with 35+ app icons`
-- **工作区未提交改动**：共有 **23 个已修改文件（`+5381 / -1184` 行）**，为上一个账号会话遗留的未提交工作成果。
-- **本轮真实构建体检结果（已验证通过）**：
-  - SDK 环境：`Xcode / iPhoneOS27.2.sdk (iOS 27.2)`
-  - 执行命令（注：沙盒内 `swift-plugin-server` 宏服务会被拦截 IPC 报 `StateMacro` 错误，因此构建必须开启 `BypassSandbox: true` 并指定 `/tmp/kiwi_dd`）：
-    ```bash
-    xcodebuild -project KIWI.xcodeproj -scheme KIWI -configuration Debug -sdk iphoneos -derivedDataPath /tmp/kiwi_dd CODE_SIGNING_ALLOWED=NO build
-    ```
-  - 结果：`KIWIWidgets` 与 `KIWI` 双 Target 均 **`** BUILD SUCCEEDED **`（0 错误、0 警告）**。
+## 1. 本班次刚完成的全部提交记录（可按单步独立回滚）
+| Commit | 对应任务 | 核心改动摘要 |
+| :--- | :--- | :--- |
+| `0e0d8af` | **Task 0** | 归档工作区既有 23 个已验证修改文件并建立 `AGENTS.md` / `PLAN.md` / `HANDOFF.md` 基线 |
+| `5678deb` | **Task 1** | `KIWI/Info.plist` 增加 `UIUserInterfaceStyle = Dark`，统一 `LaunchBackground.colorset`、`UIWindow` 与中转遮罩为 `#060A14` 黑曜底色，消除浅色模式闪白屏 |
+| `937f8a9` | **Task 2** | 文件夹支持 Universal Links 的应用升级为系统级 `Button(intent: OpenURLIntent(universalURL))`（0 宿主唤醒 + 0 扩展唤醒），修复 `1×1` `.widgetURL` 绕过 UL 问题 |
+| `d9d609e` | **Task 3** | 新增跨双 Target 的 `KIWILaunchAppRelayIntent`（兼容 iOS 18 `openAppWhenRun` 与 iOS 26+ `supportedModes = [.foreground(.immediate)]`），修复 `.systemSmall`（`2×2` / `1×2`）文件夹非 UL 图标点击跳编辑页问题 |
+| `f0b2e4a` | **Task 4** | 重构 `KIWILaunchRelayCoordinator`：移除 `240ms` 提前挂载定时器并修复 `.active` 0.32s 竞态，严格保持遮罩至 `scenePhase == .background`（目标 App 完全覆盖后）再解除并挂载主界面快照，支持首次打开系统弹窗挂起等待 |
+| `ed9f081` | **Task 5** | 新增只读 `KIWIHostLaunchAppDelegate`（不替换 `UISceneDelegate`）：正常点开 KIWI 本体第 0 帧直接挂载 `MainTabView`（零 12ms 空等），冷启动 `kiwi://launch` 连接阶段即刻直发跳转；未访问 Tab 惰性化内部壁纸与几何容器；移除冷启动无条件重载文件夹小组件 |
+| `87309a2` | **Task 6** | 为 `DotMatrixFolderSymbolGlyph` 增加 `NSLock` 静态 `11×11` 权重缓存；解除 `.localOnly` 小组件 Timeline 刷新的双点 CPU 采样阻塞；App Group JSON 写盘成功时不再重复写入 `UserDefaults.standard` 并后台清理历史超大图标键 |
 
 ---
 
-## 2. 上一班账号刚改了什么（工作区现有 23 个未提交文件盘点）
-> **重要提醒**：在未执行 `Task 0` 提交前，**切勿执行 `git checkout -- .` 或 `git reset --hard`**，否则会丢失上一班账号已完成的以下功能：
-
-1. **文件夹与跳转初步改造（本次需继续深度优化的部分）**：
-   - `Shared/Models/KIWIModels.swift`：为 `LauncherAppItem` 增加了 `universalLink` 字段与 `builtInUniversalLink(...)` 白名单映射（含 Apple 原生、海外主流应用及飞书/钉钉/知乎专用 AppLink）；增加了 `preferUniversalLinks` 开关。
-   - `Shared/Services/RefreshIntent.swift`：新增了 `#if KIWI_WIDGET_EXTENSION` 下的 `KIWILaunchUniversalLinkIntent`。
-   - `KIWIWidgets/KIWIWidgetIntents.swift` & `KIWIWidgetBundle.swift`：新增了 `KIWIFolderWidgetEntity`（长按小组件可按真实文件夹名称选择，修复了旧版 Stepper 卡在 6 的问题）。
-   - `KIWI/KIWIApp.swift` & `LaunchBackground.colorset`：尝试引入 `KIWILaunchRelayCoordinator`、`hasMountedMainUI` 延迟挂载与 `#F2F2F7` 浅灰背景伪装（**但引入了浅色模式闪白屏、`12ms` 本体冷启动空等及 `240ms` 转场提前露底等新问题**，详见第 3 节）。
-2. **其余已完成业务功能（保持不动，谨防误伤）**：
-   - `KIWI/Views/MainTabView.swift` & `StyleStudioView.swift`：新增 `KIWIDeviceWallpaperManager`（支持相册/剪贴板导入本机壁纸并预生成 18KB 高斯模糊图）。
-   - `Shared/Services/NowPlayingAndSoundService.swift` & `KIWICreativeModuleViews.swift`：第三方音乐平台跳转、点阵磁带机双转轮/频谱柱及内置专注白噪音引擎（含 `Info.plist` 新增 `UIBackgroundModes: audio`）。
-   - `Shared/Services/AIPricingMarketService.swift` & `QuotaConfigView.swift`：多币种订阅比价、实时汇率与 X 额度重置快讯更新。
+## 2. 当前构建状态（已真实编译验证）
+- **SDK 环境**：`Xcode / iPhoneOS27.2.sdk (iOS 27.2)`
+- **验证命令**（沙盒内 `swift-plugin-server` 宏插件 IPC 受限，须带 `BypassSandbox: true`）：
+  ```bash
+  xcodebuild -project KIWI.xcodeproj -scheme KIWI -configuration Debug -sdk iphoneos -derivedDataPath /tmp/kiwi_dd CODE_SIGNING_ALLOWED=NO build
+  ```
+- **编译结果**：`KIWIWidgets` 与 `KIWI` 双目标 **`** BUILD SUCCEEDED **`（0 warnings, 0 errors）**。
 
 ---
 
-## 3. 当前卡在哪里 / 精确定位的 6 大闪屏与启动瓶颈（待按 `PLAN.md` 施工）
-
-1. **【闪白屏根因】`LaunchBackground.colorset` 浅色模式被改成了亮灰白 `#F2F2F7` + `Info.plist` 缺少 `UIUserInterfaceStyle = Dark`**
-   - 位置：`KIWI/Assets.xcassets/LaunchBackground.colorset/Contents.json`、`KIWI/KIWIApp.swift:330`（`Color(uiColor: .systemGroupedBackground)`）。
-   - 现象：手机在浅色模式下，无论是**直接冷启动打开 KIWI 本体**（深色 `#0A101E` 界面），还是**从文件夹点击打开抖音/B站/微信**，SpringBoard 都会先全屏爆出一帧刺眼的 `#F2F2F7` 白灰屏再突变深色！
-   - 解法：见 `PLAN.md` **Task 1**。
-
-2. **【UL 多余进程唤醒 + `1×1` 绕过】Universal Link 仍多绕了一层 `KIWIWidgets` 扩展进程**
-   - 位置：`Shared/WidgetViews/KIWIModuleViews.swift:2870`、`KIWIWidgets/KIWIWidgetBundle.swift:1448`。
-   - 现象：当前用自定义 `KIWILaunchUniversalLinkIntent` 包装 `OpenURLIntent`，点击时需先冷启动唤醒 `KIWIWidgets` 扩展进程跑 `perform()`（多花 40–90ms XPC）；改为直接传系统级 `OpenURLIntent(universalURL)` 后可实现 **0 进程唤醒**由 SpringBoard 直拉目标 App。且 `1×1` 模式整卡 `.widgetURL` 硬编码了 `kiwi://launch`，会干扰 UL 直跳。
-   - 解法：见 `PLAN.md` **Task 2**。
-
-3. **【小号文件夹点击失效 Bug】`.systemSmall`（`2×2` / `1×2`）文件夹中非 UL 图标使用 `Link` 导致点击落入编辑页**
-   - 位置：`Shared/WidgetViews/KIWIModuleViews.swift:2875`。
-   - 现象：WidgetKit 在 `.systemSmall` 上忽略多区域 `Link(destination:)`，导致小号 `2×2` / `1×2` 文件夹点微信/支付宝全部触发 `.widgetURL(kiwi://open?tab=folders)` 跳进了 KIWI 文件夹编辑页！此外 `RefreshIntent.swift:435` 的 `openAppWhenRun` 在 iOS 26/27 SDK 已标记弃用（新接口为 `supportedModes: IntentModes`）。
-   - 解法：见 `PLAN.md` **Task 3**（新增跨双 Target 的 `KIWILaunchAppRelayIntent` 承载小尺寸独立热区与极速前台直拉）。
-
-4. **【热启动二次闪屏】`KIWIApp.swift:295` 在 `240ms` 提前解除遮罩并挂载主界面**
-   - 位置：`KIWI/KIWIApp.swift:285-296`。
-   - 现象：`UIApplication.shared.open` 回调 `success` 后仅过 `240ms`/`320ms` 就把 `isRelaying` 置回 `false` 并 `mountMainUIImmediate()`，此时 SpringBoard 跨 App 转场动画（约 400ms）尚未结束，导致转场末尾闪出一帧 KIWI 主界面！
-   - 解法：见 `PLAN.md` **Task 4**（严格等到 `scenePhase == .background` 目标应用完全盖住 KIWI 后，才退遮罩并挂载主界面快照）。
-
-5. **【KIWI 本体冷启动慢 & 首帧跳变】无条件 `12ms` 睡眠 + 5 个 Tab 同时构建 `NavigationStack` 与全屏壁纸 + 冷启动无条件重载文件夹组件**
-   - 位置：`KIWI/KIWIApp.swift:415-420`、`KIWI/KIWIApp.swift:542`、`KIWI/Views/MainTabView.swift:155-229`。
-   - 现象：用户正常点开 KIWI 本体也得先空等一帧（`Task.yield` + `12ms`），随后一次性创建全部 5 个 Tab 的导航栈与壁纸，并在 `650ms` 无条件调用 `reloadTimelines(ofKind: "KIWILargeFolderWidget")`。
-   - 解法：见 `PLAN.md` **Task 5**（通过只读 `UIApplicationDelegate` 检查 `connectionOptions.urlContexts` 区分正常启动与中转启动——**绝不替换 `UISceneDelegate`**；正常启动第 0 帧直挂主界面，中转启动第 0 帧零开销拦截；未访问 Tab 惰性化内部壁纸宿主）。
-
-6. **【文件夹渲染与写盘冗余】`11×11` 手绘点阵无缓存、`.localOnly` Timeline 被遥测采样阻塞 120ms+、`UserDefaults.standard` 重复写整包图标 JSON**
-   - 位置：`Shared/WidgetViews/KIWIModuleViews.swift:3449`、`KIWIWidgets/KIWIWidgetBundle.swift:169-183`、`Shared/Models/KIWIStore.swift:663`。
-   - 解法：见 `PLAN.md` **Task 6**。
+## 3. 待真机确认项（编译无法替代真机视觉验收）
+1. **浅色系统模式无白闪**：将手机调至系统「浅色模式」，测试杀后台冷启动 KIWI 本体、以及从文件夹点击微信/抖音/小红书，确认全程黑曜平滑过渡（或显示已同步模糊壁纸），无亮灰白闪屏。
+2. **Universal Links 零唤醒直达**：点击文件夹内的飞书、钉钉、知乎、Apple Music、地图、App Store、YouTube、ChatGPT、Telegram 等应用，确认秒开且后台多任务不新起 KIWI 卡片。
+3. **小号（Small）`2×2` / `1×2` 文件夹逐图标直达**：在桌面添加小号透明大文件夹并配置微信、支付宝、相机、设置等非 UL 应用，确认点击任一图标均准确拉起对应应用。
+4. **连续热启动中转无二次闪屏 & 本体回切正常**：连续 3–5 次从桌面文件夹点击不同 Scheme 应用（确认转场尾部不闪出 KIWI 主界面），随后直接点击桌面 KIWI 图标或从后台多任务切回 KIWI，确认主界面 100% 正常交互且 iPhone Duo 右侧竖向侧栏正常。
 
 ---
 
-## 4. 哪些细节绝对不能动（高压线）
-1. **绝不能替换 `UISceneDelegate`**：在 Task 5 使用 `@UIApplicationDelegateAdaptor` 时，只允许读取 `options.urlContexts` 后原样返回默认 `UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)`，**严禁**设置自定义 `delegateClass`，否则会破坏 SwiftUI `WindowGroup` 与 iOS 27 Liquid Glass 导航栏/竖向侧栏生命周期！
-2. **绝不能给微信、支付宝、小红书、抖音、淘宝、B站等加 Universal Link**：它们的 AASA 排除了根路径，加了必跳 Safari 浏览器。
-3. **绝不能运行 `xcodegen` 覆盖 `KIWI.xcodeproj/project.pbxproj`**：真机 Bundle ID（`com.eat5kiwis.app`）与 Debug Entitlements 都在现有 `pbxproj` 中。
-4. **绝不能在 `KIWIWidgets` 扩展代码路径无宏保护地引用 `UIApplication.shared`**：共享文件（如 `RefreshIntent.swift`）中凡涉及宿主跳转代码必须包裹在 `#if !KIWI_WIDGET_EXTENSION && canImport(UIKit)` 内。
-
----
-
-## 5. 下一个账号接手后的三步操作指南
-1. 先阅读本文件与 `PLAN.md`，确认用户是否同意先执行 **Task 0**（将当前 23 个已编译通过的未提交文件做一次基线 `git commit`）。
-2. 严格按 `PLAN.md` 中 **Task 1 -> Task 6** 的顺序，每次只改 1 个原子任务涉及的文件，改完立即运行：
-   ```bash
-   xcodebuild -project KIWI.xcodeproj -scheme KIWI -configuration Debug -sdk iphoneos -derivedDataPath /tmp/kiwi_dd CODE_SIGNING_ALLOWED=NO build
-   ```
-   确认双目标 0 错误 0 警告后，勾选 `PLAN.md` 对应 `[x]`，贴出真实构建输出并提醒/执行阶段性 `git commit`。
-3. 准备切号前，将最新进度、最新 `HEAD` commit 号与待真机验证项更新回本 `HANDOFF.md`。
+## 4. 哪些细节绝对不能动（防回归高压线）
+1. **绝不能在 `KIWIHostLaunchAppDelegate` 中设置自定义 `UISceneConfiguration.delegateClass`**：一旦替换 SwiftUI 原生 `AppSceneDelegate`，会破坏 `WindowGroup` 与 iOS 27 Liquid Glass 导航栏及右侧竖向侧栏生命周期。
+2. **绝不能在跨应用转场完成前（`scenePhase != .background`）提前将 `isRelaying` 置回 `false`**：否则必现转场尾部闪出 `MainTabView` 的二次闪屏。
+3. **绝不能给微信、支付宝、小红书、抖音、淘宝、B站、美团、网易云、QQ音乐强加内置 Universal Link**：这些国内应用的 H5 根路径被 AASA 排除，填入 UL 会导致跳 Safari 网页而非打开 App。
+4. **绝不能直接运行 `xcodegen generate` 覆盖 `KIWI.xcodeproj/project.pbxproj`**：真机签名 `com.eat5kiwis.app` 与 Debug Entitlements 均维护在现有 `pbxproj` 中。
+5. **绝不能删除 `RefreshIntent.swift` 中的 `KIWILaunchUniversalLinkIntent` 兼容结构**：用户桌面可能驻留更新前已序列化的旧小组件快照，保留该结构体可确保平滑过渡不失效。
