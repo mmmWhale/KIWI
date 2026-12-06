@@ -320,25 +320,28 @@ final class KIWILaunchRelayCoordinator: ObservableObject {
     }
 }
 
-/// Pure zero-color-step system Light/Dark adaptive placeholder matching `LaunchBackground.colorset`
-/// (`#F2F2F7` in Light Mode · `#1C1C1E` in Dark Mode, or synced blurred Home Screen wallpaper if enabled).
-/// Zero `.ultraThinMaterial` color shift, zero logo, and <0.05ms GPU render cost.
+/// Pure zero-color-step OLED obsidian placeholder matching `LaunchBackground.colorset` (`#060A14`)
+/// and `KIWIMainRootContainerView`, or synced blurred Home Screen wallpaper if enabled by the user.
+/// Eliminates daytime Light-Mode white flash on both KIWI cold launch and outgoing scheme relays.
 private struct KIWIRelayCamouflagePlaceholderView: View {
+    static let baseColor = Color(red: 0.024, green: 0.039, blue: 0.078)
+    #if canImport(UIKit)
+    static let baseUIColor = UIColor(red: 0.024, green: 0.039, blue: 0.078, alpha: 1.0)
+    #endif
+
     var body: some View {
         ZStack {
-            #if canImport(UIKit)
-            Color(uiColor: .systemGroupedBackground)
+            Self.baseColor
                 .ignoresSafeArea()
 
+            #if canImport(UIKit)
             if let cachedBlur = KIWIDeviceWallpaperManager.currentRelayBackdropImage() {
                 Image(uiImage: cachedBlur)
                     .resizable()
                     .scaledToFill()
                     .ignoresSafeArea()
+                    .overlay(Color.black.opacity(0.18).ignoresSafeArea())
             }
-            #else
-            Color.clear
-                .ignoresSafeArea()
             #endif
         }
         .ignoresSafeArea()
@@ -380,7 +383,7 @@ private struct KIWIRootSceneView: View {
             for scene in UIApplication.shared.connectedScenes {
                 if let windowScene = scene as? UIWindowScene {
                     for window in windowScene.windows {
-                        window.backgroundColor = .systemGroupedBackground
+                        window.backgroundColor = KIWIRelayCamouflagePlaceholderView.baseUIColor
                     }
                 }
             }
@@ -455,7 +458,7 @@ private struct KIWIMainRootContainerView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.039, green: 0.063, blue: 0.118)
+            KIWIRelayCamouflagePlaceholderView.baseColor
                 .ignoresSafeArea()
 
             MainTabView(

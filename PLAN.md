@@ -21,7 +21,7 @@
 ---
 
 ### 阶段一：消除浅色/深色色阶跳变闪白屏（覆盖本体冷启动 + Scheme 冷热中转）
-- [ ] **Task 1：统一 UIKit 启动屏、Window 底色与暗色外观（零闪白屏基座）**
+- [x] **Task 1：统一 UIKit 启动屏、Window 底色与暗色外观（零闪白屏基座）**
   - **根因**：
     1. `KIWI/Assets.xcassets/LaunchBackground.colorset/Contents.json` 当前将浅色模式设为了刺眼亮灰白 `#F2F2F7`，且 `KIWIRelayCamouflagePlaceholderView` 使用 `.systemGroupedBackground`；
     2. `KIWI/Info.plist` 未配置 `UIUserInterfaceStyle = Dark`，导致日间浅色系统下 `UILaunchScreen` 与 `UIWindow` 先以亮白灰铺满全屏，随后切换到深色应用（如抖音/B站/Spotify）或挂载 KIWI 深色主界面（`#0A101E`）时产生剧烈白转黑闪屏。
