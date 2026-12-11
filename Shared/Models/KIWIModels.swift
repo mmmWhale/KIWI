@@ -1632,13 +1632,20 @@ public enum KIWISystemShortcutNameMatcher {
         return tokens
     }
 
+    private static let genericShortcutTitles: Set<String> = [
+        "", "打开 app", "打开app", "打开应用", "open app", "open", "运行快捷指令", "run shortcut"
+    ]
+
+    public static func isGenericTitle(_ raw: String) -> Bool {
+        genericShortcutTitles.contains(normalizeToken(raw))
+    }
+
     public static func extractLabels(rawTitle: String, rawSubtitle: String = "") -> (cleaned: String, strippedCN: String?) {
         let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSubtitle = rawSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let genericTitles: Set<String> = ["", "打开 app", "打开应用", "open app", "open", "运行快捷指令", "run shortcut"]
         var base = trimmedTitle
-        if genericTitles.contains(normalizeToken(trimmedTitle)), !trimmedSubtitle.isEmpty {
+        if isGenericTitle(trimmedTitle), !trimmedSubtitle.isEmpty {
             base = trimmedSubtitle
         }
 
@@ -2076,6 +2083,16 @@ public enum FocusSoundscapePreset: String, Codable, CaseIterable, Identifiable, 
     }
 }
 
+public struct NowPlayingLyricLine: Codable, Equatable, Hashable, Sendable {
+    public var timeSeconds: Double
+    public var text: String
+
+    public init(timeSeconds: Double, text: String) {
+        self.timeSeconds = max(0, timeSeconds)
+        self.text = text
+    }
+}
+
 public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
     public var sourceMode: NowPlayingAudioSourceMode
     public var deckStyle: NowPlayingDeckStyle
@@ -2096,6 +2113,10 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
     public var thirdPartyNextShortcutName: String
     public var reelPhaseStep: Int
     public var sampledAt: Date
+    public var currentLyricLine: String
+    public var timedLyrics: [NowPlayingLyricLine]
+    public var lyricsLines: [String]
+    public var lyricsTrackKey: String
 
     public init(
         sourceMode: NowPlayingAudioSourceMode = .systemMusic,
@@ -2112,11 +2133,15 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
         selectedSoundscape: FocusSoundscapePreset = .mechKeycaps,
         isSoundscapePlaying: Bool = false,
         soundscapeVolume: Double = 0.58,
-        syncSoundscapeWithWorkTimer: Bool = true,
+        syncSoundscapeWithWorkTimer: Bool = false,
         thirdPartyPlayShortcutName: String = "",
         thirdPartyNextShortcutName: String = "",
         reelPhaseStep: Int = 0,
-        sampledAt: Date = .distantPast
+        sampledAt: Date = .distantPast,
+        currentLyricLine: String = "",
+        timedLyrics: [NowPlayingLyricLine] = [],
+        lyricsLines: [String] = [],
+        lyricsTrackKey: String = ""
     ) {
         self.sourceMode = sourceMode
         self.deckStyle = deckStyle
@@ -2137,6 +2162,10 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
         self.thirdPartyNextShortcutName = thirdPartyNextShortcutName
         self.reelPhaseStep = reelPhaseStep
         self.sampledAt = sampledAt
+        self.currentLyricLine = currentLyricLine
+        self.timedLyrics = timedLyrics
+        self.lyricsLines = lyricsLines
+        self.lyricsTrackKey = lyricsTrackKey
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2145,6 +2174,7 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
         case selectedSoundscape, isSoundscapePlaying, soundscapeVolume
         case syncSoundscapeWithWorkTimer, thirdPartyPlayShortcutName, thirdPartyNextShortcutName
         case reelPhaseStep, sampledAt
+        case currentLyricLine, timedLyrics, lyricsLines, lyricsTrackKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -2163,11 +2193,103 @@ public struct NowPlayingSnapshot: Codable, Equatable, Hashable, Sendable {
         selectedSoundscape = try c.decodeIfPresent(FocusSoundscapePreset.self, forKey: .selectedSoundscape) ?? .mechKeycaps
         isSoundscapePlaying = try c.decodeIfPresent(Bool.self, forKey: .isSoundscapePlaying) ?? false
         soundscapeVolume = min(max(try c.decodeIfPresent(Double.self, forKey: .soundscapeVolume) ?? 0.58, 0.05), 1.0)
-        syncSoundscapeWithWorkTimer = try c.decodeIfPresent(Bool.self, forKey: .syncSoundscapeWithWorkTimer) ?? true
+        syncSoundscapeWithWorkTimer = try c.decodeIfPresent(Bool.self, forKey: .syncSoundscapeWithWorkTimer) ?? false
         thirdPartyPlayShortcutName = try c.decodeIfPresent(String.self, forKey: .thirdPartyPlayShortcutName) ?? ""
         thirdPartyNextShortcutName = try c.decodeIfPresent(String.self, forKey: .thirdPartyNextShortcutName) ?? ""
         reelPhaseStep = try c.decodeIfPresent(Int.self, forKey: .reelPhaseStep) ?? 0
         sampledAt = try c.decodeIfPresent(Date.self, forKey: .sampledAt) ?? .distantPast
+        currentLyricLine = try c.decodeIfPresent(String.self, forKey: .currentLyricLine) ?? ""
+        timedLyrics = try c.decodeIfPresent([NowPlayingLyricLine].self, forKey: .timedLyrics) ?? []
+        lyricsLines = try c.decodeIfPresent([String].self, forKey: .lyricsLines) ?? []
+        lyricsTrackKey = try c.decodeIfPresent(String.self, forKey: .lyricsTrackKey) ?? ""
+    }
+
+    public static func normalizedLyricsKey(title: String, artist: String) -> String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !t.isEmpty else { return "" }
+        return a.isEmpty ? t : "\(t)|\(a)"
+    }
+
+    public var expectedLyricsTrackKey: String {
+        Self.normalizedLyricsKey(title: trackTitle, artist: artistName)
+    }
+
+    public func estimatedElapsedSeconds(at date: Date = Date()) -> Double {
+        var current = max(0, elapsedSeconds)
+        if isSystemPlaying && sampledAt > .distantPast {
+            let delta = date.timeIntervalSince(sampledAt)
+            if delta > 0 && delta < 3600 {
+                current += delta
+            }
+        }
+        if durationSeconds > 1 {
+            return min(current, durationSeconds)
+        }
+        return current
+    }
+
+    public var hasResolvedLyrics: Bool {
+        !timedLyrics.isEmpty || !lyricsLines.isEmpty || !currentLyricLine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public func displayLyricContext(at date: Date = Date()) -> (previous: String?, current: String, next: String?) {
+        if effectiveShowsSoundscape {
+            switch selectedSoundscape {
+            case .mechKeycaps:
+                return (nil, "清脆轴体节律 · 沉浸专注打字中", "轻触上下曲切换白噪音场景")
+            case .rainOnGlass:
+                return (nil, "极夜细雨轻敲玻璃 · 柔和环境底噪", "轻触上下曲切换白噪音场景")
+            case .tapeWarmth:
+                return (nil, "复古模拟磁带暖底噪 · 舒缓沉浸", "轻触上下曲切换白噪音场景")
+            case .deepBrownNoise:
+                return (nil, "深空柔和棕噪 · 隔绝外界干扰", "轻触上下曲切换白噪音场景")
+            case .binauralGamma:
+                return (nil, "40Hz 专注律动波 · 深度心流频段", "轻触上下曲切换白噪音场景")
+            }
+        }
+
+        if !timedLyrics.isEmpty {
+            let target = estimatedElapsedSeconds(at: date) + 0.35
+            var activeIdx = 0
+            for idx in timedLyrics.indices {
+                if timedLyrics[idx].timeSeconds <= target {
+                    activeIdx = idx
+                } else {
+                    break
+                }
+            }
+            let prev = activeIdx > 0 ? timedLyrics[activeIdx - 1].text : nil
+            let cur = timedLyrics[activeIdx].text
+            let next = (activeIdx + 1 < timedLyrics.count) ? timedLyrics[activeIdx + 1].text : nil
+            return (prev, cur, next)
+        }
+
+        if !lyricsLines.isEmpty {
+            let ratio = durationSeconds > 1 ? min(max(estimatedElapsedSeconds(at: date) / durationSeconds, 0.0), 0.999) : 0.0
+            let idx = min(lyricsLines.count - 1, max(0, Int((ratio * Double(lyricsLines.count)).rounded(.down))))
+            let prev = idx > 0 ? lyricsLines[idx - 1] : nil
+            let cur = lyricsLines[idx]
+            let next = (idx + 1 < lyricsLines.count) ? lyricsLines[idx + 1] : nil
+            return (prev, cur, next)
+        }
+
+        let trimmedSingle = currentLyricLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSingle.isEmpty {
+            return (nil, trimmedSingle, nil)
+        }
+
+        if hasSystemTrack {
+            return (nil, isSystemPlaying ? "暂无同步歌词 · 正在聆听" : "已暂停 · 点按继续播放", nil)
+        }
+        if isOtherAppAudioPlaying {
+            return (nil, "外部音乐播放中 · 暂不支持读取第三方歌词", nil)
+        }
+        return (nil, "播放 Apple Music 自动显示歌词", nil)
+    }
+
+    public func displayLyricLine(at date: Date = Date()) -> String {
+        displayLyricContext(at: date).current
     }
 
     public var isThirdPartyPlatform: Bool {
@@ -2449,27 +2571,40 @@ public struct AIRegionalSubscriptionItem: Codable, Identifiable, Equatable, Hash
         }
         return String(format: "%@%.2f", sym, localPrice)
     }
+
+    public var isUltraTier: Bool {
+        let low = serviceName.lowercased()
+        return low.contains("ultra") || low.contains("max 20x") || low.contains("pro 200")
+    }
 }
 
 public enum AINewsCategory: String, Codable, CaseIterable, Sendable {
     case quotaReset = "quotaReset"
     case quotaResetCompleted = "quotaResetCompleted"
-    case resetRule = "resetRule"
     case pricingUpdate = "pricingUpdate"
+    case serviceStatus = "serviceStatus"
+    case industryNews = "industryNews"
     case officialX = "officialX"
+    /// Legacy persisted case retained strictly for backward-compatible JSON decoding; always mapped to `.industryNews`.
+    case resetRule = "resetRule"
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
         let raw = (try? c.decode(String.self)) ?? ""
-        self = AINewsCategory(rawValue: raw) ?? .officialX
+        if raw == "resetRule" {
+            self = .industryNews
+        } else {
+            self = AINewsCategory(rawValue: raw) ?? .industryNews
+        }
     }
 
     public var badgeText: String {
         switch self {
         case .quotaReset: return "额度重置预告"
         case .quotaResetCompleted: return "已重置记录"
-        case .resetRule: return "重置机制"
-        case .pricingUpdate: return "各区调价"
+        case .pricingUpdate: return "价格动态"
+        case .serviceStatus: return "服务状态"
+        case .industryNews, .resetRule: return "行业资讯"
         case .officialX: return "X 推文动态"
         }
     }
@@ -2478,8 +2613,9 @@ public enum AINewsCategory: String, Codable, CaseIterable, Sendable {
         switch self {
         case .quotaReset: return "预告"
         case .quotaResetCompleted: return "已重"
-        case .resetRule: return "机制"
         case .pricingUpdate: return "调价"
+        case .serviceStatus: return "状态"
+        case .industryNews, .resetRule: return "资讯"
         case .officialX: return "推文"
         }
     }
@@ -2488,10 +2624,15 @@ public enum AINewsCategory: String, Codable, CaseIterable, Sendable {
         switch self {
         case .quotaReset: return "#34D399"
         case .quotaResetCompleted: return "#38BDF8"
-        case .resetRule: return "#94A3B8"
         case .pricingUpdate: return "#FBBF24"
+        case .serviceStatus: return "#FB923C"
+        case .industryNews, .resetRule: return "#60A5FA"
         case .officialX: return "#5CE1F5"
         }
+    }
+
+    public var isResetCategory: Bool {
+        self == .quotaReset || self == .quotaResetCompleted
     }
 }
 
@@ -2609,20 +2750,139 @@ public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Send
         return df
     }()
 
-    /// Dynamically evaluates whether a reset item is an upcoming notice (`quotaReset`) or an already-occurred
-    /// reset record (`quotaResetCompleted`), preventing past resets from staying mislabeled as "额度重置预告"!
-    public func resolvedCategory(relativeTo now: Date = Date()) -> AINewsCategory {
-        if category == .resetRule || category == .pricingUpdate || category == .officialX {
-            return category
+    /// Identifies legacy static reset-rule filler cards that should be purged during migration/filtering.
+    public static func isLegacyResetRuleFiller(
+        id: String,
+        title: String,
+        summary: String,
+        publishedLabel: String
+    ) -> Bool {
+        let legacyIDs: Set<String> = [
+            "x-openai-codex-reset",
+            "x-gemini-agy-quota",
+            "x-gemini-mohansolo-reset",
+            "x-codex-tibo-reset",
+            "x-claude-reset-window",
+            "x-cursor-quota-cycle",
+            "x-regional-fx-alert",
+            "v2-gemini-mohansolo-reset",
+            "v2-codex-tibo-reset",
+            "v2-claude-reset-window",
+            "v2-cursor-quota-cycle",
+            "v2-news-reset-digest",
+            "v3-gemini-mohansolo-reset",
+            "v3-codex-tibo-reset",
+            "v3-claude-reset-window",
+            "v3-cursor-quota-cycle",
+            "v3-news-reset-digest"
+        ]
+        if legacyIDs.contains(id) || id.hasPrefix("v2-") || id.hasPrefix("v3-") {
+            return true
         }
+        let hay = (title + " " + summary + " " + publishedLabel).lowercased()
+        let ruleFillers = ["重置机制", "重置规则", "重置窗口说明", "规则说明", "聚合说明", "机制说明"]
+        return ruleFillers.contains(where: { hay.contains($0) })
+    }
+
+    public var isLegacyResetRuleItem: Bool {
+        Self.isLegacyResetRuleFiller(id: id, title: title, summary: summary, publishedLabel: publishedLabel)
+    }
+
+    /// Strictly checks whether a news item / tweet describes a genuine AI quota reset event
+    /// (preventing generic pricing, model release, rate-limit, or outage articles from being mislabeled as "已重置记录").
+    public static func isGenuineQuotaResetContent(title: String, summary: String) -> Bool {
         let hay = (title + " " + summary).lowercased()
 
-        // Rule guides / trackers should never be labeled as an imminent reset notice
-        if id.hasPrefix("v2-") || id.hasPrefix("v3-")
-            || hay.contains("重置规则") || hay.contains("重置机制") || hay.contains("重置窗口说明") {
-            return .resetRule
+        // Exclude non-AI technical/account resets
+        let excludedResetContexts = [
+            "password reset", "reset password", "factory reset", "hard reset",
+            "git reset", "browser reset", "network reset", "device reset",
+            "重置密码", "恢复出厂", "重设密码"
+        ]
+        if excludedResetContexts.contains(where: { hay.contains($0) }) {
+            return false
         }
 
+        // High-precision quota reset / refill event phrases
+        let explicitResetPhrases = [
+            "quota reset", "quotas reset", "global reset", "banked reset", "banked resets",
+            "limits reset", "limit reset", "rate limit reset", "rate-limit reset", "usage reset",
+            "usage limits reset", "usage limit reset",
+            "reset your quota", "reset everyone", "reset all quota", "reset all usage", "reset all limits",
+            "resetting quota", "resetting limits", "resetting usage",
+            "we reset", "we've reset", "we have reset", "just reset", "already reset",
+            "was reset", "were reset", "has been reset", "have been reset",
+            "will reset", "next reset", "scheduled reset", "planned reset",
+            "reset completed", "reset is live", "reset done", "got reset",
+            "quota refill", "quotas refilled", "credits refilled", "usage refilled", "been refilled", "just refilled",
+            "额度重置", "配额重置", "重置额度", "重置配额", "全量重置", "全局重置",
+            "已重置", "已经重置", "刚刚重置", "已完成重置", "完成重置", "此前重置",
+            "即将重置", "计划重置", "重置预告", "预计重置", "将重置", "明日重置", "今晚重置",
+            "额度回血", "配额回血", "已回血", "全量回血"
+        ]
+        if explicitResetPhrases.contains(where: { hay.contains($0) }) {
+            return true
+        }
+
+        // Secondary check: word-boundary "reset" / "重置" paired with explicit quota-window context
+        let hasResetToken = hay.range(of: #"\b(reset|resets|resetting|refill|refilled)\b"#, options: .regularExpression) != nil
+            || hay.contains("重置")
+        guard hasResetToken else { return false }
+
+        let quotaContextTerms = [
+            "quota", "rate limit", "rate-limit", "usage limit", "allowance", "banked",
+            "weekly limit", "5h", "5-hour", "5 hour", "fast request", "credits",
+            "额度", "配额", "限额", "次数", "回血"
+        ]
+        return quotaContextTerms.contains(where: { hay.contains($0) })
+    }
+
+    /// Accurately categorizes non-reset AI items into Pricing Update, Service Status, X Tweet, or Industry News.
+    public static func classifyNonResetCategory(
+        title: String,
+        summary: String,
+        sourceKind: AINewsSourceKind
+    ) -> AINewsCategory {
+        let hay = (title + " " + summary).lowercased()
+
+        let statusCues = [
+            "outage", "incident", "degraded", "elevated error", "downtime", "investigating",
+            "partial outage", "major outage", "service disruption", "high latency",
+            "故障", "宕机", "异常", "中断", "维护", "服务降级", "状态页"
+        ]
+        if statusCues.contains(where: { hay.contains($0) }) {
+            return .serviceStatus
+        }
+
+        let priceCues = [
+            "price", "pricing", "subscription", "ultra", "billing", "cost", "discount",
+            "per million", "$/1m", "plan tier", "pay-as-you-go", "cheaper", "price cut", "price drop",
+            "调价", "涨价", "降价", "订阅", "价格", "单价", "套餐", "月费", "资费"
+        ]
+        if priceCues.contains(where: { hay.contains($0) }) {
+            return .pricingUpdate
+        }
+
+        return sourceKind == .tweet ? .officialX : .industryNews
+    }
+
+    /// Dynamically evaluates the accurate display category for an item.
+    /// Non-reset items ALWAYS resolve to a non-reset category (never mislabeled as `已重置记录` or `重置机制`);
+    /// genuine quota-reset items accurately distinguish upcoming notices (`quotaReset`) vs past records (`quotaResetCompleted`).
+    public func resolvedCategory(relativeTo now: Date = Date()) -> AINewsCategory {
+        if category == .resetRule || isLegacyResetRuleItem {
+            return Self.classifyNonResetCategory(title: title, summary: summary, sourceKind: sourceKind)
+        }
+
+        // Strict guard: non-reset content MUST NEVER be labeled as `quotaReset` or `quotaResetCompleted`!
+        guard Self.isGenuineQuotaResetContent(title: title, summary: summary) else {
+            if category == .pricingUpdate || category == .serviceStatus || category == .industryNews || category == .officialX {
+                return category
+            }
+            return Self.classifyNonResetCategory(title: title, summary: summary, sourceKind: sourceKind)
+        }
+
+        let hay = (title + " " + summary).lowercased()
         let upcomingCues = [
             "will reset", "upcoming", "scheduled", "tomorrow", "tonight", "next reset", "starting ",
             "planned reset", "later today", "in a few hours", "soon",
@@ -2644,22 +2904,24 @@ public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Send
 
         if let publishedAt {
             let ageSeconds = now.timeIntervalSince(publishedAt)
-            // Any reset post older than 6 hours (unless explicitly announcing a future reset window within 24h)
-            // has already occurred and must be labeled "已重置记录" rather than "额度重置预告".
-            if ageSeconds > 6 * 3600 {
-                if hasUpcoming && ageSeconds < 24 * 3600 {
-                    return .quotaReset
-                }
-                return .quotaResetCompleted
-            }
-            if hasUpcoming {
+            // Future-dated event or recent (<24h) upcoming announcement stays upcoming
+            if ageSeconds < 0 {
                 return .quotaReset
             }
-            // Fresh (<6h) post without explicit upcoming phrasing: default to completed record unless explicitly future
-            return .quotaResetCompleted
+            if hasUpcoming && ageSeconds < 24 * 3600 {
+                return .quotaReset
+            }
+            if ageSeconds > 6 * 3600 {
+                return .quotaResetCompleted
+            }
+            return hasUpcoming ? .quotaReset : .quotaResetCompleted
         }
 
         return hasUpcoming ? .quotaReset : .quotaResetCompleted
+    }
+
+    public func isGenuineReset(relativeTo now: Date = Date()) -> Bool {
+        resolvedCategory(relativeTo: now).isResetCategory
     }
 
     /// Concrete date & time stamp for in-app cards (e.g. "今日 21:30" / "昨日 14:10" / "12-04 09:20")
@@ -2676,7 +2938,7 @@ public struct AIMarketNewsItem: Codable, Identifiable, Equatable, Hashable, Send
             return Self.fullDateTimeFormatter.string(from: publishedAt)
         }
         let trimmed = publishedLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "机制说明" : trimmed
+        return trimmed.isEmpty ? sourceKind.labelCN : trimmed
     }
 
     /// Compact timestamp for Home Screen widget ticker rows (e.g. "12-06 21:30" or "21:30" / "12-05")
@@ -2772,6 +3034,198 @@ public struct AISubscriptionTierItem: Codable, Identifiable, Equatable, Hashable
         }
         return AIQuotaAccount.formatMonetaryValue(monthlyPrice, symbol: "$", compactCap: true)
     }
+
+    public var isUltraTier: Bool {
+        let low = tierName.lowercased()
+        return low.contains("ultra") || low.contains("max 20x") || low.contains("pro 200")
+    }
+
+    /// Unified tier-bracket sort key so same-tier subscriptions across providers stay grouped together
+    /// (Tier 0: ~$200 20x/Ultra/Pro 200 -> Tier 1: $60–$100 5x/Max/Pro 100/Pro+ -> Tier 2: $20–$30 Pro/Plus).
+    public func tierSortTuple(usdToCny: Double? = nil) -> (Int, Int, Int, String) {
+        let usd = priceInUSD(usdToCny: usdToCny)
+        let bracket: Int
+        if usd >= 150 {
+            bracket = 0
+        } else if usd >= 50 {
+            bracket = 1
+        } else {
+            bracket = 2
+        }
+        let priceBand = -Int((usd / 25.0).rounded())
+        let platOrder: Int = {
+            switch platform {
+            case .antigravity: return 0
+            case .claudeCode: return 1
+            case .codex: return 2
+            case .cursor: return 3
+            default: return 4
+            }
+        }()
+        return (bracket, priceBand, platOrder, tierName)
+    }
+}
+
+public enum AITokenMarketRankingMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case latestFlagship = "latestFlagship"
+    case topWeeklyUsage = "topWeeklyUsage"
+
+    public var id: String { rawValue }
+
+    public var titleCN: String {
+        switch self {
+        case .latestFlagship: return "最新旗舰 API"
+        case .topWeeklyUsage: return "调用量最高 API"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .latestFlagship: return "最新旗舰"
+        case .topWeeklyUsage: return "调用量最高"
+        }
+    }
+}
+
+public enum AIQuotaResetStatus: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case completed = "completed"
+    case upcoming = "upcoming"
+
+    public var labelCN: String {
+        switch self {
+        case .completed: return "已重置"
+        case .upcoming: return "即将重置"
+        }
+    }
+
+    public var tintHex: String {
+        switch self {
+        case .completed: return "#38BDF8"
+        case .upcoming: return "#34D399"
+        }
+    }
+}
+
+public enum AIQuotaResetWindowKind: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case fiveHour = "fiveHour"
+    case weekly = "weekly"
+
+    public var id: String { rawValue }
+
+    public var labelCN: String {
+        switch self {
+        case .fiveHour: return "5H 重置"
+        case .weekly: return "周重置"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .fiveHour: return "5H"
+        case .weekly: return "周"
+        }
+    }
+
+    public var tintHex: String {
+        switch self {
+        case .fiveHour: return "#38BDF8"
+        case .weekly: return "#A78BFA"
+        }
+    }
+
+    public static func infer(from text: String) -> AIQuotaResetWindowKind {
+        let low = text.lowercased()
+        let fiveHourSignals = [
+            "5h", "5-hour", "5 hour", "5小时", "五小时", "滚动窗口",
+            "rolling window", "session limit", "session reset", "short window", "hourly"
+        ]
+        if fiveHourSignals.contains(where: { low.contains($0) }) {
+            return .fiveHour
+        }
+        return .weekly
+    }
+}
+
+public struct AIQuotaResetRecord: Codable, Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var date: Date
+    public var platformName: String
+    public var title: String
+    public var detail: String
+    public var status: AIQuotaResetStatus
+    public var windowKind: AIQuotaResetWindowKind
+    public var isUserManual: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        date: Date,
+        platformName: String,
+        title: String,
+        detail: String = "",
+        status: AIQuotaResetStatus,
+        windowKind: AIQuotaResetWindowKind? = nil,
+        isUserManual: Bool = false
+    ) {
+        self.id = id
+        self.date = date
+        self.platformName = platformName
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.windowKind = windowKind ?? AIQuotaResetWindowKind.infer(from: title + " " + detail)
+        self.isUserManual = isUserManual
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, date, platformName, title, detail, status, windowKind, isUserManual
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        date = try c.decode(Date.self, forKey: .date)
+        platformName = try c.decodeIfPresent(String.self, forKey: .platformName) ?? "AI 平台"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        status = try c.decodeIfPresent(AIQuotaResetStatus.self, forKey: .status) ?? .completed
+        windowKind = try c.decodeIfPresent(AIQuotaResetWindowKind.self, forKey: .windowKind)
+            ?? AIQuotaResetWindowKind.infer(from: title + " " + detail)
+        isUserManual = try c.decodeIfPresent(Bool.self, forKey: .isUserManual) ?? false
+    }
+}
+
+public struct AIQuotaResetCalendarEvent: Identifiable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var date: Date
+    public var platformName: String
+    public var title: String
+    public var detail: String
+    public var status: AIQuotaResetStatus
+    public var windowKind: AIQuotaResetWindowKind
+    public var sourceBadge: String
+    public var isUserManual: Bool
+
+    public init(
+        id: String,
+        date: Date,
+        platformName: String,
+        title: String,
+        detail: String,
+        status: AIQuotaResetStatus,
+        windowKind: AIQuotaResetWindowKind = .weekly,
+        sourceBadge: String,
+        isUserManual: Bool = false
+    ) {
+        self.id = id
+        self.date = date
+        self.platformName = platformName
+        self.title = title
+        self.detail = detail
+        self.status = status
+        self.windowKind = windowKind
+        self.sourceBadge = sourceBadge
+        self.isUserManual = isUserManual
+    }
 }
 
 public struct AITokenMarketQuote: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -2822,10 +3276,13 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
     public var regionalSubscriptions: [AIRegionalSubscriptionItem]
     public var subscriptionTiers: [AISubscriptionTierItem]
     public var marketQuotes: [AITokenMarketQuote]
+    public var popularMarketQuotes: [AITokenMarketQuote]
+    public var tokenRankingMode: AITokenMarketRankingMode
     public var usdToCnyRate: Double?
     public var fxRatesFromUSD: [String: Double]
     public var historicalFxRatesFromUSD: [String: Double]
     public var newsItems: [AIMarketNewsItem]
+    public var quotaResetHistory: [AIQuotaResetRecord]
     public var customNewsFeedURL: String
     public var fxSourceDate: String
     public var lastSyncedAt: Date
@@ -2855,14 +3312,17 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         displayMode: AIPricingDisplayMode = .officialTiers,
         preferCNYDisplay: Bool = true,
         unifiedCurrency: AIPricingUnifiedCurrency = .cny,
-        selectedRegionalService: String = "ChatGPT Plus",
+        selectedRegionalService: String = "Google AI Ultra (20x)",
         regionalSubscriptions: [AIRegionalSubscriptionItem] = Self.defaultRegionalSubscriptions(),
         subscriptionTiers: [AISubscriptionTierItem] = Self.defaultOfficialSubscriptionTiers(),
-        marketQuotes: [AITokenMarketQuote] = [],
+        marketQuotes: [AITokenMarketQuote] = Self.defaultFlagshipTokenQuotes(),
+        popularMarketQuotes: [AITokenMarketQuote] = Self.defaultPopularTokenQuotes(),
+        tokenRankingMode: AITokenMarketRankingMode = .latestFlagship,
         usdToCnyRate: Double? = nil,
         fxRatesFromUSD: [String: Double] = [:],
         historicalFxRatesFromUSD: [String: Double] = [:],
         newsItems: [AIMarketNewsItem] = Self.defaultCuratedXNews(),
+        quotaResetHistory: [AIQuotaResetRecord] = [],
         customNewsFeedURL: String = "",
         fxSourceDate: String = "",
         lastSyncedAt: Date = .distantPast,
@@ -2875,10 +3335,13 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         self.regionalSubscriptions = regionalSubscriptions
         self.subscriptionTiers = subscriptionTiers
         self.marketQuotes = marketQuotes
+        self.popularMarketQuotes = popularMarketQuotes
+        self.tokenRankingMode = tokenRankingMode
         self.usdToCnyRate = usdToCnyRate
         self.fxRatesFromUSD = fxRatesFromUSD
         self.historicalFxRatesFromUSD = historicalFxRatesFromUSD
         self.newsItems = newsItems
+        self.quotaResetHistory = quotaResetHistory
         self.customNewsFeedURL = customNewsFeedURL
         self.fxSourceDate = fxSourceDate
         self.lastSyncedAt = lastSyncedAt
@@ -2887,9 +3350,9 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case displayMode, preferCNYDisplay, unifiedCurrency, selectedRegionalService
-        case regionalSubscriptions, subscriptionTiers, marketQuotes
+        case regionalSubscriptions, subscriptionTiers, marketQuotes, popularMarketQuotes, tokenRankingMode
         case usdToCnyRate, fxRatesFromUSD, historicalFxRatesFromUSD
-        case newsItems, customNewsFeedURL, fxSourceDate, lastSyncedAt, lastSyncError
+        case newsItems, quotaResetHistory, customNewsFeedURL, fxSourceDate, lastSyncedAt, lastSyncError
     }
 
     public init(from decoder: Decoder) throws {
@@ -2899,20 +3362,24 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         preferCNYDisplay = decodedPreferCNY
         unifiedCurrency = try c.decodeIfPresent(AIPricingUnifiedCurrency.self, forKey: .unifiedCurrency)
             ?? (decodedPreferCNY ? .cny : .usd)
-        selectedRegionalService = try c.decodeIfPresent(String.self, forKey: .selectedRegionalService) ?? "ChatGPT Plus"
+        selectedRegionalService = try c.decodeIfPresent(String.self, forKey: .selectedRegionalService) ?? "Google AI Ultra (20x)"
         let decodedRegional = try c.decodeIfPresent([AIRegionalSubscriptionItem].self, forKey: .regionalSubscriptions)
         regionalSubscriptions = (decodedRegional?.isEmpty == false) ? decodedRegional! : Self.defaultRegionalSubscriptions()
         subscriptionTiers = try c.decodeIfPresent([AISubscriptionTierItem].self, forKey: .subscriptionTiers) ?? Self.defaultOfficialSubscriptionTiers()
-        marketQuotes = try c.decodeIfPresent([AITokenMarketQuote].self, forKey: .marketQuotes) ?? []
+        marketQuotes = try c.decodeIfPresent([AITokenMarketQuote].self, forKey: .marketQuotes) ?? Self.defaultFlagshipTokenQuotes()
+        popularMarketQuotes = try c.decodeIfPresent([AITokenMarketQuote].self, forKey: .popularMarketQuotes) ?? Self.defaultPopularTokenQuotes()
+        tokenRankingMode = try c.decodeIfPresent(AITokenMarketRankingMode.self, forKey: .tokenRankingMode) ?? .latestFlagship
         usdToCnyRate = try c.decodeIfPresent(Double.self, forKey: .usdToCnyRate)
         fxRatesFromUSD = try c.decodeIfPresent([String: Double].self, forKey: .fxRatesFromUSD) ?? [:]
         historicalFxRatesFromUSD = try c.decodeIfPresent([String: Double].self, forKey: .historicalFxRatesFromUSD) ?? [:]
-        let decodedNews = try c.decodeIfPresent([AIMarketNewsItem].self, forKey: .newsItems)
-        newsItems = (decodedNews?.isEmpty == false) ? decodedNews! : Self.defaultCuratedXNews()
+        let decodedNews = try c.decodeIfPresent([AIMarketNewsItem].self, forKey: .newsItems) ?? []
+        newsItems = decodedNews
+        quotaResetHistory = try c.decodeIfPresent([AIQuotaResetRecord].self, forKey: .quotaResetHistory) ?? []
         customNewsFeedURL = try c.decodeIfPresent(String.self, forKey: .customNewsFeedURL) ?? ""
         fxSourceDate = try c.decodeIfPresent(String.self, forKey: .fxSourceDate) ?? ""
         lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt) ?? .distantPast
         lastSyncError = try c.decodeIfPresent(String.self, forKey: .lastSyncError) ?? ""
+        migrateCatalogAndNewsIfNeeded()
     }
 
     public var hasLiveFX: Bool {
@@ -2991,11 +3458,57 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
     }
 
     public var availableRegionalServiceNames: [String] {
-        var ordered: [String] = []
-        for item in regionalSubscriptions where !ordered.contains(item.serviceName) {
-            ordered.append(item.serviceName)
+        var repByService: [String: (usd: Double, platform: AIQuotaPlatform)] = [:]
+        var uniqueNames: [String] = []
+        for item in regionalSubscriptions {
+            if repByService[item.serviceName] == nil {
+                uniqueNames.append(item.serviceName)
+            }
+            let usd = convertedAmount(item.localPrice, from: item.region.currencyCode, to: .usd)
+            if item.region == .us || repByService[item.serviceName] == nil {
+                repByService[item.serviceName] = (usd, item.platform)
+            }
         }
-        return ordered
+        return uniqueNames.sorted { lhs, rhs in
+            let lInfo = repByService[lhs] ?? (20.0, .openRouter)
+            let rInfo = repByService[rhs] ?? (20.0, .openRouter)
+            let lKey = Self.regionalServiceSortTuple(name: lhs, usd: lInfo.usd, platform: lInfo.platform)
+            let rKey = Self.regionalServiceSortTuple(name: rhs, usd: rInfo.usd, platform: rInfo.platform)
+            return lKey < rKey
+        }
+    }
+
+    private static func regionalServiceSortTuple(
+        name: String,
+        usd: Double,
+        platform: AIQuotaPlatform
+    ) -> (Int, Int, Int, String) {
+        let bracket: Int
+        if usd >= 150 {
+            bracket = 0
+        } else if usd >= 50 {
+            bracket = 1
+        } else {
+            bracket = 2
+        }
+        let priceBand = -Int((usd / 25.0).rounded())
+        let platOrder: Int = {
+            switch platform {
+            case .antigravity: return 0
+            case .claudeCode: return 1
+            case .codex: return 2
+            case .cursor: return 3
+            default: return 4
+            }
+        }()
+        return (bracket, priceBand, platOrder, name)
+    }
+
+    public var sortedSubscriptionTiers: [AISubscriptionTierItem] {
+        let fx = effectiveRate(for: "CNY")
+        return subscriptionTiers.sorted { lhs, rhs in
+            lhs.tierSortTuple(usdToCny: fx) < rhs.tierSortTuple(usdToCny: fx)
+        }
     }
 
     public func filteredRegionalItems(service: String? = nil) -> [AIRegionalSubscriptionItem] {
@@ -3035,7 +3548,59 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
 
     public static func defaultRegionalSubscriptions() -> [AIRegionalSubscriptionItem] {
         [
-            // ChatGPT Plus (US / TR / JP / HK / NG / UK)
+            // === Tier 1: ~$200 Flagship (20x / Ultra / Pro 200) ===
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (20x)", platform: .antigravity, region: .us, localPrice: 199.99, previousLocalPrice: 249.99, channelNote: "美区 Google One Ultra 20x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (20x)", platform: .antigravity, region: .tr, localPrice: 7299.99, previousLocalPrice: 8999.99, channelNote: "土区 Google One Ultra 20x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (20x)", platform: .antigravity, region: .jp, localPrice: 29800, previousLocalPrice: 36400, channelNote: "日区 Google One Ultra 20x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (20x)", platform: .antigravity, region: .hk, localPrice: 1580.0, previousLocalPrice: 1948.0, channelNote: "港区 Google One Ultra 20x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (20x)", platform: .antigravity, region: .gb, localPrice: 189.99, previousLocalPrice: 234.99, channelNote: "英区 Google One Ultra 20x"),
+
+            AIRegionalSubscriptionItem(serviceName: "Claude Ultra (20x)", platform: .claudeCode, region: .us, localPrice: 200.0, previousLocalPrice: 200.0, channelNote: "美区官网 20x 旗舰池"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Ultra (20x)", platform: .claudeCode, region: .tr, localPrice: 7199.99, previousLocalPrice: 6999.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Ultra (20x)", platform: .claudeCode, region: .jp, localPrice: 30000, previousLocalPrice: 30000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Ultra (20x)", platform: .claudeCode, region: .hk, localPrice: 1580.0, previousLocalPrice: 1580.0, channelNote: "港区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Ultra (20x)", platform: .claudeCode, region: .gb, localPrice: 180.0, previousLocalPrice: 180.0, channelNote: "英区官网"),
+
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 200", platform: .codex, region: .us, localPrice: 200.0, previousLocalPrice: 200.0, channelNote: "美区官网高配池"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 200", platform: .codex, region: .tr, localPrice: 7299.99, previousLocalPrice: 6999.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 200", platform: .codex, region: .jp, localPrice: 30000, previousLocalPrice: 30000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 200", platform: .codex, region: .hk, localPrice: 1580.0, previousLocalPrice: 1580.0, channelNote: "港区 App Store"),
+
+            AIRegionalSubscriptionItem(serviceName: "Cursor Ultra", platform: .cursor, region: .us, localPrice: 200.0, previousLocalPrice: 200.0, channelNote: "美区官网 20x 池"),
+            AIRegionalSubscriptionItem(serviceName: "Cursor Ultra", platform: .cursor, region: .tr, localPrice: 7299.99, previousLocalPrice: 6999.99, channelNote: "土区折算参考"),
+            AIRegionalSubscriptionItem(serviceName: "Cursor Ultra", platform: .cursor, region: .jp, localPrice: 30000, previousLocalPrice: 30000, channelNote: "日区官网参考"),
+            AIRegionalSubscriptionItem(serviceName: "Cursor Ultra", platform: .cursor, region: .hk, localPrice: 1560.0, previousLocalPrice: 1560.0, channelNote: "港区官网参考"),
+            AIRegionalSubscriptionItem(serviceName: "Cursor Ultra", platform: .cursor, region: .gb, localPrice: 160.0, previousLocalPrice: 160.0, channelNote: "英区官网参考"),
+
+            // === Tier 2: ~$100 Mid-High (5x / Max / Pro 100) ===
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (5x)", platform: .antigravity, region: .us, localPrice: 99.99, previousLocalPrice: 99.99, channelNote: "美区 Google One Ultra 5x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (5x)", platform: .antigravity, region: .tr, localPrice: 3699.99, previousLocalPrice: 3499.99, channelNote: "土区 Google One Ultra 5x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (5x)", platform: .antigravity, region: .jp, localPrice: 14900, previousLocalPrice: 14900, channelNote: "日区 Google One Ultra 5x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (5x)", platform: .antigravity, region: .hk, localPrice: 788.0, previousLocalPrice: 788.0, channelNote: "港区 Google One Ultra 5x"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Ultra (5x)", platform: .antigravity, region: .gb, localPrice: 94.99, previousLocalPrice: 94.99, channelNote: "英区 Google One Ultra 5x"),
+
+            AIRegionalSubscriptionItem(serviceName: "Claude Max (5x)", platform: .claudeCode, region: .us, localPrice: 100.0, previousLocalPrice: 100.0, channelNote: "美区官网 5x 扩容池"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Max (5x)", platform: .claudeCode, region: .tr, localPrice: 3599.99, previousLocalPrice: 3499.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Max (5x)", platform: .claudeCode, region: .jp, localPrice: 15000, previousLocalPrice: 15000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Max (5x)", platform: .claudeCode, region: .hk, localPrice: 788.0, previousLocalPrice: 788.0, channelNote: "港区 App Store"),
+
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 100", platform: .codex, region: .us, localPrice: 100.0, previousLocalPrice: 100.0, channelNote: "美区官网中档 Pro"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 100", platform: .codex, region: .tr, localPrice: 3649.99, previousLocalPrice: 3499.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 100", platform: .codex, region: .jp, localPrice: 15000, previousLocalPrice: 15000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro 100", platform: .codex, region: .hk, localPrice: 788.0, previousLocalPrice: 788.0, channelNote: "港区 App Store"),
+
+            // === Tier 3: ~$20–$30 Standard (Pro / Plus / SuperGrok) ===
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .us, localPrice: 19.99, previousLocalPrice: 19.99, channelNote: "美区 Google One"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .tr, localPrice: 719.99, previousLocalPrice: 649.99, channelNote: "土区 Google One"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .jp, localPrice: 2900, previousLocalPrice: 2900, channelNote: "日区 Google One"),
+            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 Google One"),
+
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .us, localPrice: 20.0, previousLocalPrice: 20.0, channelNote: "美区官网 / App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .tr, localPrice: 699.99, previousLocalPrice: 699.99, channelNote: "土区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .jp, localPrice: 3000, previousLocalPrice: 3000, channelNote: "日区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 App Store"),
+            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .gb, localPrice: 18.0, previousLocalPrice: 18.0, channelNote: "英区官网"),
+
             AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .us, localPrice: 20.0, previousLocalPrice: 20.0, channelNote: "美区官网 / App Store"),
             AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .tr, localPrice: 699.99, previousLocalPrice: 649.99, channelNote: "土区 App Store"),
             AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .jp, localPrice: 3000, previousLocalPrice: 3000, channelNote: "日区 App Store"),
@@ -3043,41 +3608,15 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
             AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .ng, localPrice: 31500, previousLocalPrice: 29900, channelNote: "尼区 App Store"),
             AIRegionalSubscriptionItem(serviceName: "ChatGPT Plus", platform: .codex, region: .gb, localPrice: 19.99, previousLocalPrice: 19.99, channelNote: "英区 App Store"),
 
-            // Claude Pro (US / TR / JP / HK / UK)
-            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .us, localPrice: 20.0, previousLocalPrice: 20.0, channelNote: "美区官网 / App Store"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .tr, localPrice: 699.99, previousLocalPrice: 699.99, channelNote: "土区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .jp, localPrice: 3000, previousLocalPrice: 3000, channelNote: "日区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Pro", platform: .claudeCode, region: .gb, localPrice: 18.0, previousLocalPrice: 18.0, channelNote: "英区官网"),
-
-            // Google AI Pro / Gemini (US / TR / JP / HK)
-            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .us, localPrice: 19.99, previousLocalPrice: 19.99, channelNote: "美区 Google One"),
-            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .tr, localPrice: 719.99, previousLocalPrice: 649.99, channelNote: "土区 Google One"),
-            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .jp, localPrice: 2900, previousLocalPrice: 2900, channelNote: "日区 Google One"),
-            AIRegionalSubscriptionItem(serviceName: "Google AI Pro", platform: .antigravity, region: .hk, localPrice: 158.0, previousLocalPrice: 158.0, channelNote: "港区 Google One"),
-
-            // SuperGrok (US / TR / JP / HK)
             AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .us, localPrice: 30.0, previousLocalPrice: 30.0, channelNote: "美区 X / Grok"),
             AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .tr, localPrice: 999.99, previousLocalPrice: 949.99, channelNote: "土区 App Store"),
             AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .jp, localPrice: 4500, previousLocalPrice: 4500, channelNote: "日区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .hk, localPrice: 238.0, previousLocalPrice: 238.0, channelNote: "港区 App Store"),
-
-            // Claude Max 5x (US / TR / JP / HK)
-            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .us, localPrice: 100.0, previousLocalPrice: 100.0, channelNote: "美区官网"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .tr, localPrice: 3599.99, previousLocalPrice: 3499.99, channelNote: "土区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .jp, localPrice: 15000, previousLocalPrice: 15000, channelNote: "日区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "Claude Max 5x", platform: .claudeCode, region: .hk, localPrice: 788.0, previousLocalPrice: 788.0, channelNote: "港区 App Store"),
-
-            // ChatGPT Pro (US / TR / JP / HK)
-            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .us, localPrice: 200.0, previousLocalPrice: 200.0, channelNote: "美区官网"),
-            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .tr, localPrice: 7299.99, previousLocalPrice: 6999.99, channelNote: "土区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .jp, localPrice: 30000, previousLocalPrice: 30000, channelNote: "日区 App Store"),
-            AIRegionalSubscriptionItem(serviceName: "ChatGPT Pro", platform: .codex, region: .hk, localPrice: 1580.0, previousLocalPrice: 1580.0, channelNote: "港区 App Store")
+            AIRegionalSubscriptionItem(serviceName: "SuperGrok", platform: .openRouter, region: .hk, localPrice: 238.0, previousLocalPrice: 238.0, channelNote: "港区 App Store")
         ]
     }
 
-    /// Curates AI quota info into at most 5 items (`1–2` tweets + `1–3` news items),
-    /// prioritizing live timestamped items newest-first while deduplicating by normalized title.
+    /// Curates AI feed into at most `maxTotal` items (balancing tweets & news, newest timestamp first),
+    /// strictly stripping legacy static reset-rule filler cards and deduplicating by normalized title.
     public static func curateQuotaFeed(
         _ items: [AIMarketNewsItem],
         maxTotal: Int = 5,
@@ -3087,11 +3626,13 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         var unique: [AIMarketNewsItem] = []
         var seenTitles = Set<String>()
         for item in items {
+            guard !item.isLegacyResetRuleItem, item.category != .resetRule else { continue }
             let norm = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !norm.isEmpty, seenTitles.insert(norm).inserted else { continue }
             unique.append(item)
         }
 
+        let now = Date()
         let sorted = unique.sorted { lhs, rhs in
             let lHasDate = lhs.publishedAt != nil
             let rHasDate = rhs.publishedAt != nil
@@ -3099,19 +3640,30 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
             if let ld = lhs.publishedAt, let rd = rhs.publishedAt, abs(ld.timeIntervalSince(rd)) > 1 {
                 return ld > rd
             }
-            if lhs.isResetHighlight != rhs.isResetHighlight {
-                return lhs.isResetHighlight
-            }
+            let lReset = lhs.isGenuineReset(relativeTo: now)
+            let rReset = rhs.isGenuineReset(relativeTo: now)
+            if lReset != rReset { return lReset }
             return false
         }
 
-        let tweets = Array(sorted.filter { $0.sourceKind == .tweet }.prefix(maxTweets))
-        let news = Array(sorted.filter { $0.sourceKind == .news }.prefix(maxNews))
+        let allTweets = sorted.filter { $0.sourceKind == .tweet }
+        let allNews = sorted.filter { $0.sourceKind == .news }
+        var tweets = Array(allTweets.prefix(maxTweets))
+        var news = Array(allNews.prefix(maxNews))
+
+        // If one channel has fewer items than its quota, fill remaining slots from the other channel up to `maxTotal`
+        if tweets.count + news.count < maxTotal {
+            let need = maxTotal - (tweets.count + news.count)
+            if tweets.count < maxTweets && allNews.count > news.count {
+                news.append(contentsOf: allNews.dropFirst(news.count).prefix(need))
+            } else if news.count < maxNews && allTweets.count > tweets.count {
+                tweets.append(contentsOf: allTweets.dropFirst(tweets.count).prefix(need))
+            }
+        }
 
         var combined: [AIMarketNewsItem] = []
         var ti = 0
         var ni = 0
-        // Interleave tweets (1–2) & news (1–3) ordered by timestamp so the feed stays balanced and capped at <= 5
         while combined.count < maxTotal && (ti < tweets.count || ni < news.count) {
             if ti < tweets.count && ni < news.count {
                 let tDate = tweets[ti].publishedAt ?? .distantPast
@@ -3134,143 +3686,571 @@ public struct AIPricingMarketSnapshot: Codable, Equatable, Sendable {
         return combined
     }
 
-    /// Pre-curated <= 5 items (`1–2` tweets + `1–3` news) ready for both in-app cards and Home Screen widgets.
+    /// Pre-curated <= 5 items ready for both in-app cards and Home Screen widgets.
     public var curatedQuotaNews: [AIMarketNewsItem] {
         Self.curateQuotaFeed(newsItems)
     }
 
+    /// Returns empty by default (no static reset-rule filler or fabricated reset records); live feed populates on refresh.
     public static func defaultCuratedXNews() -> [AIMarketNewsItem] {
+        []
+    }
+
+    /// Latest late-2026 flagship LLM API token pricing baseline (USD / 1M input & output tokens).
+    /// Automatically refreshed with live OpenRouter `/api/v1/models` rates on sync.
+    public static func defaultFlagshipTokenQuotes() -> [AITokenMarketQuote] {
         [
-            AIMarketNewsItem(
-                id: "v3-gemini-mohansolo-reset",
-                title: "Gemini / Antigravity 额度重置规则与 @_mohansolo 推文追踪",
-                summary: "Antigravity Pro / Ultra 采用 5 小时滚动请求窗口与周度模型池双层配额；每逢 Gemini 新模型发布、限流修复或算力池扩容，Varun Mohan (@_mohansolo) 会在服务端触发全量 quota reset。点右上角「刷新」即可同步最新推文时间与重置动态。",
-                authorHandle: "@_mohansolo",
-                category: .resetRule,
-                publishedLabel: "X 追踪 · 规则说明",
-                publishedAt: nil,
-                sourceKind: .tweet,
-                sourceURL: "https://x.com/_mohansolo",
-                isResetHighlight: true
+            AITokenMarketQuote(
+                id: "anthropic/claude-fable-5.2",
+                shortName: "Claude Fable 5.2",
+                providerCode: "CLD",
+                inputPerMillionUSD: 8.00,
+                outputPerMillionUSD: 40.00,
+                contextLengthK: 1000
             ),
-            AIMarketNewsItem(
-                id: "v3-codex-tibo-reset",
-                title: "OpenAI Codex 额度重置机制与 Tibo (@thsottiaux) 推文追踪",
-                summary: "Codex（ChatGPT Plus / Pro）采用 5 小时滚动任务窗口 + 7 天累计配额双层限制；Tibo (@thsottiaux) 发布的 reset 推文主要涵盖服务端全局重置、banked resets 补偿及限时双倍（2x）额度窗口。",
-                authorHandle: "@thsottiaux",
-                category: .resetRule,
-                publishedLabel: "X 追踪 · 规则说明",
-                publishedAt: nil,
-                sourceKind: .tweet,
-                sourceURL: "https://x.com/thsottiaux",
-                isResetHighlight: true
+            AITokenMarketQuote(
+                id: "anthropic/claude-opus-5.5",
+                shortName: "Claude Opus 5.5",
+                providerCode: "CLD",
+                inputPerMillionUSD: 5.00,
+                outputPerMillionUSD: 25.00,
+                contextLengthK: 1000
             ),
-            AIMarketNewsItem(
-                id: "v3-claude-reset-window",
-                title: "Claude Code (Pro / Max 5x / Max 20x) 重置窗口说明",
-                summary: "Claude Code 采用自首次发送消息起算的 5 小时滚动会话重置叠加 7 天滚动总上限，Sonnet 与 Opus 分池计算；Anthropic 状态页与新闻源监测到的额度变动会在此自动标注发布时间。",
-                authorHandle: "@ClaudeAI",
-                category: .resetRule,
-                publishedLabel: "官方机制 · 规则说明",
-                publishedAt: nil,
-                sourceKind: .news,
-                sourceURL: "https://status.anthropic.com",
-                isResetHighlight: true
+            AITokenMarketQuote(
+                id: "openai/gpt-6.2-astra",
+                shortName: "GPT-6.2 Astra",
+                providerCode: "CDX",
+                inputPerMillionUSD: 4.00,
+                outputPerMillionUSD: 20.00,
+                contextLengthK: 1050
             ),
-            AIMarketNewsItem(
-                id: "v3-cursor-quota-cycle",
-                title: "Cursor Pro / Ultra 月度快速请求重置周期",
-                summary: "Cursor 按个人账单周期每 30 天自动重置快速请求池（Pro 含 500 次 Fast Requests，Ultra 享高倍率池）；新旗舰模型上线首周常开启限免体验窗口。",
-                authorHandle: "@cursor_ai",
-                category: .resetRule,
-                publishedLabel: "官方机制 · 规则说明",
-                publishedAt: nil,
-                sourceKind: .news,
-                sourceURL: "https://cursor.com",
-                isResetHighlight: true
+            AITokenMarketQuote(
+                id: "openai/gpt-5.6-sol",
+                shortName: "GPT-5.6 Sol",
+                providerCode: "CDX",
+                inputPerMillionUSD: 5.00,
+                outputPerMillionUSD: 30.00,
+                contextLengthK: 1000
             ),
-            AIMarketNewsItem(
-                id: "v3-news-reset-digest",
-                title: "多源实时聚合：推文 1–2 条 + 新闻 1–3 条精选",
-                summary: "已接入 @_mohansolo、Tibo (@thsottiaux) 推文流及 Google News / Reddit / HN / OpenAI 与 Anthropic 状态新闻，自动解析发布时间并区分「额度重置预告」与「已重置记录」。",
-                authorHandle: "@AIResetWire",
-                category: .resetRule,
-                publishedLabel: "聚合说明",
-                publishedAt: nil,
-                sourceKind: .news,
-                sourceURL: "https://news.ycombinator.com",
-                isResetHighlight: false
+            AITokenMarketQuote(
+                id: "google/gemini-4-carbon",
+                shortName: "Gemini 4 Carbon",
+                providerCode: "AGY",
+                inputPerMillionUSD: 2.00,
+                outputPerMillionUSD: 12.00,
+                contextLengthK: 1000
+            ),
+            AITokenMarketQuote(
+                id: "google/gemini-4-hydrogen",
+                shortName: "Gemini 4 Hydrogen",
+                providerCode: "AGY",
+                inputPerMillionUSD: 1.50,
+                outputPerMillionUSD: 7.50,
+                contextLengthK: 1000
+            ),
+            AITokenMarketQuote(
+                id: "deepseek/deepseek-v4-pro",
+                shortName: "DeepSeek V4 Pro",
+                providerCode: "DSK",
+                inputPerMillionUSD: 0.90,
+                outputPerMillionUSD: 1.50,
+                contextLengthK: 128
+            ),
+            AITokenMarketQuote(
+                id: "x-ai/grok-4.7",
+                shortName: "Grok 4.7",
+                providerCode: "XAI",
+                inputPerMillionUSD: 2.00,
+                outputPerMillionUSD: 6.00,
+                contextLengthK: 256
             )
         ]
     }
 
-    /// Official published AI developer plan pricing tiers (user can toggle `isSubscribed` or edit prices)
+    /// Top weekly highest-call-volume OpenRouter API workhorse models baseline.
+    /// Automatically refreshed from live `openrouter.ai/api/v1/models?sort=top-weekly` on sync.
+    public static func defaultPopularTokenQuotes() -> [AITokenMarketQuote] {
+        [
+            AITokenMarketQuote(
+                id: "deepseek/deepseek-v4.1-flash",
+                shortName: "DeepSeek V4.1 Flash",
+                providerCode: "DSK",
+                inputPerMillionUSD: 0.10,
+                outputPerMillionUSD: 0.24,
+                contextLengthK: 128
+            ),
+            AITokenMarketQuote(
+                id: "deepseek/deepseek-v4-pro",
+                shortName: "DeepSeek V4 Pro",
+                providerCode: "DSK",
+                inputPerMillionUSD: 0.90,
+                outputPerMillionUSD: 1.50,
+                contextLengthK: 128
+            ),
+            AITokenMarketQuote(
+                id: "google/gemini-4-flash",
+                shortName: "Gemini 4 Flash",
+                providerCode: "AGY",
+                inputPerMillionUSD: 0.30,
+                outputPerMillionUSD: 1.50,
+                contextLengthK: 1000
+            ),
+            AITokenMarketQuote(
+                id: "z-ai/glm-5.3-flash",
+                shortName: "GLM-5.3 Flash",
+                providerCode: "GLM",
+                inputPerMillionUSD: 0.08,
+                outputPerMillionUSD: 0.22,
+                contextLengthK: 256
+            ),
+            AITokenMarketQuote(
+                id: "openai/gpt-luna",
+                shortName: "GPT-Luna Mini",
+                providerCode: "CDX",
+                inputPerMillionUSD: 0.25,
+                outputPerMillionUSD: 1.50,
+                contextLengthK: 400
+            ),
+            AITokenMarketQuote(
+                id: "anthropic/claude-sonnet-5.5",
+                shortName: "Claude Sonnet 5.5",
+                providerCode: "CLD",
+                inputPerMillionUSD: 2.00,
+                outputPerMillionUSD: 10.00,
+                contextLengthK: 1000
+            ),
+            AITokenMarketQuote(
+                id: "x-ai/grok-4-fast",
+                shortName: "Grok 4 Fast",
+                providerCode: "XAI",
+                inputPerMillionUSD: 0.40,
+                outputPerMillionUSD: 1.20,
+                contextLengthK: 256
+            ),
+            AITokenMarketQuote(
+                id: "qwen/qwen3.5-coder",
+                shortName: "Qwen 3.5 Coder",
+                providerCode: "QWN",
+                inputPerMillionUSD: 0.18,
+                outputPerMillionUSD: 0.60,
+                contextLengthK: 256
+            )
+        ]
+    }
+
+    public var effectiveMarketQuotes: [AITokenMarketQuote] {
+        marketQuotes.isEmpty ? Self.defaultFlagshipTokenQuotes() : marketQuotes
+    }
+
+    public var effectivePopularMarketQuotes: [AITokenMarketQuote] {
+        popularMarketQuotes.isEmpty ? Self.defaultPopularTokenQuotes() : popularMarketQuotes
+    }
+
+    public var activeTokenMarketQuotes: [AITokenMarketQuote] {
+        switch tokenRankingMode {
+        case .latestFlagship: return effectiveMarketQuotes
+        case .topWeeklyUsage: return effectivePopularMarketQuotes
+        }
+    }
+
+    public static func containsLegacyOutdatedQuotes(_ quotes: [AITokenMarketQuote]) -> Bool {
+        guard !quotes.isEmpty else { return true }
+        let legacyTokens = [
+            "claude-3.5", "claude-3.7", "claude-3-opus", "claude-sonnet-4", "claude-opus-4",
+            "gpt-4o", "gpt-4.1", "gpt-5.4", "gemini-pro-1.5", "gemini-2.5-pro", "gemini-3.8-flash",
+            "deepseek-chat", "deepseek-r1"
+        ]
+        return quotes.allSatisfy { q in
+            let low = q.id.lowercased()
+            return legacyTokens.contains(where: { low.contains($0) })
+        }
+    }
+
+    /// Official published AI developer plan pricing tiers grouped strictly by tier bracket
+    /// (Tier 1: ~$200 flagship -> Tier 2: $60–$100 mid-high -> Tier 3: ~$20 standard).
     public static func defaultOfficialSubscriptionTiers() -> [AISubscriptionTierItem] {
         [
+            // Tier 1 (~$200 Flagship)
+            AISubscriptionTierItem(
+                platform: .antigravity,
+                tierName: "Google AI Ultra (20x)",
+                monthlyPrice: 199.99,
+                currency: "USD",
+                quotaSummary: "顶档 · 20x Gemini 4 & AGY 池 · 30TB"
+            ),
             AISubscriptionTierItem(
                 platform: .claudeCode,
-                tierName: "Claude Max 20x",
+                tierName: "Claude Ultra (20x)",
                 monthlyPrice: 200,
                 currency: "USD",
-                quotaSummary: "Claude Code 重度 5H+7D 池"
-            ),
-            AISubscriptionTierItem(
-                platform: .claudeCode,
-                tierName: "Claude Max 5x",
-                monthlyPrice: 100,
-                currency: "USD",
-                quotaSummary: "Claude Code 5倍扩容池"
-            ),
-            AISubscriptionTierItem(
-                platform: .claudeCode,
-                tierName: "Claude Pro",
-                monthlyPrice: 20,
-                currency: "USD",
-                quotaSummary: "标准 5H 滚动窗口"
+                quotaSummary: "顶档 · 20x 重度推理池（免 5H 限流）"
             ),
             AISubscriptionTierItem(
                 platform: .codex,
-                tierName: "ChatGPT Pro",
+                tierName: "ChatGPT Pro 200",
                 monthlyPrice: 200,
                 currency: "USD",
-                quotaSummary: "Codex 高频工程配额"
-            ),
-            AISubscriptionTierItem(
-                platform: .codex,
-                tierName: "ChatGPT Plus",
-                monthlyPrice: 20,
-                currency: "USD",
-                quotaSummary: "Codex CLI 基础窗口"
+                quotaSummary: "顶档 · GPT-6 / Codex 高频工程池"
             ),
             AISubscriptionTierItem(
                 platform: .cursor,
                 tierName: "Cursor Ultra",
                 monthlyPrice: 200,
                 currency: "USD",
-                quotaSummary: "20x 旗舰模型请求池"
+                quotaSummary: "顶档 · 20x 旗舰模型高配额池"
+            ),
+
+            // Tier 2 ($60–$100 Mid-High)
+            AISubscriptionTierItem(
+                platform: .antigravity,
+                tierName: "Google AI Ultra (5x)",
+                monthlyPrice: 99.99,
+                currency: "USD",
+                quotaSummary: "进阶档 · 5x Gemini 4 & AGY 池 · 20TB"
+            ),
+            AISubscriptionTierItem(
+                platform: .claudeCode,
+                tierName: "Claude Max (5x)",
+                monthlyPrice: 100,
+                currency: "USD",
+                quotaSummary: "进阶档 · 5x Claude Code 扩容池"
+            ),
+            AISubscriptionTierItem(
+                platform: .codex,
+                tierName: "ChatGPT Pro 100",
+                monthlyPrice: 100,
+                currency: "USD",
+                quotaSummary: "进阶档 · Codex & 推理加速配额"
+            ),
+            AISubscriptionTierItem(
+                platform: .cursor,
+                tierName: "Cursor Pro+",
+                monthlyPrice: 60,
+                currency: "USD",
+                quotaSummary: "进阶档 · 3x 快速请求扩展池"
+            ),
+
+            // Tier 3 (~$20 Standard)
+            AISubscriptionTierItem(
+                platform: .antigravity,
+                tierName: "Google AI Pro",
+                monthlyPrice: 19.99,
+                currency: "USD",
+                quotaSummary: "标准档 · Gemini & AGY 订阅"
+            ),
+            AISubscriptionTierItem(
+                platform: .claudeCode,
+                tierName: "Claude Pro",
+                monthlyPrice: 20,
+                currency: "USD",
+                quotaSummary: "标准档 · Claude 订阅池"
+            ),
+            AISubscriptionTierItem(
+                platform: .codex,
+                tierName: "ChatGPT Plus",
+                monthlyPrice: 20,
+                currency: "USD",
+                quotaSummary: "标准档 · Codex CLI 配额"
             ),
             AISubscriptionTierItem(
                 platform: .cursor,
                 tierName: "Cursor Pro",
                 monthlyPrice: 20,
                 currency: "USD",
-                quotaSummary: "每月快速请求配额"
-            ),
-            AISubscriptionTierItem(
-                platform: .antigravity,
-                tierName: "Google AI Pro",
-                monthlyPrice: 19.99,
-                currency: "USD",
-                quotaSummary: "Gemini & AGY 标准订阅"
-            ),
-            AISubscriptionTierItem(
-                platform: .antigravity,
-                tierName: "Google AI Ultra",
-                monthlyPrice: 249.99,
-                currency: "USD",
-                quotaSummary: "最高阶 Agent 配额池"
+                quotaSummary: "标准档 · 月度快速请求池"
             )
         ]
+    }
+
+    /// Migrates persisted snapshots safely:
+    /// 1. Ensures BOTH Ultra subscription tiers appear in regional comparison & ledger without overwriting user edits.
+    /// 2. Removes legacy static reset-rule filler items and repairs misclassified non-reset news categories.
+    /// 3. Upgrades empty or strictly-outdated API token pricing quotes to the latest late-2026 baseline.
+    public mutating func migrateCatalogAndNewsIfNeeded(now: Date = Date()) {
+        // 1. Upgrade legacy single-tier regional names & ensure BOTH Ultra tiers are present at the top
+        for idx in regionalSubscriptions.indices {
+            switch regionalSubscriptions[idx].serviceName {
+            case "Google AI Ultra":
+                regionalSubscriptions[idx].serviceName = "Google AI Ultra (20x)"
+                if regionalSubscriptions[idx].region == .us && abs(regionalSubscriptions[idx].localPrice - 249.99) < 0.5 {
+                    regionalSubscriptions[idx].previousLocalPrice = 249.99
+                    regionalSubscriptions[idx].localPrice = 199.99
+                }
+            case "Claude Ultra (Max 20x)":
+                regionalSubscriptions[idx].serviceName = "Claude Ultra (20x)"
+            case "Claude Max 5x":
+                regionalSubscriptions[idx].serviceName = "Claude Max (5x)"
+            case "ChatGPT Pro":
+                regionalSubscriptions[idx].serviceName = "ChatGPT Pro 200"
+            default:
+                break
+            }
+        }
+        if selectedRegionalService == "Google AI Ultra" {
+            selectedRegionalService = "Google AI Ultra (20x)"
+        } else if selectedRegionalService == "Claude Ultra (Max 20x)" {
+            selectedRegionalService = "Claude Ultra (20x)"
+        } else if selectedRegionalService == "ChatGPT Pro" {
+            selectedRegionalService = "ChatGPT Pro 200"
+        }
+
+        let defaultsRegional = Self.defaultRegionalSubscriptions()
+        let existingRegionalServices = Set(regionalSubscriptions.map(\.serviceName))
+        let missingHighTierRegional = defaultsRegional.filter { item in
+            let low = item.serviceName.lowercased()
+            let isHighTier = item.isUltraTier || low.contains("max (5x)") || low.contains("pro 100")
+            return isHighTier && !existingRegionalServices.contains(item.serviceName)
+        }
+        if !missingHighTierRegional.isEmpty {
+            regionalSubscriptions.insert(contentsOf: missingHighTierRegional, at: 0)
+        }
+
+        // 2. Upgrade legacy single-tier ledger names & ensure BOTH Ultra tiers exist while preserving `isSubscribed`
+        for idx in subscriptionTiers.indices {
+            switch subscriptionTiers[idx].tierName {
+            case "Google AI Ultra":
+                subscriptionTiers[idx].tierName = "Google AI Ultra (20x)"
+                if abs(subscriptionTiers[idx].monthlyPrice - 249.99) < 0.5 {
+                    subscriptionTiers[idx].monthlyPrice = 199.99
+                }
+            case "Claude Max 20x", "Claude Ultra (Max 20x)":
+                subscriptionTiers[idx].tierName = "Claude Ultra (20x)"
+            case "Claude Max 5x":
+                subscriptionTiers[idx].tierName = "Claude Max (5x)"
+            case "ChatGPT Pro":
+                subscriptionTiers[idx].tierName = "ChatGPT Pro 200"
+            default:
+                break
+            }
+        }
+        let defaultsTiers = Self.defaultOfficialSubscriptionTiers()
+        let existingTierNames = Set(subscriptionTiers.map { $0.tierName.lowercased() })
+        var missingTiers: [AISubscriptionTierItem] = []
+        for tier in defaultsTiers {
+            let low = tier.tierName.lowercased()
+            if !existingTierNames.contains(low) {
+                missingTiers.append(tier)
+            }
+        }
+        if !missingTiers.isEmpty {
+            subscriptionTiers.append(contentsOf: missingTiers)
+        }
+        let cnyRate = effectiveRate(for: "CNY")
+        subscriptionTiers.sort { lhs, rhs in
+            lhs.tierSortTuple(usdToCny: cnyRate) < rhs.tierSortTuple(usdToCny: cnyRate)
+        }
+
+        // 3. Strip legacy static reset-rule filler items and fix misclassified non-reset news categories
+        newsItems = newsItems.compactMap { item -> AIMarketNewsItem? in
+            guard !item.isLegacyResetRuleItem, item.category != .resetRule else { return nil }
+            var fixed = item
+            let accurateCat = fixed.resolvedCategory(relativeTo: now)
+            fixed.category = accurateCat
+            fixed.isResetHighlight = accurateCat.isResetCategory
+            if fixed.summary.contains("点按查看原文") || fixed.summary.contains("点按阅读原文") {
+                fixed.summary = fixed.summary
+                    .replacingOccurrences(of: "，点按查看原文。", with: "。")
+                    .replacingOccurrences(of: "，点按阅读原文或前往 X 核对。", with: "。")
+            }
+            return fixed
+        }
+
+        // 4. Upgrade empty or outdated token quotes to latest late-2026 baseline
+        if Self.containsLegacyOutdatedQuotes(marketQuotes) {
+            marketQuotes = Self.defaultFlagshipTokenQuotes()
+        }
+        if popularMarketQuotes.isEmpty {
+            popularMarketQuotes = Self.defaultPopularTokenQuotes()
+        }
+
+        // 5. Persist genuine reset news timestamps into `quotaResetHistory` so Reset Calendar retains them
+        recordResetHistoryFromNews(newsItems, now: now)
+    }
+
+    public mutating func recordResetHistoryFromNews(_ items: [AIMarketNewsItem], now: Date = Date()) {
+        var existingIDs = Set(quotaResetHistory.map(\.id))
+        for item in items {
+            guard let pubDate = item.publishedAt else { continue }
+            let cat = item.resolvedCategory(relativeTo: now)
+            guard cat.isResetCategory else { continue }
+            let recID = "news-\(item.id)"
+            let status: AIQuotaResetStatus = (cat == .quotaReset) ? .upcoming : .completed
+            let platformName: String = {
+                let hay = (item.authorHandle + " " + item.title).lowercased()
+                if hay.contains("mohansolo") || hay.contains("gemini") || hay.contains("antigravity") { return "Antigravity / Gemini" }
+                if hay.contains("thsottiaux") || hay.contains("tibo") || hay.contains("codex") || hay.contains("openai") { return "Codex / OpenAI" }
+                if hay.contains("claude") || hay.contains("anthropic") { return "Claude Code" }
+                if hay.contains("cursor") { return "Cursor" }
+                return item.authorHandle.isEmpty ? "AI 平台" : item.authorHandle
+            }()
+            if let idx = quotaResetHistory.firstIndex(where: { $0.id == recID }) {
+                quotaResetHistory[idx].status = status
+            } else if existingIDs.insert(recID).inserted {
+                quotaResetHistory.append(
+                    AIQuotaResetRecord(
+                        id: recID,
+                        date: pubDate,
+                        platformName: platformName,
+                        title: item.title,
+                        detail: item.summary,
+                        status: status,
+                        windowKind: AIQuotaResetWindowKind.infer(from: item.title + " " + item.summary),
+                        isUserManual: false
+                    )
+                )
+            }
+        }
+        quotaResetHistory.sort { $0.date > $1.date }
+        if quotaResetHistory.count > 60 {
+            quotaResetHistory = Array(quotaResetHistory.prefix(60))
+        }
+    }
+
+    /// Combines real account rolling/weekly reset schedules, persisted reset history, and genuine reset news
+    /// into deduplicated calendar events clearly categorized as `已重置` (`.completed`) or `即将重置` (`.upcoming`).
+    public func resetCalendarEvents(accounts: [AIQuotaAccount], now: Date = Date()) -> [AIQuotaResetCalendarEvent] {
+        let cal = Calendar.current
+        var events: [AIQuotaResetCalendarEvent] = []
+        var seenKeys = Set<String>()
+
+        func dayBucket(_ date: Date) -> String {
+            let comps = cal.dateComponents([.year, .month, .day], from: date)
+            return "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)"
+        }
+
+        func appendIfUnique(_ ev: AIQuotaResetCalendarEvent, dedupeKey: String) {
+            if seenKeys.insert(dedupeKey).inserted {
+                events.append(ev)
+            }
+        }
+
+        // 1. Real account reset cycles (weekly + 5H rolling windows)
+        for acc in accounts where acc.isEnabled && acc.hasRealData && acc.metricKind == .rollingWindow {
+            let plat = acc.displayTitle
+            if acc.hasValidWeekly && acc.hasWeeklyReset {
+                let target = acc.weeklyResetDate
+                let delta = target.timeIntervalSince(now)
+                if delta > -86400 * 31 && delta < 86400 * 60 {
+                    let st: AIQuotaResetStatus = delta > 0 ? .upcoming : .completed
+                    let key = "acc-wk-\(acc.id.uuidString)-\(dayBucket(target))-\(st.rawValue)"
+                    appendIfUnique(
+                        AIQuotaResetCalendarEvent(
+                            id: key,
+                            date: target,
+                            platformName: plat,
+                            title: st == .upcoming ? "周配额即将重置" : "周配额已完成重置",
+                            detail: "\(plat) 7日配额重置节点",
+                            status: st,
+                            windowKind: .weekly,
+                            sourceBadge: "账号周期",
+                            isUserManual: false
+                        ),
+                        dedupeKey: key
+                    )
+                }
+                // Derive the most recent completed weekly cycle start (`weeklyResetDate - 7d`)
+                if let prevCycle = cal.date(byAdding: .day, value: -7, to: target), prevCycle <= now {
+                    let key = "acc-wk-prev-\(acc.id.uuidString)-\(dayBucket(prevCycle))"
+                    appendIfUnique(
+                        AIQuotaResetCalendarEvent(
+                            id: key,
+                            date: prevCycle,
+                            platformName: plat,
+                            title: "上周配额已重置",
+                            detail: "\(plat) 上一周期 7日配额起点",
+                            status: .completed,
+                            windowKind: .weekly,
+                            sourceBadge: "账号周期",
+                            isUserManual: false
+                        ),
+                        dedupeKey: key
+                    )
+                }
+            }
+
+            if acc.hasValidFiveHour && acc.hasFiveHourReset {
+                let target = acc.resetDate
+                let delta = target.timeIntervalSince(now)
+                if delta > -86400 * 7 && delta < 86400 * 7 {
+                    let st: AIQuotaResetStatus = delta > 0 ? .upcoming : .completed
+                    let key = "acc-5h-\(acc.id.uuidString)-\(dayBucket(target))-\(st.rawValue)"
+                    appendIfUnique(
+                        AIQuotaResetCalendarEvent(
+                            id: key,
+                            date: target,
+                            platformName: plat,
+                            title: st == .upcoming ? "5H 窗口即将重置" : "5H 窗口已重置",
+                            detail: "\(plat) 滚动窗口重置时刻",
+                            status: st,
+                            windowKind: .fiveHour,
+                            sourceBadge: "账号周期",
+                            isUserManual: false
+                        ),
+                        dedupeKey: key
+                    )
+                }
+            }
+        }
+
+        // 2. Persisted reset history (auto-logged account resets + historical reset news + user-marked dates)
+        for rec in quotaResetHistory {
+            let effectiveStatus: AIQuotaResetStatus = {
+                if rec.isUserManual { return rec.status }
+                if rec.status == .upcoming && rec.date < now.addingTimeInterval(-3600) {
+                    return .completed
+                }
+                return rec.status
+            }()
+            let key = "hist-\(rec.id)"
+            appendIfUnique(
+                AIQuotaResetCalendarEvent(
+                    id: rec.id,
+                    date: rec.date,
+                    platformName: rec.platformName,
+                    title: rec.title,
+                    detail: rec.detail,
+                    status: effectiveStatus,
+                    windowKind: rec.windowKind,
+                    sourceBadge: rec.isUserManual ? "手动标记" : "历史记录",
+                    isUserManual: rec.isUserManual
+                ),
+                dedupeKey: key
+            )
+        }
+
+        // 3. Live genuine reset news items not yet in history
+        for item in newsItems {
+            guard let pubDate = item.publishedAt else { continue }
+            let cat = item.resolvedCategory(relativeTo: now)
+            guard cat.isResetCategory else { continue }
+            let histKey = "hist-news-\(item.id)"
+            guard !seenKeys.contains(histKey) else { continue }
+            let st: AIQuotaResetStatus = (cat == .quotaReset) ? .upcoming : .completed
+            let plat: String = {
+                let hay = (item.authorHandle + " " + item.title).lowercased()
+                if hay.contains("mohansolo") || hay.contains("gemini") || hay.contains("antigravity") { return "Antigravity / Gemini" }
+                if hay.contains("thsottiaux") || hay.contains("tibo") || hay.contains("codex") || hay.contains("openai") { return "Codex / OpenAI" }
+                if hay.contains("claude") || hay.contains("anthropic") { return "Claude Code" }
+                if hay.contains("cursor") { return "Cursor" }
+                return item.authorHandle.isEmpty ? "官方快讯" : item.authorHandle
+            }()
+            appendIfUnique(
+                AIQuotaResetCalendarEvent(
+                    id: "live-\(item.id)",
+                    date: pubDate,
+                    platformName: plat,
+                    title: item.title,
+                    detail: item.summary,
+                    status: st,
+                    windowKind: AIQuotaResetWindowKind.infer(from: item.title + " " + item.summary),
+                    sourceBadge: item.sourceKind.labelCN,
+                    isUserManual: false
+                ),
+                dedupeKey: histKey
+            )
+        }
+
+        return events.sorted { $0.date < $1.date }
     }
 }
 

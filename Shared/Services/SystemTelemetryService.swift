@@ -3,6 +3,18 @@ import Darwin
 #if canImport(UIKit)
 import UIKit
 #endif
+#if !KIWI_WIDGET_EXTENSION
+import Combine
+#if canImport(Network)
+import Network
+#endif
+#if canImport(CoreTelephony)
+import CoreTelephony
+#endif
+#if canImport(NetworkExtension)
+import NetworkExtension
+#endif
+#endif
 
 // MARK: - Real-Time iPhone Hardware Telemetry (Darwin Mach Kernel + FileManager + UIDevice)
 
@@ -326,3 +338,296 @@ public final class SystemTelemetryService: @unchecked Sendable {
         #endif
     }
 }
+
+#if !KIWI_WIDGET_EXTENSION
+public enum KIWILiveNetworkKind: String, Equatable, Sendable {
+    case wifi
+    case cellular5G
+    case cellular4G
+    case cellular3G
+    case cellular2G
+    case cellularNoData
+    case ethernet
+    case offline
+
+    public var badgeGapText: String {
+        switch self {
+        case .wifi: return ""
+        case .cellular5G: return "5G"
+        case .cellular4G: return "4G"
+        case .cellular3G: return "3G"
+        case .cellular2G: return "2G"
+        case .cellularNoData: return ""
+        case .ethernet: return "LAN"
+        case .offline: return ""
+        }
+    }
+
+    public var badgeSymbolName: String {
+        switch self {
+        case .wifi: return "wifi"
+        case .cellular5G, .cellular4G, .cellular3G, .cellular2G, .cellularNoData: return "cellularbars"
+        case .ethernet: return "network"
+        case .offline: return "wifi.slash"
+        }
+    }
+
+    public var isOffline: Bool {
+        self == .offline
+    }
+}
+
+/// Real-time main-app monitor for live iPhone battery level, charging state, and active network type
+/// (`Wi-Fi` / `5G` / `4G` / `3G` / `Cellular Voice` / `Offline`) so the iPhone Duo preview model always matches actual device state.
+@MainActor
+public final class KIWILiveDeviceStatusMonitor: ObservableObject {
+    public static let shared = KIWILiveDeviceStatusMonitor()
+
+    @Published public private(set) var batteryLevel: Double = 0.85
+    @Published public private(set) var isCharging: Bool = false
+    @Published public private(set) var hasLiveBatteryReading: Bool = false
+    @Published public private(set) var networkKind: KIWILiveNetworkKind = .wifi
+    @Published public private(set) var signalStrength: Double = 1.0 // 0.0...1.0 synced for cellularbars / wifi variableValue
+    @Published public private(set) var cellularSignalStrength: Double = 0.68 // 0.0...1.0 synced for Wi-Fi bottom 4 cellular dots
+
+    #if canImport(Network)
+    private var pathMonitor: NWPathMonitor?
+    private let monitorQueue = DispatchQueue(label: "com.kiwi.liveDeviceStatus.network", qos: .utility)
+    #endif
+    #if canImport(CoreTelephony)
+    private let telephonyInfo = CTTelephonyNetworkInfo()
+    #endif
+    private var observers: [NSObjectProtocol] = []
+    private var isStarted: Bool = false
+
+    private init() {
+        startIfNeeded()
+    }
+
+    public func startIfNeeded() {
+        guard !isStarted else { return }
+        isStarted = true
+
+        #if canImport(UIKit)
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        refreshBatteryNow()
+
+        let nc = NotificationCenter.default
+        let levelObs = nc.addObserver(
+            forName: UIDevice.batteryLevelDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshBatteryNow()
+            }
+        }
+        let stateObs = nc.addObserver(
+            forName: UIDevice.batteryStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshBatteryNow()
+            }
+        }
+        let fgObs = nc.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNow()
+            }
+        }
+        observers.append(contentsOf: [levelObs, stateObs, fgObs])
+        #if canImport(CoreTelephony)
+        let radioObs = nc.addObserver(
+            forName: NSNotification.Name.CTServiceRadioAccessTechnologyDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNetworkAndSignalNow()
+            }
+        }
+        observers.append(radioObs)
+        #endif
+        #endif
+
+        #if canImport(Network)
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let resolved = Self.resolveNetworkStatus(from: path)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.networkKind != resolved.kind {
+                    self.networkKind = resolved.kind
+                }
+                if abs(self.signalStrength - resolved.estimatedStrength) > 0.02 {
+                    self.signalStrength = resolved.estimatedStrength
+                }
+                if abs(self.cellularSignalStrength - resolved.cellularStrength) > 0.02 {
+                    self.cellularSignalStrength = resolved.cellularStrength
+                }
+                if resolved.kind == .wifi {
+                    self.refreshLiveWiFiSignalStrength()
+                }
+            }
+        }
+        monitor.start(queue: monitorQueue)
+        self.pathMonitor = monitor
+        #endif
+    }
+
+    public func refreshNow() {
+        refreshBatteryNow()
+        refreshNetworkAndSignalNow()
+    }
+
+    private func refreshNetworkAndSignalNow() {
+        #if canImport(Network)
+        if let path = pathMonitor?.currentPath {
+            let resolved = Self.resolveNetworkStatus(from: path)
+            if networkKind != resolved.kind {
+                networkKind = resolved.kind
+            }
+            if abs(signalStrength - resolved.estimatedStrength) > 0.02 {
+                signalStrength = resolved.estimatedStrength
+            }
+            if abs(cellularSignalStrength - resolved.cellularStrength) > 0.02 {
+                cellularSignalStrength = resolved.cellularStrength
+            }
+            if resolved.kind == .wifi {
+                refreshLiveWiFiSignalStrength()
+            }
+        }
+        #endif
+    }
+
+    private func refreshLiveWiFiSignalStrength() {
+        #if canImport(NetworkExtension)
+        NEHotspotNetwork.fetchCurrent { [weak self] hotspot in
+            guard let hotspot else { return }
+            let raw = hotspot.signalStrength
+            guard raw > 0.0 else { return }
+            let clamped = min(max(raw, 0.25), 1.0)
+            Task { @MainActor [weak self] in
+                guard let self, self.networkKind == .wifi else { return }
+                if abs(self.signalStrength - clamped) > 0.02 {
+                    self.signalStrength = clamped
+                }
+            }
+        }
+        #endif
+    }
+
+    private func refreshBatteryNow() {
+        #if canImport(UIKit)
+        if !UIDevice.current.isBatteryMonitoringEnabled {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+        }
+        let rawLevel = UIDevice.current.batteryLevel
+        let state = UIDevice.current.batteryState
+        if rawLevel >= 0 {
+            let clamped = min(max(Double(rawLevel), 0.0), 1.0)
+            let charging = (state == .charging || state == .full)
+            hasLiveBatteryReading = true
+            if abs(batteryLevel - clamped) > 0.001 {
+                batteryLevel = clamped
+            }
+            if isCharging != charging {
+                isCharging = charging
+            }
+        }
+        #endif
+    }
+
+    #if canImport(Network)
+    nonisolated private static func resolveNetworkStatus(from path: Network.NWPath) -> (kind: KIWILiveNetworkKind, estimatedStrength: Double, cellularStrength: Double) {
+        let activeRadio = resolveActiveCellularRadioGeneration()
+        let cellStrength = estimatedCellularStrength(for: activeRadio, constrained: path.isConstrained)
+
+        guard path.status == .satisfied else {
+            if let _ = activeRadio {
+                // Cellular voice/carrier radio is attached while Wi-Fi & mobile data are disabled
+                // (matches real iPhone Duo: cellular bars inside open arc, empty bottom gap).
+                return (.cellularNoData, cellStrength, cellStrength)
+            }
+            return (.offline, 0.0, 0.0)
+        }
+        if path.usesInterfaceType(.wifi) {
+            let wifiStrength = path.isConstrained ? 0.62 : 1.0
+            return (.wifi, wifiStrength, cellStrength)
+        }
+        if path.usesInterfaceType(.wiredEthernet) {
+            return (.ethernet, 1.0, cellStrength)
+        }
+        if path.usesInterfaceType(.cellular) {
+            let gen = activeRadio ?? .cellular5G
+            let adjusted = estimatedCellularStrength(for: gen, constrained: path.isConstrained)
+            return (gen, adjusted, adjusted)
+        }
+        return (.wifi, 0.85, cellStrength)
+    }
+    #endif
+
+    /// Maps cellular radio generation to SF Symbols `cellularbars` variableValue (4-bar thresholds: 0.25 / 0.50 / 0.75 / 1.0).
+    nonisolated private static func estimatedCellularStrength(for gen: KIWILiveNetworkKind?, constrained: Bool) -> Double {
+        guard let gen else { return 0.0 }
+        let base: Double = {
+            switch gen {
+            case .cellular5G: return 0.95 // 4 bars
+            case .cellular4G: return 0.68 // 3 bars (matches SF Symbol 3/4 threshold <= 0.75)
+            case .cellular3G: return 0.45 // 2 bars
+            case .cellular2G: return 0.22 // 1 bar
+            default: return 0.68
+            }
+        }()
+        return constrained ? max(0.22, base - 0.25) : base
+    }
+
+    nonisolated private static func resolveActiveCellularRadioGeneration() -> KIWILiveNetworkKind? {
+        #if canImport(CoreTelephony)
+        let info = CTTelephonyNetworkInfo()
+        if let activeID = info.dataServiceIdentifier,
+           let preferred = info.serviceCurrentRadioAccessTechnology?[activeID],
+           !preferred.isEmpty {
+            return mapRadioAccessTechnology(preferred)
+        }
+        if let first = info.serviceCurrentRadioAccessTechnology?.values.first(where: { !$0.isEmpty }) {
+            return mapRadioAccessTechnology(first)
+        }
+        #endif
+        return nil
+    }
+
+    #if canImport(CoreTelephony)
+    nonisolated private static func mapRadioAccessTechnology(_ tech: String) -> KIWILiveNetworkKind {
+        if #available(iOS 14.1, *) {
+            if tech == CTRadioAccessTechnologyNRNSA || tech == CTRadioAccessTechnologyNR {
+                return .cellular5G
+            }
+        }
+        switch tech {
+        case CTRadioAccessTechnologyLTE:
+            return .cellular4G
+        case CTRadioAccessTechnologyWCDMA,
+             CTRadioAccessTechnologyHSDPA,
+             CTRadioAccessTechnologyHSUPA,
+             CTRadioAccessTechnologyCDMAEVDORev0,
+             CTRadioAccessTechnologyCDMAEVDORevA,
+             CTRadioAccessTechnologyCDMAEVDORevB,
+             CTRadioAccessTechnologyeHRPD:
+            return .cellular3G
+        case CTRadioAccessTechnologyEdge,
+             CTRadioAccessTechnologyGPRS,
+             CTRadioAccessTechnologyCDMA1x:
+            return .cellular2G
+        default:
+            return .cellular4G
+        }
+    }
+    #endif
+}
+#endif

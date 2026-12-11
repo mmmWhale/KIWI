@@ -24,6 +24,34 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private let lyricsLock = NSLock()
+    private var lyricsCache: [String: CachedLyricsEntry] = [:]
+    private var inFlightLyricsKeys: Set<String> = []
+
+    private struct CachedLyricsEntry {
+        let trackKey: String
+        let parsed: KIWILyricsParser.ParsedLyrics
+        let isMiss: Bool
+        let fetchedAt: Date
+    }
+
+    private static let lyricsURLSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 3.5
+        cfg.timeoutIntervalForResource = 4.0
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.httpMaximumConnectionsPerHost = 2
+        return URLSession(configuration: cfg)
+    }()
+
+    private struct LRCLIBResponse: Decodable {
+        let trackName: String?
+        let artistName: String?
+        let syncedLyrics: String?
+        let plainLyrics: String?
+        let instrumental: Bool?
+    }
     #if canImport(AVFoundation)
     private var pauseHolderPlayer: AVAudioPlayer?
     private var isHoldingThirdPartyPause: Bool = false
@@ -209,6 +237,7 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
                 updated.isSystemPlaying = true
                 updated.isOtherAppAudioPlaying = false
                 updated.isThirdPartyPausedByKIWI = false
+                applyLocalOrCachedLyrics(to: &updated, mediaItemLyrics: item.lyrics)
                 return updated
             }
 
@@ -226,6 +255,7 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
                     updated.albumTitle = ""
                     updated.elapsedSeconds = 0
                     updated.durationSeconds = 0
+                    clearLyrics(in: &updated)
                 }
                 return updated
             }
@@ -249,6 +279,7 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
                 updated.isSystemPlaying = false
                 updated.isOtherAppAudioPlaying = false
                 updated.isThirdPartyPausedByKIWI = false
+                applyLocalOrCachedLyrics(to: &updated, mediaItemLyrics: item.lyrics)
                 return updated
             }
         }
@@ -276,6 +307,7 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
             updated.albumTitle = ""
             updated.elapsedSeconds = 0
             updated.durationSeconds = 0
+            clearLyrics(in: &updated)
         }
         return updated
     }
@@ -360,13 +392,228 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
         case .nextTrack:
             player.skipToNextItem()
         case .previousTrack:
-            if player.currentPlaybackTime > 3.5 {
-                player.skipToBeginning()
-            } else {
-                player.skipToPreviousItem()
-            }
+            player.skipToPreviousItem()
         }
         #endif
+    }
+
+    public func sampleSystemMusicAfterSkip(existing: NowPlayingSnapshot, previousTitle: String) async -> NowPlayingSnapshot {
+        try? await Task.sleep(nanoseconds: 260_000_000)
+        var sampled = sampleSystemMusic(existing: existing)
+        let prevTrimmed = previousTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !prevTrimmed.isEmpty && sampled.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines) == prevTrimmed {
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            sampled = sampleSystemMusic(existing: existing)
+        }
+        return sampled
+    }
+
+    // MARK: - Lyrics Extraction, Caching & Lightweight LRCLIB Synced Fetcher
+
+    private func clearLyrics(in snap: inout NowPlayingSnapshot) {
+        snap.currentLyricLine = ""
+        snap.timedLyrics = []
+        snap.lyricsLines = []
+        snap.lyricsTrackKey = ""
+    }
+
+    private func cachedLyricsEntry(for trackKey: String, now: Date = Date()) -> CachedLyricsEntry? {
+        lyricsLock.lock()
+        defer { lyricsLock.unlock() }
+        guard let entry = lyricsCache[trackKey] else { return nil }
+        let ttl: TimeInterval = entry.isMiss ? 15 * 60 : 6 * 60 * 60
+        if abs(now.timeIntervalSince(entry.fetchedAt)) > ttl {
+            lyricsCache.removeValue(forKey: trackKey)
+            return nil
+        }
+        return entry
+    }
+
+    private func storeLyricsCache(trackKey: String, parsed: KIWILyricsParser.ParsedLyrics, isMiss: Bool) {
+        lyricsLock.lock()
+        defer { lyricsLock.unlock() }
+        if lyricsCache.count >= 64,
+           let oldestKey = lyricsCache.min(by: { $0.value.fetchedAt < $1.value.fetchedAt })?.key {
+            lyricsCache.removeValue(forKey: oldestKey)
+        }
+        lyricsCache[trackKey] = CachedLyricsEntry(
+            trackKey: trackKey,
+            parsed: parsed,
+            isMiss: isMiss,
+            fetchedAt: Date()
+        )
+    }
+
+    private func applyCompactLyrics(
+        _ parsed: KIWILyricsParser.ParsedLyrics,
+        trackKey: String,
+        to updated: inout NowPlayingSnapshot
+    ) {
+        let compact = KIWILyricsParser.compactPayload(from: parsed, elapsedSeconds: updated.elapsedSeconds)
+        updated.timedLyrics = compact.timed
+        updated.lyricsLines = compact.plain
+        updated.currentLyricLine = compact.currentLine
+        updated.lyricsTrackKey = trackKey
+    }
+
+    private func applyLocalOrCachedLyrics(to updated: inout NowPlayingSnapshot, mediaItemLyrics: String?) {
+        let trackKey = NowPlayingSnapshot.normalizedLyricsKey(title: updated.trackTitle, artist: updated.artistName)
+        guard !trackKey.isEmpty else {
+            clearLyrics(in: &updated)
+            return
+        }
+
+        if let cached = cachedLyricsEntry(for: trackKey), !cached.isMiss, !cached.parsed.isEmpty {
+            applyCompactLyrics(cached.parsed, trackKey: trackKey, to: &updated)
+            return
+        }
+
+        if updated.lyricsTrackKey != trackKey {
+            clearLyrics(in: &updated)
+        }
+
+        if let rawLocal = mediaItemLyrics, !rawLocal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let parsed = KIWILyricsParser.parse(raw: rawLocal)
+            if !parsed.isEmpty {
+                storeLyricsCache(trackKey: trackKey, parsed: parsed, isMiss: false)
+                applyCompactLyrics(parsed, trackKey: trackKey, to: &updated)
+                return
+            }
+        }
+    }
+
+    private func beginLyricsFetch(for trackKey: String) -> Bool {
+        lyricsLock.withLock {
+            if inFlightLyricsKeys.contains(trackKey) {
+                return false
+            }
+            inFlightLyricsKeys.insert(trackKey)
+            return true
+        }
+    }
+
+    private func endLyricsFetch(for trackKey: String) {
+        _ = lyricsLock.withLock {
+            inFlightLyricsKeys.remove(trackKey)
+        }
+    }
+
+    /// Resolves synced/plain lyrics via cached local/LRCLIB lookup with strict timeout & negative cache.
+    /// Returns a snapshot copy with updated lyrics fields, or `nil` if already current or unavailable.
+    public func resolveLyricsIfNeeded(
+        for snapshot: NowPlayingSnapshot,
+        timeoutSeconds: TimeInterval = 3.5,
+        allowSearchFallback: Bool = true
+    ) async -> NowPlayingSnapshot? {
+        guard !snapshot.effectiveShowsSoundscape, snapshot.hasSystemTrack else { return nil }
+        let title = snapshot.trackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = snapshot.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trackKey = NowPlayingSnapshot.normalizedLyricsKey(title: title, artist: artist)
+        guard !trackKey.isEmpty else { return nil }
+
+        if snapshot.lyricsTrackKey == trackKey,
+           (!snapshot.timedLyrics.isEmpty || !snapshot.lyricsLines.isEmpty) {
+            return nil
+        }
+
+        if let cached = cachedLyricsEntry(for: trackKey) {
+            guard !cached.isMiss, !cached.parsed.isEmpty else { return nil }
+            var copy = snapshot
+            applyCompactLyrics(cached.parsed, trackKey: trackKey, to: &copy)
+            return copy
+        }
+
+        guard beginLyricsFetch(for: trackKey) else { return nil }
+        defer { endLyricsFetch(for: trackKey) }
+
+        var parsed = await fetchLRCLIBGet(title: title, artist: artist, timeoutSeconds: timeoutSeconds)
+        if parsed.isEmpty && allowSearchFallback {
+            parsed = await fetchLRCLIBSearch(title: title, artist: artist, timeoutSeconds: min(timeoutSeconds, 3.0))
+        }
+
+        if parsed.isEmpty {
+            storeLyricsCache(trackKey: trackKey, parsed: parsed, isMiss: true)
+            return nil
+        }
+
+        storeLyricsCache(trackKey: trackKey, parsed: parsed, isMiss: false)
+        var copy = snapshot
+        applyCompactLyrics(parsed, trackKey: trackKey, to: &copy)
+        return copy
+    }
+
+    private func fetchLRCLIBGet(title: String, artist: String, timeoutSeconds: TimeInterval) async -> KIWILyricsParser.ParsedLyrics {
+        var comps = URLComponents(string: "https://lrclib.net/api/get")
+        var items: [URLQueryItem] = [URLQueryItem(name: "track_name", value: title)]
+        if !artist.isEmpty {
+            items.append(URLQueryItem(name: "artist_name", value: artist))
+        }
+        comps?.queryItems = items
+        guard let url = comps?.url else { return .empty }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = max(1.0, min(timeoutSeconds, 4.0))
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("KIWI-iOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        do {
+            let (data, response) = try await Self.lyricsURLSession.data(for: req)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  data.count <= 256_000 else {
+                return .empty
+            }
+            let record = try JSONDecoder().decode(LRCLIBResponse.self, from: data)
+            return parseLRCLIBRecord(record)
+        } catch {
+            return .empty
+        }
+    }
+
+    private func fetchLRCLIBSearch(title: String, artist: String, timeoutSeconds: TimeInterval) async -> KIWILyricsParser.ParsedLyrics {
+        var comps = URLComponents(string: "https://lrclib.net/api/search")
+        let query = artist.isEmpty ? title : "\(title) \(artist)"
+        comps?.queryItems = [URLQueryItem(name: "q", value: query)]
+        guard let url = comps?.url else { return .empty }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = max(1.0, min(timeoutSeconds, 3.5))
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("KIWI-iOS/1.0", forHTTPHeaderField: "User-Agent")
+
+        do {
+            let (data, response) = try await Self.lyricsURLSession.data(for: req)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  data.count <= 256_000 else {
+                return .empty
+            }
+            let records = try JSONDecoder().decode([LRCLIBResponse].self, from: data)
+            if let syncedBest = records.first(where: { !($0.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }) {
+                let parsed = parseLRCLIBRecord(syncedBest)
+                if !parsed.isEmpty { return parsed }
+            }
+            if let plainBest = records.first(where: { !($0.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }) {
+                return parseLRCLIBRecord(plainBest)
+            }
+            return .empty
+        } catch {
+            return .empty
+        }
+    }
+
+    private func parseLRCLIBRecord(_ record: LRCLIBResponse) -> KIWILyricsParser.ParsedLyrics {
+        if record.instrumental == true {
+            return .empty
+        }
+        if let synced = record.syncedLyrics, !synced.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let parsed = KIWILyricsParser.parse(raw: synced)
+            if !parsed.isEmpty { return parsed }
+        }
+        if let plain = record.plainLyrics, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return KIWILyricsParser.parse(raw: plain)
+        }
+        return .empty
     }
 
     public enum TransportCommand: Sendable {
@@ -439,6 +686,10 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
                 updated.albumTitle = sampled.albumTitle
                 updated.elapsedSeconds = sampled.elapsedSeconds
                 updated.durationSeconds = sampled.durationSeconds
+                updated.currentLyricLine = sampled.currentLyricLine
+                updated.timedLyrics = sampled.timedLyrics
+                updated.lyricsLines = sampled.lyricsLines
+                updated.lyricsTrackKey = sampled.lyricsTrackKey
                 updated.isSystemPlaying = false
                 updated.isOtherAppAudioPlaying = false
                 updated.isThirdPartyPausedByKIWI = false
@@ -450,6 +701,10 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
                 updated.albumTitle = sampled.albumTitle
                 updated.elapsedSeconds = sampled.elapsedSeconds
                 updated.durationSeconds = sampled.durationSeconds
+                updated.currentLyricLine = sampled.currentLyricLine
+                updated.timedLyrics = sampled.timedLyrics
+                updated.lyricsLines = sampled.lyricsLines
+                updated.lyricsTrackKey = sampled.lyricsTrackKey
                 updated.isSystemPlaying = true
                 updated.isOtherAppAudioPlaying = false
                 updated.isThirdPartyPausedByKIWI = false
@@ -464,7 +719,32 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
             updated.sampledAt = Date()
             store.nowPlaying = updated
             store.saveAndReloadWidgets()
+            await self.refreshLyricsIfNeeded(store: store)
         }
+    }
+
+    @MainActor
+    public func refreshLyricsIfNeeded(store: KIWIStore) async {
+        let current = store.nowPlaying
+        guard !current.effectiveShowsSoundscape, current.hasSystemTrack else { return }
+        let key = current.expectedLyricsTrackKey
+        guard !key.isEmpty else { return }
+        if current.lyricsTrackKey == key && (!current.timedLyrics.isEmpty || !current.lyricsLines.isEmpty) {
+            return
+        }
+        guard let resolved = await resolveLyricsIfNeeded(
+            for: current,
+            timeoutSeconds: 3.5,
+            allowSearchFallback: true
+        ) else {
+            return
+        }
+        guard store.nowPlaying.expectedLyricsTrackKey == key else { return }
+        store.nowPlaying.timedLyrics = resolved.timedLyrics
+        store.nowPlaying.lyricsLines = resolved.lyricsLines
+        store.nowPlaying.currentLyricLine = resolved.currentLyricLine
+        store.nowPlaying.lyricsTrackKey = resolved.lyricsTrackKey
+        store.saveAndReloadWidgets()
     }
 
     @MainActor
@@ -485,12 +765,12 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
         let initial = store.nowPlaying
         performSystemTransport(.nextTrack)
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            var sampled = self.sampleSystemMusic(existing: initial)
+            var sampled = await self.sampleSystemMusicAfterSkip(existing: initial, previousTitle: initial.trackTitle)
             sampled.reelPhaseStep = (sampled.reelPhaseStep + 2) % 8
             sampled.sampledAt = Date()
             store.nowPlaying = sampled
             store.saveAndReloadWidgets()
+            await self.refreshLyricsIfNeeded(store: store)
         }
     }
 
@@ -512,12 +792,12 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
         let initial = store.nowPlaying
         performSystemTransport(.previousTrack)
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            var sampled = self.sampleSystemMusic(existing: initial)
+            var sampled = await self.sampleSystemMusicAfterSkip(existing: initial, previousTitle: initial.trackTitle)
             sampled.reelPhaseStep = (sampled.reelPhaseStep + 6) % 8
             sampled.sampledAt = Date()
             store.nowPlaying = sampled
             store.saveAndReloadWidgets()
+            await self.refreshLyricsIfNeeded(store: store)
         }
     }
 
@@ -543,6 +823,11 @@ public final class NowPlayingAndSoundService: @unchecked Sendable {
         }
         #endif
         store.saveAndReloadWidgets()
+        if nextMode == .systemMusic {
+            Task { @MainActor in
+                await self.refreshLyricsIfNeeded(store: store)
+            }
+        }
     }
     #endif
 }
@@ -862,6 +1147,14 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
             } else if outcome == .idleNoActiveMedia || outcome == .appleMusicPaused || outcome == .appleMusicResumed {
                 try? await Task.sleep(nanoseconds: 160_000_000)
                 refreshedMeta = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: initial)
+                if refreshedMeta.hasSystemTrack && refreshedMeta.lyricsTrackKey != refreshedMeta.expectedLyricsTrackKey,
+                   let withLyrics = await NowPlayingAndSoundService.shared.resolveLyricsIfNeeded(
+                       for: refreshedMeta,
+                       timeoutSeconds: 1.8,
+                       allowSearchFallback: false
+                   ) {
+                    refreshedMeta = withLyrics
+                }
             }
             let merged = KIWIStore.updateNowPlaying { state in
                 state.sourceMode = .systemMusic
@@ -881,6 +1174,10 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
                     state.albumTitle = refreshedMeta.albumTitle
                     state.elapsedSeconds = refreshedMeta.elapsedSeconds
                     state.durationSeconds = refreshedMeta.durationSeconds
+                    state.currentLyricLine = refreshedMeta.currentLyricLine
+                    state.timedLyrics = refreshedMeta.timedLyrics
+                    state.lyricsLines = refreshedMeta.lyricsLines
+                    state.lyricsTrackKey = refreshedMeta.lyricsTrackKey
                     state.isSystemPlaying = false
                     state.isOtherAppAudioPlaying = false
                     state.isThirdPartyPausedByKIWI = false
@@ -890,6 +1187,10 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
                     state.albumTitle = refreshedMeta.albumTitle
                     state.elapsedSeconds = refreshedMeta.elapsedSeconds
                     state.durationSeconds = refreshedMeta.durationSeconds
+                    state.currentLyricLine = refreshedMeta.currentLyricLine
+                    state.timedLyrics = refreshedMeta.timedLyrics
+                    state.lyricsLines = refreshedMeta.lyricsLines
+                    state.lyricsTrackKey = refreshedMeta.lyricsTrackKey
                     state.isSystemPlaying = true
                     state.isOtherAppAudioPlaying = false
                     state.isThirdPartyPausedByKIWI = false
@@ -899,6 +1200,10 @@ public struct NowPlayingTogglePlayIntent: AudioPlaybackIntent {
                     state.albumTitle = refreshedMeta.albumTitle
                     state.elapsedSeconds = refreshedMeta.elapsedSeconds
                     state.durationSeconds = refreshedMeta.durationSeconds
+                    state.currentLyricLine = refreshedMeta.currentLyricLine
+                    state.timedLyrics = refreshedMeta.timedLyrics
+                    state.lyricsLines = refreshedMeta.lyricsLines
+                    state.lyricsTrackKey = refreshedMeta.lyricsTrackKey
                     state.isSystemPlaying = refreshedMeta.isSystemPlaying
                     state.isOtherAppAudioPlaying = refreshedMeta.isOtherAppAudioPlaying
                     state.isThirdPartyPausedByKIWI = refreshedMeta.isThirdPartyPausedByKIWI
@@ -948,15 +1253,31 @@ public struct NowPlayingNextIntent: AudioPlaybackIntent {
             #endif
         } else {
             NowPlayingAndSoundService.shared.performSystemTransport(.nextTrack)
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: initial)
+            var sampled = await NowPlayingAndSoundService.shared.sampleSystemMusicAfterSkip(
+                existing: initial,
+                previousTitle: initial.trackTitle
+            )
+            if sampled.hasSystemTrack && sampled.lyricsTrackKey != sampled.expectedLyricsTrackKey,
+               let withLyrics = await NowPlayingAndSoundService.shared.resolveLyricsIfNeeded(
+                   for: sampled,
+                   timeoutSeconds: 2.0,
+                   allowSearchFallback: false
+               ) {
+                sampled = withLyrics
+            }
             let merged = KIWIStore.updateNowPlaying { state in
                 state.trackTitle = sampled.trackTitle
                 state.artistName = sampled.artistName
                 state.albumTitle = sampled.albumTitle
                 state.isSystemPlaying = sampled.isSystemPlaying
+                state.isOtherAppAudioPlaying = sampled.isOtherAppAudioPlaying
+                state.isThirdPartyPausedByKIWI = sampled.isThirdPartyPausedByKIWI
                 state.elapsedSeconds = sampled.elapsedSeconds
                 state.durationSeconds = sampled.durationSeconds
+                state.currentLyricLine = sampled.currentLyricLine
+                state.timedLyrics = sampled.timedLyrics
+                state.lyricsLines = sampled.lyricsLines
+                state.lyricsTrackKey = sampled.lyricsTrackKey
                 state.reelPhaseStep = (state.reelPhaseStep + 2) % 8
                 state.sampledAt = Date()
             }
@@ -1002,15 +1323,31 @@ public struct NowPlayingPreviousIntent: AudioPlaybackIntent {
             #endif
         } else {
             NowPlayingAndSoundService.shared.performSystemTransport(.previousTrack)
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: initial)
+            var sampled = await NowPlayingAndSoundService.shared.sampleSystemMusicAfterSkip(
+                existing: initial,
+                previousTitle: initial.trackTitle
+            )
+            if sampled.hasSystemTrack && sampled.lyricsTrackKey != sampled.expectedLyricsTrackKey,
+               let withLyrics = await NowPlayingAndSoundService.shared.resolveLyricsIfNeeded(
+                   for: sampled,
+                   timeoutSeconds: 2.0,
+                   allowSearchFallback: false
+               ) {
+                sampled = withLyrics
+            }
             let merged = KIWIStore.updateNowPlaying { state in
                 state.trackTitle = sampled.trackTitle
                 state.artistName = sampled.artistName
                 state.albumTitle = sampled.albumTitle
                 state.isSystemPlaying = sampled.isSystemPlaying
+                state.isOtherAppAudioPlaying = sampled.isOtherAppAudioPlaying
+                state.isThirdPartyPausedByKIWI = sampled.isThirdPartyPausedByKIWI
                 state.elapsedSeconds = sampled.elapsedSeconds
                 state.durationSeconds = sampled.durationSeconds
+                state.currentLyricLine = sampled.currentLyricLine
+                state.timedLyrics = sampled.timedLyrics
+                state.lyricsLines = sampled.lyricsLines
+                state.lyricsTrackKey = sampled.lyricsTrackKey
                 state.reelPhaseStep = (state.reelPhaseStep + 6) % 8
                 state.sampledAt = Date()
             }
@@ -1037,9 +1374,17 @@ public struct SwitchNowPlayingSourceIntent: AudioPlaybackIntent {
     public func perform() async throws -> some IntentResult {
         let initial = KIWIStore.loadSnapshot().nowPlaying
         let nextMode: NowPlayingAudioSourceMode = (initial.sourceMode == .systemMusic) ? .focusSoundscape : .systemMusic
-        let sampled = (nextMode == .systemMusic)
+        var sampled = (nextMode == .systemMusic)
             ? NowPlayingAndSoundService.shared.sampleSystemMusic(existing: initial)
             : initial
+        if nextMode == .systemMusic && sampled.hasSystemTrack && sampled.lyricsTrackKey != sampled.expectedLyricsTrackKey,
+           let withLyrics = await NowPlayingAndSoundService.shared.resolveLyricsIfNeeded(
+               for: sampled,
+               timeoutSeconds: 1.8,
+               allowSearchFallback: false
+           ) {
+            sampled = withLyrics
+        }
 
         let merged = KIWIStore.updateNowPlaying { state in
             state.sourceMode = nextMode
@@ -1049,8 +1394,14 @@ public struct SwitchNowPlayingSourceIntent: AudioPlaybackIntent {
                 state.artistName = sampled.artistName
                 state.albumTitle = sampled.albumTitle
                 state.isSystemPlaying = sampled.isSystemPlaying
+                state.isOtherAppAudioPlaying = sampled.isOtherAppAudioPlaying
+                state.isThirdPartyPausedByKIWI = sampled.isThirdPartyPausedByKIWI
                 state.elapsedSeconds = sampled.elapsedSeconds
                 state.durationSeconds = sampled.durationSeconds
+                state.currentLyricLine = sampled.currentLyricLine
+                state.timedLyrics = sampled.timedLyrics
+                state.lyricsLines = sampled.lyricsLines
+                state.lyricsTrackKey = sampled.lyricsTrackKey
             }
             state.reelPhaseStep = (state.reelPhaseStep + 1) % 8
             state.sampledAt = Date()
@@ -1069,5 +1420,178 @@ public struct SwitchNowPlayingSourceIntent: AudioPlaybackIntent {
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         #endif
         return .result()
+    }
+}
+
+// MARK: - Lightweight LRC & Plain Lyrics Parser (Compact Snapshot Persistence)
+
+public enum KIWILyricsParser {
+    public struct ParsedLyrics: Sendable, Equatable {
+        public let timed: [NowPlayingLyricLine]
+        public let plain: [String]
+
+        public static let empty = ParsedLyrics(timed: [], plain: [])
+
+        public var isEmpty: Bool {
+            timed.isEmpty && plain.isEmpty
+        }
+    }
+
+    private static let maxStoredTimedLines = 64
+    private static let maxStoredPlainLines = 32
+    private static let maxLineCharacters = 72
+
+    public static func parse(raw: String) -> ParsedLyrics {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let rawLines = normalized.components(separatedBy: "\n")
+
+        var offsetSeconds: Double = 0
+        var timedEntries: [NowPlayingLyricLine] = []
+        var plainEntries: [String] = []
+
+        for rawLine in rawLines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+
+            // Check for LRC [offset:ms] tag
+            if trimmed.hasPrefix("[offset:") && trimmed.hasSuffix("]") {
+                let start = trimmed.index(trimmed.startIndex, offsetBy: 8)
+                let end = trimmed.index(before: trimmed.endIndex)
+                if start < end, let ms = Double(trimmed[start..<end].trimmingCharacters(in: .whitespaces)) {
+                    offsetSeconds = ms / 1000.0
+                }
+                continue
+            }
+
+            let (timestamps, remainder) = extractLeadingTimestamps(from: trimmed)
+            if !timestamps.isEmpty {
+                let cleaned = sanitizeLyricLine(remainder)
+                guard !cleaned.isEmpty else { continue }
+                for ts in timestamps {
+                    let adjusted = max(0, ts - offsetSeconds)
+                    timedEntries.append(NowPlayingLyricLine(timeSeconds: adjusted, text: cleaned))
+                }
+            } else if !isMetadataTagLine(trimmed) {
+                let cleaned = sanitizeLyricLine(trimmed)
+                if !cleaned.isEmpty {
+                    plainEntries.append(cleaned)
+                }
+            }
+        }
+
+        if !timedEntries.isEmpty {
+            timedEntries.sort { $0.timeSeconds < $1.timeSeconds }
+            var deduped: [NowPlayingLyricLine] = []
+            deduped.reserveCapacity(timedEntries.count)
+            for item in timedEntries {
+                if let last = deduped.last,
+                   abs(last.timeSeconds - item.timeSeconds) < 0.05,
+                   last.text == item.text {
+                    continue
+                }
+                deduped.append(item)
+            }
+            return ParsedLyrics(timed: deduped, plain: [])
+        }
+
+        return ParsedLyrics(timed: [], plain: plainEntries)
+    }
+
+    public static func compactPayload(
+        from parsed: ParsedLyrics,
+        elapsedSeconds: Double
+    ) -> (timed: [NowPlayingLyricLine], plain: [String], currentLine: String) {
+        if !parsed.timed.isEmpty {
+            let all = parsed.timed
+            let activeIdx = activeTimedIndex(in: all, at: elapsedSeconds)
+            let sliced: [NowPlayingLyricLine]
+            if all.count <= maxStoredTimedLines {
+                sliced = all
+            } else {
+                let startIdx = max(0, min(all.count - maxStoredTimedLines, activeIdx - 6))
+                sliced = Array(all[startIdx..<(startIdx + maxStoredTimedLines)])
+            }
+            let current = all[activeIdx].text
+            return (sliced, [], current)
+        }
+
+        if !parsed.plain.isEmpty {
+            let sliced = Array(parsed.plain.prefix(maxStoredPlainLines))
+            return ([], sliced, sliced.first ?? "")
+        }
+
+        return ([], [], "")
+    }
+
+    private static func activeTimedIndex(in lines: [NowPlayingLyricLine], at elapsed: Double) -> Int {
+        guard !lines.isEmpty else { return 0 }
+        let target = max(0, elapsed) + 0.35
+        var idx = 0
+        for i in lines.indices {
+            if lines[i].timeSeconds <= target {
+                idx = i
+            } else {
+                break
+            }
+        }
+        return idx
+    }
+
+    private static func extractLeadingTimestamps(from line: String) -> ([Double], String) {
+        var times: [Double] = []
+        var cursor = line.startIndex
+
+        while cursor < line.endIndex, line[cursor] == "[" {
+            guard let closeIdx = line[cursor...].firstIndex(of: "]") else { break }
+            let insideStart = line.index(after: cursor)
+            let token = String(line[insideStart..<closeIdx])
+            guard let seconds = parseLRCTimestamp(token) else { break }
+            times.append(seconds)
+            cursor = line.index(after: closeIdx)
+            while cursor < line.endIndex, line[cursor] == " " {
+                cursor = line.index(after: cursor)
+            }
+        }
+
+        let remainder = String(line[cursor...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (times, remainder)
+    }
+
+    private static func parseLRCTimestamp(_ token: String) -> Double? {
+        let trimmed = token.trimmingCharacters(in: .whitespaces)
+        let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let minutes = Double(parts[0]),
+              minutes >= 0, minutes < 180,
+              let seconds = Double(parts[1]),
+              seconds >= 0, seconds < 60 else {
+            return nil
+        }
+        return minutes * 60.0 + seconds
+    }
+
+    private static func isMetadataTagLine(_ line: String) -> Bool {
+        guard line.hasPrefix("["), line.hasSuffix("]"), let colon = line.firstIndex(of: ":") else {
+            return false
+        }
+        let keyStart = line.index(after: line.startIndex)
+        guard keyStart < colon else { return false }
+        let key = line[keyStart..<colon].lowercased()
+        return ["ar", "ti", "al", "au", "by", "length", "re", "ve", "offset", "la", "id"].contains(key)
+    }
+
+    private static func sanitizeLyricLine(_ raw: String) -> String {
+        let collapsed = raw
+            .replacingOccurrences(of: "\t", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return "" }
+        let strippedSymbols = collapsed.trimmingCharacters(in: CharacterSet(charactersIn: "-~·•.…_ "))
+        guard !strippedSymbols.isEmpty else { return "" }
+        if collapsed.count <= maxLineCharacters {
+            return collapsed
+        }
+        return String(collapsed.prefix(maxLineCharacters - 1)) + "…"
     }
 }

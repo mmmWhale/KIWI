@@ -324,6 +324,7 @@ public struct NowPlayingMatrixContentView: View {
     public var deckStyleOverride: NowPlayingDeckStyle?
     public var platformOverride: ThirdPartyMusicPlatform?
     public var liveReelRadiansOverride: Double?
+    public var now: Date
 
     public init(
         nowPlaying: NowPlayingSnapshot,
@@ -331,7 +332,8 @@ public struct NowPlayingMatrixContentView: View {
         size: KIWICardSize = .medium,
         deckStyleOverride: NowPlayingDeckStyle? = nil,
         platformOverride: ThirdPartyMusicPlatform? = nil,
-        liveReelRadiansOverride: Double? = nil
+        liveReelRadiansOverride: Double? = nil,
+        now: Date = Date()
     ) {
         self.nowPlaying = nowPlaying
         self.theme = theme
@@ -339,6 +341,7 @@ public struct NowPlayingMatrixContentView: View {
         self.deckStyleOverride = deckStyleOverride
         self.platformOverride = platformOverride
         self.liveReelRadiansOverride = liveReelRadiansOverride
+        self.now = now
     }
 
     private var effectiveNowPlaying: NowPlayingSnapshot {
@@ -361,6 +364,111 @@ public struct NowPlayingMatrixContentView: View {
         return Array(base[shift...] + base[..<shift])
     }
 
+    private func liveProgress(for np: NowPlayingSnapshot) -> Double {
+        if np.effectiveShowsSoundscape {
+            return np.isSoundscapePlaying ? 0.62 : 0.32
+        }
+        if np.durationSeconds > 1 {
+            return min(max(np.estimatedElapsedSeconds(at: now) / np.durationSeconds, 0.0), 1.0)
+        }
+        return np.progressFraction
+    }
+
+    private func liveTimeString(for np: NowPlayingSnapshot) -> String {
+        if np.effectiveShowsSoundscape {
+            return np.isSoundscapePlaying ? "LIVE" : "IDLE"
+        }
+        if np.durationSeconds > 1 {
+            let cur = max(0, Int(np.estimatedElapsedSeconds(at: now).rounded()))
+            return String(format: "%02d:%02d", cur / 60, cur % 60)
+        }
+        return np.formattedTimeBadge
+    }
+
+    @ViewBuilder
+    private func minimalDotProgressBar(progress: Double, accent: Color, track: Color) -> some View {
+        GeometryReader { geo in
+            let clamped = min(max(progress, 0.0), 1.0)
+            let fillW = max(clamped > 0.01 ? 6 : 0, geo.size.width * clamped)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(track)
+                    .frame(height: 3.0)
+                if fillW > 0 {
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: fillW, height: 3.0)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .center)
+        }
+        .frame(height: 5)
+    }
+
+    @ViewBuilder
+    private func cleanTransportRow(
+        isPlaying: Bool,
+        accentCol: Color,
+        compact: Bool,
+        large: Bool = false
+    ) -> some View {
+        let btnH: CGFloat = compact ? 24 : (large ? 34 : 28)
+        let sideW: CGFloat = compact ? 30 : (large ? 44 : 34)
+        let playW: CGFloat? = compact ? nil : (large ? 62 : 46)
+        let iconSz: CGFloat = compact ? 10 : (large ? 13 : 11.5)
+        HStack(spacing: compact ? 6 : (large ? 10 : 7)) {
+            previousActionButton {
+                KIWIWidgetActionCapsule(
+                    title: "",
+                    systemImage: "backward.end.fill",
+                    fontSize: 10,
+                    iconSize: iconSz,
+                    horizontalPadding: 0,
+                    verticalPadding: 0,
+                    fillColor: Color.white.opacity(0.11),
+                    foregroundColor: Color.white.opacity(0.92),
+                    fixedWidth: sideW,
+                    fixedHeight: btnH
+                )
+            }
+            .accessibilityLabel("上一首")
+
+            togglePlayActionButton {
+                KIWIWidgetActionCapsule(
+                    title: "",
+                    systemImage: isPlaying ? "pause.fill" : "play.fill",
+                    fontSize: 10.5,
+                    iconSize: iconSz + 0.5,
+                    horizontalPadding: 0,
+                    verticalPadding: 0,
+                    fillColor: accentCol,
+                    foregroundColor: Color.black.opacity(0.92),
+                    expandFullWidth: compact,
+                    fixedWidth: playW,
+                    fixedHeight: btnH
+                )
+            }
+            .accessibilityLabel(isPlaying ? "暂停" : "播放")
+
+            nextActionButton {
+                KIWIWidgetActionCapsule(
+                    title: "",
+                    systemImage: "forward.end.fill",
+                    fontSize: 10,
+                    iconSize: iconSz,
+                    horizontalPadding: 0,
+                    verticalPadding: 0,
+                    fillColor: Color.white.opacity(0.11),
+                    foregroundColor: Color.white.opacity(0.92),
+                    fixedWidth: sideW,
+                    fixedHeight: btnH
+                )
+            }
+            .accessibilityLabel("下一首")
+        }
+        .fixedSize(horizontal: !compact, vertical: true)
+    }
+
     public var body: some View {
         let np = effectiveNowPlaying
         let primaryCol = theme.resolvedDotColor
@@ -370,32 +478,32 @@ public struct NowPlayingMatrixContentView: View {
         let secondaryTextCol = theme.resolvedWidgetSecondaryText
         let mutedTextCol = theme.resolvedWidgetMutedText
         let isPlaying = np.effectiveIsPlaying
-        let canSkipTracks = np.effectiveShowsSoundscape || np.hasSystemTrack
-        let deckBadgeSmall = np.effectiveShowsSoundscape ? "TAPE" : (np.hasSystemTrack ? "MUSIC" : "AUDIO")
-        let deckBadgeWide = np.effectiveShowsSoundscape
-            ? "BRAUN FOCUS DECK"
-            : (np.hasSystemTrack ? "APPLE MUSIC · CASSETTE" : "AUTO AUDIO · CASSETTE")
+        let progress = liveProgress(for: np)
+        let timeBadge = liveTimeString(for: np)
+        let lyricCtx = np.displayLyricContext(at: now)
         let reelAngle = liveReelRadiansOverride ?? (Double(np.reelPhaseStep) * (.pi / 4.0))
 
         switch size {
         case .small:
-            VStack(alignment: .leading, spacing: 7) {
+            // Ultra-Clean Minimalist Square Player: Title + Single Lyric Line + Progress + Prev/Play/Next
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     KIWIWidgetStatusIndicator(
-                        isCapsule: theme.style == .materialYou,
-                        width: theme.style == .materialYou ? 9 : 6,
-                        height: theme.style == .materialYou ? 4.5 : 6,
-                        color: isPlaying ? accentCol : accentCol.opacity(0.42),
+                        isCapsule: false,
+                        width: 5.5,
+                        height: 5.5,
+                        color: isPlaying ? accentCol : accentCol.opacity(0.40),
                         glowColor: isPlaying ? accentCol.opacity(0.75) : nil,
                         glowRadius: 3
                     )
 
                     KIWIWidgetTintedText(
-                        deckBadgeSmall,
-                        size: 11,
+                        timeBadge,
+                        size: 10,
                         weight: .bold,
                         design: .monospaced,
-                        color: primaryTextCol,
+                        color: mutedTextCol,
+                        monospacedDigits: true,
                         preserveColorInClearMode: theme.hasCustomChromaticDotColor
                     )
 
@@ -405,123 +513,227 @@ public struct NowPlayingMatrixContentView: View {
                         KIWIWidgetActionCapsule(
                             title: np.effectiveShowsSoundscape ? "声景" : "音乐",
                             systemImage: nil,
-                            fontSize: 9.5,
+                            fontSize: 9,
                             iconSize: 0,
                             horizontalPadding: 6,
-                            verticalPadding: 2.5,
-                            fillColor: accentCol.opacity(0.18),
-                            foregroundColor: accentCol
+                            verticalPadding: 2,
+                            fillColor: Color.white.opacity(0.10),
+                            foregroundColor: primaryTextCol.opacity(0.86)
                         )
                     }
                 }
 
-                if effectiveDeckStyle == .dualReelCassette {
-                    DotMatrixCassetteDeckView(
-                        progress: np.progressFraction,
-                        reelPhaseRadians: reelAngle,
-                        isPlaying: isPlaying,
-                        primaryColor: primaryCol,
-                        accentColor: accentCol,
-                        glowIntensity: glowStrength
-                    )
-                    .frame(height: 40)
-                } else {
-                    DotMatrixColumnSpectrumView(
-                        heights: spectrumHeights,
-                        dotSize: KIWIDesignTokens.smallDotSize,
-                        dotSpacing: KIWIDesignTokens.smallDotGap,
-                        activeColor: primaryCol,
-                        accentColor: accentCol,
-                        glowIntensity: glowStrength,
-                        inactiveOpacity: theme.style == .dotMatrixPure ? 0.18 : 0.12
-                    )
-                    .frame(height: 36)
-                }
-
-                KIWIWidgetTintedText(
-                    np.displayTitle,
-                    size: 11.5,
-                    weight: .semibold,
-                    design: .rounded,
-                    color: primaryTextCol,
-                    minimumScaleFactor: 0.78,
-                    preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                )
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 6) {
-                    togglePlayActionButton {
-                        KIWIWidgetActionCapsule(
-                            title: isPlaying ? "暂停" : "播放",
-                            systemImage: isPlaying ? "pause.fill" : "play.fill",
-                            fontSize: 10,
-                            iconSize: 9.5,
-                            horizontalPadding: 9,
-                            verticalPadding: 4.5,
-                            fillColor: accentCol,
-                            foregroundColor: Color.black.opacity(0.92),
-                            expandFullWidth: true
-                        )
-                    }
-
-                    if canSkipTracks {
-                        nextActionButton {
-                            KIWIWidgetActionCapsule(
-                                title: "",
-                                systemImage: "forward.end.fill",
-                                fontSize: 10,
-                                iconSize: 9.5,
-                                horizontalPadding: 7.5,
-                                verticalPadding: 4.5,
-                                fillColor: accentCol.opacity(0.20),
-                                foregroundColor: accentCol
-                            )
-                        }
-                    } else {
-                        switchSourceActionButton {
-                            KIWIWidgetActionCapsule(
-                                title: "",
-                                systemImage: "waveform",
-                                fontSize: 10,
-                                iconSize: 9.5,
-                                horizontalPadding: 7.5,
-                                verticalPadding: 4.5,
-                                fillColor: accentCol.opacity(0.20),
-                                foregroundColor: accentCol
-                            )
-                        }
-                    }
-                }
-            }
-
-        default:
-            // Medium / Large / ExtraLarge: Teenage Engineering TP-7 / Braun T3 Precision Horizontal Deck
-            VStack(alignment: .leading, spacing: size == .large ? 12 : 9) {
-                HStack(alignment: .center, spacing: 7) {
-                    KIWIWidgetStatusIndicator(
-                        isCapsule: theme.style == .materialYou,
-                        width: theme.style == .materialYou ? 10 : 6,
-                        height: theme.style == .materialYou ? 5 : 6,
-                        color: isPlaying ? accentCol : accentCol.opacity(0.38),
-                        glowColor: isPlaying ? accentCol.opacity(0.75) : nil,
-                        glowRadius: 3.5
+                VStack(alignment: .leading, spacing: 2.5) {
+                    KIWIWidgetTintedText(
+                        np.displayTitle,
+                        size: 13,
+                        weight: .bold,
+                        design: .rounded,
+                        color: primaryTextCol,
+                        minimumScaleFactor: 0.78,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
                     )
 
                     KIWIWidgetTintedText(
-                        deckBadgeWide,
-                        size: 12,
-                        weight: .bold,
-                        design: .monospaced,
-                        color: primaryTextCol.opacity(0.92),
-                        minimumScaleFactor: 0.75,
+                        np.displaySubtitle,
+                        size: 10,
+                        weight: .medium,
+                        design: .rounded,
+                        color: mutedTextCol,
+                        minimumScaleFactor: 0.78,
                         preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                }
+
+                // Prominent Single-Line Lyric Display
+                HStack(spacing: 4) {
+                    Capsule()
+                        .fill(accentCol.opacity(isPlaying ? 0.85 : 0.42))
+                        .frame(width: 2.2, height: 11)
+                    KIWIWidgetTintedText(
+                        lyricCtx.current,
+                        size: 10.5,
+                        weight: .medium,
+                        design: .rounded,
+                        color: accentCol.opacity(0.95),
+                        minimumScaleFactor: 0.76,
+                        preserveColorInClearMode: true
+                    )
+                }
+                .padding(.vertical, 2)
+
+                Spacer(minLength: 0)
+
+                minimalDotProgressBar(
+                    progress: progress,
+                    accent: accentCol,
+                    track: Color.white.opacity(0.14)
+                )
+
+                cleanTransportRow(isPlaying: isPlaying, accentCol: accentCol, compact: true)
+            }
+
+        case .medium:
+            // Minimalist Horizontal Lyrics Player: Crisp Metadata | Subtle Compact Visualizer | Lyric Band | Prev/Play/Next
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            KIWIWidgetStatusIndicator(
+                                isCapsule: false,
+                                width: 5.5,
+                                height: 5.5,
+                                color: isPlaying ? accentCol : accentCol.opacity(0.38),
+                                glowColor: isPlaying ? accentCol.opacity(0.75) : nil,
+                                glowRadius: 3
+                            )
+                            KIWIWidgetTintedText(
+                                np.displayTitle,
+                                size: 14,
+                                weight: .bold,
+                                design: .rounded,
+                                color: primaryTextCol,
+                                minimumScaleFactor: 0.78,
+                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                            )
+                        }
+
+                        KIWIWidgetTintedText(
+                            np.displaySubtitle,
+                            size: 10.5,
+                            weight: .medium,
+                            design: .rounded,
+                            color: secondaryTextCol,
+                            minimumScaleFactor: 0.78,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+
+                    if effectiveDeckStyle == .dualReelCassette {
+                        DotMatrixCassetteDeckView(
+                            progress: progress,
+                            reelPhaseRadians: reelAngle,
+                            isPlaying: isPlaying,
+                            primaryColor: primaryCol,
+                            accentColor: accentCol,
+                            glowIntensity: glowStrength
+                        )
+                        .frame(width: 72, height: 28)
+                    } else {
+                        DotMatrixColumnSpectrumView(
+                            heights: Array(spectrumHeights.prefix(6)),
+                            dotSize: KIWIDesignTokens.smallDotSize,
+                            dotSpacing: KIWIDesignTokens.smallDotGap,
+                            activeColor: primaryCol,
+                            accentColor: accentCol,
+                            glowIntensity: glowStrength,
+                            inactiveOpacity: theme.style == .dotMatrixPure ? 0.16 : 0.10
+                        )
+                        .frame(width: 56, height: 22)
+                    }
+
+                    switchSourceActionButton {
+                        KIWIWidgetActionCapsule(
+                            title: np.effectiveShowsSoundscape ? "声景" : "音乐",
+                            systemImage: nil,
+                            fontSize: 9.5,
+                            iconSize: 0,
+                            horizontalPadding: 7,
+                            verticalPadding: 3,
+                            fillColor: Color.white.opacity(0.10),
+                            foregroundColor: primaryTextCol.opacity(0.86)
+                        )
+                    }
+                }
+
+                // Clean Lyric Spotlight Band
+                HStack(spacing: 6) {
+                    Capsule()
+                        .fill(accentCol.opacity(isPlaying ? 0.90 : 0.45))
+                        .frame(width: 2.5, height: 14)
+
+                    KIWIWidgetTintedText(
+                        lyricCtx.current,
+                        size: 11.5,
+                        weight: .semibold,
+                        design: .rounded,
+                        color: accentCol.opacity(0.96),
+                        minimumScaleFactor: 0.76,
+                        preserveColorInClearMode: true
                     )
 
                     Spacer(minLength: 4)
 
                     KIWIWidgetTintedText(
-                        np.formattedTimeBadge,
+                        timeBadge,
+                        size: 10.5,
+                        weight: .semibold,
+                        design: .monospaced,
+                        color: mutedTextCol,
+                        monospacedDigits: true,
+                        preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                    )
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                )
+
+                Spacer(minLength: 0)
+
+                HStack(alignment: .center, spacing: 10) {
+                    minimalDotProgressBar(
+                        progress: progress,
+                        accent: accentCol,
+                        track: Color.white.opacity(0.14)
+                    )
+
+                    cleanTransportRow(isPlaying: isPlaying, accentCol: accentCol, compact: false)
+                }
+            }
+
+        default:
+            // Large / ExtraLarge: Minimalist Studio Deck + 3-Line Synced Lyric Stage + Clean Transport Bar
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            KIWIWidgetStatusIndicator(
+                                isCapsule: false,
+                                width: 6,
+                                height: 6,
+                                color: isPlaying ? accentCol : accentCol.opacity(0.38),
+                                glowColor: isPlaying ? accentCol.opacity(0.75) : nil,
+                                glowRadius: 3.5
+                            )
+                            KIWIWidgetTintedText(
+                                np.displayTitle,
+                                size: 16,
+                                weight: .bold,
+                                design: .rounded,
+                                color: primaryTextCol,
+                                minimumScaleFactor: 0.78,
+                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                            )
+                        }
+                        KIWIWidgetTintedText(
+                            np.displaySubtitle,
+                            size: 11.5,
+                            weight: .medium,
+                            design: .rounded,
+                            color: secondaryTextCol,
+                            minimumScaleFactor: 0.78,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    KIWIWidgetTintedText(
+                        timeBadge,
                         size: 11.5,
                         weight: .semibold,
                         design: .monospaced,
@@ -532,139 +744,30 @@ public struct NowPlayingMatrixContentView: View {
 
                     switchSourceActionButton {
                         KIWIWidgetActionCapsule(
-                            title: np.effectiveShowsSoundscape ? "声景模式" : "自动媒体",
+                            title: np.effectiveShowsSoundscape ? "声景" : "音乐",
                             systemImage: np.effectiveShowsSoundscape ? "waveform" : "music.note",
                             fontSize: 10,
                             iconSize: 9,
-                            horizontalPadding: 7.5,
+                            horizontalPadding: 8,
                             verticalPadding: 3.5,
-                            fillColor: accentCol.opacity(0.18),
-                            foregroundColor: accentCol
+                            fillColor: Color.white.opacity(0.10),
+                            foregroundColor: primaryTextCol.opacity(0.90)
                         )
                     }
                 }
 
-                // 50% Centerline-Aligned Main Deck: Left Track Metadata & Tactile Keys | Right Dual-Reel Cassette or 7-Row Spectrum
-                GeometryReader { geo in
-                    let halfW = max(90, (geo.size.width - 14) * 0.5)
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            KIWIWidgetTintedText(
-                                np.displayTitle,
-                                size: size == .large ? 15 : 13.5,
-                                weight: .bold,
-                                design: .rounded,
-                                color: primaryTextCol,
-                                minimumScaleFactor: 0.76,
-                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                            )
-
-                            KIWIWidgetTintedText(
-                                np.displaySubtitle,
-                                size: 11,
-                                weight: .medium,
-                                design: .monospaced,
-                                color: secondaryTextCol,
-                                minimumScaleFactor: 0.75,
-                                preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                            )
-
-                            Spacer(minLength: 2)
-
-                            // Mechanical Transport Key Row (Always Real Interactive Play/Pause!)
-                            HStack(spacing: 6) {
-                                if canSkipTracks {
-                                    previousActionButton {
-                                        KIWIWidgetActionCapsule(
-                                            title: "",
-                                            systemImage: "backward.end.fill",
-                                            fontSize: 10,
-                                            iconSize: 9.5,
-                                            horizontalPadding: 8,
-                                            verticalPadding: 5,
-                                            fillColor: accentCol.opacity(0.18),
-                                            foregroundColor: accentCol
-                                        )
-                                    }
-                                }
-
-                                togglePlayActionButton {
-                                    KIWIWidgetActionCapsule(
-                                        title: isPlaying ? "PAUSE" : "PLAY",
-                                        systemImage: isPlaying ? "pause.fill" : "play.fill",
-                                        fontSize: 10,
-                                        iconSize: 9.5,
-                                        horizontalPadding: 11,
-                                        verticalPadding: 5,
-                                        fillColor: accentCol,
-                                        foregroundColor: Color.black.opacity(0.92)
-                                    )
-                                }
-
-                                if canSkipTracks {
-                                    nextActionButton {
-                                        KIWIWidgetActionCapsule(
-                                            title: "",
-                                            systemImage: "forward.end.fill",
-                                            fontSize: 10,
-                                            iconSize: 9.5,
-                                            horizontalPadding: 8,
-                                            verticalPadding: 5,
-                                            fillColor: accentCol.opacity(0.18),
-                                            foregroundColor: accentCol
-                                        )
-                                    }
-                                } else {
-                                    switchSourceActionButton {
-                                        KIWIWidgetActionCapsule(
-                                            title: "声景",
-                                            systemImage: "waveform",
-                                            fontSize: 10,
-                                            iconSize: 9.5,
-                                            horizontalPadding: 8,
-                                            verticalPadding: 5,
-                                            fillColor: accentCol.opacity(0.18),
-                                            foregroundColor: accentCol
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        .frame(width: halfW, alignment: .leading)
-
-                        // Right 50% Visual Deck
-                        if effectiveDeckStyle == .dualReelCassette {
-                            DotMatrixCassetteDeckView(
-                                progress: np.progressFraction,
-                                reelPhaseRadians: reelAngle,
-                                isPlaying: isPlaying,
-                                primaryColor: primaryCol,
-                                accentColor: accentCol,
-                                glowIntensity: glowStrength
-                            )
-                            .frame(width: halfW, height: size == .large ? 68 : 54)
-                        } else {
-                            DotMatrixColumnSpectrumView(
-                                heights: spectrumHeights,
-                                dotSize: KIWIDesignTokens.stdDotSize,
-                                dotSpacing: KIWIDesignTokens.stdDotGap,
-                                activeColor: primaryCol,
-                                accentColor: accentCol,
-                                glowIntensity: glowStrength,
-                                inactiveOpacity: theme.style == .dotMatrixPure ? 0.20 : 0.14
-                            )
-                            .frame(width: halfW, alignment: .leading)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                }
-                .frame(height: size == .large ? 76 : 64)
-
-                if size == .large {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.08))
-                        .frame(height: 0.75)
-
+                // Compact Minimalist Visualizer Accent
+                if effectiveDeckStyle == .dualReelCassette {
+                    DotMatrixCassetteDeckView(
+                        progress: progress,
+                        reelPhaseRadians: reelAngle,
+                        isPlaying: isPlaying,
+                        primaryColor: primaryCol,
+                        accentColor: accentCol,
+                        glowIntensity: glowStrength
+                    )
+                    .frame(height: 54)
+                } else {
                     DotMatrixColumnSpectrumView(
                         heights: spectrumHeights,
                         dotSize: KIWIDesignTokens.stdDotSize,
@@ -672,28 +775,72 @@ public struct NowPlayingMatrixContentView: View {
                         activeColor: primaryCol,
                         accentColor: accentCol,
                         glowIntensity: glowStrength,
-                        inactiveOpacity: theme.style == .dotMatrixPure ? 0.20 : 0.14
+                        inactiveOpacity: theme.style == .dotMatrixPure ? 0.18 : 0.12
                     )
+                    .frame(height: 46)
+                }
 
-                    HStack {
+                // 3-Line Minimalist Synced Lyrics Stage
+                VStack(alignment: .leading, spacing: 6) {
+                    if let prev = lyricCtx.previous {
                         KIWIWidgetTintedText(
-                            np.effectiveShowsSoundscape ? np.selectedSoundscape.tapeCode : "PLATFORM · \(np.preferredPlatform.displayName)",
-                            size: 10.5,
-                            weight: .semibold,
-                            design: .monospaced,
-                            color: secondaryTextCol,
-                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
-                        )
-                        Spacer()
-                        KIWIWidgetTintedText(
-                            np.syncSoundscapeWithWorkTimer ? "⏱ 联动工作计时器" : "独立磁带机模式",
-                            size: 10.5,
+                            prev,
+                            size: 11,
                             weight: .medium,
                             design: .rounded,
-                            color: mutedTextCol,
+                            color: mutedTextCol.opacity(0.75),
+                            minimumScaleFactor: 0.78,
                             preserveColorInClearMode: theme.hasCustomChromaticDotColor
                         )
                     }
+
+                    HStack(spacing: 7) {
+                        Capsule()
+                            .fill(accentCol)
+                            .frame(width: 3, height: 16)
+                        KIWIWidgetTintedText(
+                            lyricCtx.current,
+                            size: 13.5,
+                            weight: .bold,
+                            design: .rounded,
+                            color: accentCol,
+                            minimumScaleFactor: 0.76,
+                            preserveColorInClearMode: true
+                        )
+                    }
+
+                    if let next = lyricCtx.next {
+                        KIWIWidgetTintedText(
+                            next,
+                            size: 11,
+                            weight: .medium,
+                            design: .rounded,
+                            color: secondaryTextCol.opacity(0.78),
+                            minimumScaleFactor: 0.78,
+                            preserveColorInClearMode: theme.hasCustomChromaticDotColor
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                )
+
+                Spacer(minLength: 0)
+
+                minimalDotProgressBar(
+                    progress: progress,
+                    accent: accentCol,
+                    track: Color.white.opacity(0.14)
+                )
+
+                HStack {
+                    Spacer(minLength: 0)
+                    cleanTransportRow(isPlaying: isPlaying, accentCol: accentCol, compact: false, large: true)
+                    Spacer(minLength: 0)
                 }
             }
         }
@@ -807,9 +954,9 @@ public struct AIPricingMatrixContentView: View {
             return pricing.formatInUnifiedCurrency(pricing.convertedAmount(20.0, from: "USD"))
         case .quotaNews:
             let curatedCount = pricing.curatedQuotaNews.count
-            return "\(max(1, curatedCount)) 条"
+            return curatedCount > 0 ? "\(curatedCount) 条" : "--"
         case .tokenMarket:
-            if let first = pricing.marketQuotes.first {
+            if let first = pricing.activeTokenMarketQuotes.first {
                 let converted = pricing.convertedAmount(first.inputPerMillionUSD, from: "USD")
                 return pricing.formatInUnifiedCurrency(converted)
             }
@@ -821,21 +968,22 @@ public struct AIPricingMatrixContentView: View {
         switch effectiveMode {
         case .mySubscriptions:
             let count = pricing.subscribedItems.count
-            return count > 0 ? "\(count) 项已订 · \(pricing.formattedDailyAmortizedText)" : "点击勾选已订阅 AI 套餐"
+            return count > 0 ? "\(count) 项已订 · \(pricing.formattedDailyAmortizedText)" : "含 Ultra / Pro 套餐 · 点击勾选月供"
         case .officialTiers:
             if let lowest = activeRegionalItems.first {
                 let trend = pricing.trendDisplay(for: lowest)
                 return "\(lowest.region.flag)\(lowest.region.shortName)最低 · \(pricing.selectedRegionalService) \(trend.badge)"
             }
-            return "美/土/日/港各区订阅折算"
+            return "美/土/日/港 Ultra & Pro 折算"
         case .quotaNews:
             if let top = pricing.curatedQuotaNews.first {
-                return "\(top.sourceKind.labelCN) · \(top.formattedTimestampText())"
+                let resolvedCat = top.resolvedCategory()
+                return "\(resolvedCat.badgeText) · \(top.formattedTimestampText())"
             }
-            return "Gemini / Codex 额度重置直览"
+            return "点按右上角刷新实时推文与快讯"
         case .tokenMarket:
-            if let first = pricing.marketQuotes.first {
-                return "\(first.shortName) · 每百万输入"
+            if let first = pricing.activeTokenMarketQuotes.first {
+                return "\(first.shortName) · \(pricing.tokenRankingMode.shortLabel)"
             }
             return "点按右上角刷新实时 $/1M 行情"
         }
@@ -845,9 +993,10 @@ public struct AIPricingMatrixContentView: View {
         switch effectiveMode {
         case .mySubscriptions:
             let subs = pricing.subscribedItems
-            guard !subs.isEmpty else { return [1, 1, 1, 1, 1, 1] }
-            let maxUSD = max(20.0, subs.map { $0.priceInUSD(usdToCny: pricing.effectiveRate(for: "CNY")) }.max() ?? 200.0)
-            return subs.map { item in
+            let source = subs.isEmpty ? Array(pricing.sortedSubscriptionTiers.prefix(6)) : subs
+            guard !source.isEmpty else { return [1, 1, 1, 1, 1, 1] }
+            let maxUSD = max(20.0, source.map { $0.priceInUSD(usdToCny: pricing.effectiveRate(for: "CNY")) }.max() ?? 250.0)
+            return source.map { item in
                 let ratio = item.priceInUSD(usdToCny: pricing.effectiveRate(for: "CNY")) / maxUSD
                 return max(1, min(7, Int((ratio * 7.0).rounded())))
             }
@@ -862,9 +1011,10 @@ public struct AIPricingMatrixContentView: View {
         case .quotaNews:
             return [6, 3, 7, 4, 5, 7, 3, 6]
         case .tokenMarket:
-            guard !pricing.marketQuotes.isEmpty else { return [2, 3, 2, 4, 2, 3] }
-            let maxOut = max(1.0, pricing.marketQuotes.map(\.outputPerMillionUSD).max() ?? 15.0)
-            return pricing.marketQuotes.flatMap { q -> [Int] in
+            let quotes = pricing.activeTokenMarketQuotes
+            guard !quotes.isEmpty else { return [2, 3, 2, 4, 2, 3] }
+            let maxOut = max(1.0, quotes.map(\.outputPerMillionUSD).max() ?? 20.0)
+            return quotes.prefix(5).flatMap { q -> [Int] in
                 let inH = max(1, min(7, Int(((q.inputPerMillionUSD / maxOut) * 7.0).rounded(.up))))
                 let outH = max(1, min(7, Int(((q.outputPerMillionUSD / maxOut) * 7.0).rounded(.up))))
                 return [inH, outH]
@@ -900,7 +1050,15 @@ public struct AIPricingMatrixContentView: View {
         case .quotaNews:
             let count = (size == .large || size == .extraLarge) ? 5 : 3
             let nowDate = Date()
-            return pricing.curatedQuotaNews.prefix(count).map { news in
+            let curated = pricing.curatedQuotaNews
+            if curated.isEmpty {
+                return [
+                    TickerRow(code: "资讯", title: "点击右上角刷新拉取最新动态", value: "待同步", deltaBadge: nil, isUp: false, isDown: false),
+                    TickerRow(code: "推文", title: "支持 @_mohansolo / @thsottiaux", value: "X 源", deltaBadge: nil, isUp: false, isDown: false),
+                    TickerRow(code: "日历", title: "在 App 内查看重置日历标记", value: "已/即将", deltaBadge: nil, isUp: false, isDown: false)
+                ]
+            }
+            return curated.prefix(count).map { news in
                 let resolvedCat = news.resolvedCategory(relativeTo: nowDate)
                 return TickerRow(
                     code: resolvedCat.shortWidgetCode,
@@ -913,29 +1071,27 @@ public struct AIPricingMatrixContentView: View {
             }
 
         case .tokenMarket:
-            if pricing.marketQuotes.isEmpty {
-                return [
-                    TickerRow(code: "CLD", title: "Claude Sonnet", value: "点刷新拉取", deltaBadge: nil, isUp: false, isDown: false),
-                    TickerRow(code: "CDX", title: "OpenAI GPT", value: "实时 $/1M", deltaBadge: nil, isUp: false, isDown: false),
-                    TickerRow(code: "DSK", title: "DeepSeek API", value: "官方公开行情", deltaBadge: nil, isUp: false, isDown: false)
-                ]
-            }
-            return pricing.marketQuotes.prefix(size == .large ? 5 : 3).map { q in
+            let quotes = pricing.activeTokenMarketQuotes
+            return quotes.prefix(size == .large ? 5 : 3).enumerated().map { idx, q in
                 let inConv = pricing.formatInUnifiedCurrency(pricing.convertedAmount(q.inputPerMillionUSD, from: "USD"))
                 let outConv = pricing.formatInUnifiedCurrency(pricing.convertedAmount(q.outputPerMillionUSD, from: "USD"))
+                let code = (pricing.tokenRankingMode == .topWeeklyUsage) ? "#\(idx + 1)" : q.providerCode
                 return TickerRow(
-                    code: q.providerCode,
+                    code: code,
                     title: q.shortName,
                     value: "\(inConv)/\(outConv)",
                     deltaBadge: nil,
                     isUp: false,
-                    isDown: false
+                    isDown: pricing.tokenRankingMode == .topWeeklyUsage && idx == 0
                 )
             }
 
         case .mySubscriptions:
             let subs = pricing.subscribedItems
-            let source = subs.isEmpty ? pricing.subscriptionTiers : subs
+            let source = subs.isEmpty ? pricing.sortedSubscriptionTiers : subs.sorted {
+                $0.tierSortTuple(usdToCny: pricing.effectiveRate(for: "CNY"))
+                    < $1.tierSortTuple(usdToCny: pricing.effectiveRate(for: "CNY"))
+            }
             return source.prefix(size == .large ? 5 : 3).map { t in
                 let converted = pricing.convertedAmount(t.monthlyPrice, from: t.currency)
                 return TickerRow(

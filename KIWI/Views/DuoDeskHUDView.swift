@@ -856,8 +856,8 @@ struct DuoDeskHUDView: View {
             },
             MacroKeyItem(
                 id: "timer",
-                title: isTimerCounting ? "结束专注计时" : "开始 \(store.workTimer.durationLabelShort) 专注",
-                subtitle: isTimerCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "联动声景",
+                title: isTimerCounting ? "结束下班倒计时" : "下班倒计时",
+                subtitle: isTimerCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : store.workTimer.durationLabelShort,
                 icon: isTimerCounting ? "stop.fill" : "timer",
                 isHighlighted: isTimerCounting,
                 isSpinning: false
@@ -1042,13 +1042,7 @@ struct DuoDeskHUDView: View {
         let dur = max(60, store.workTimer.durationSeconds)
         if store.workTimer.isActivelyCounting(at: now) {
             store.workTimer = WorkTimerState(isRunning: false, startDate: nil, targetEndDate: nil, durationSeconds: dur)
-            if store.nowPlaying.syncSoundscapeWithWorkTimer {
-                store.nowPlaying.isSoundscapePlaying = false
-                #if canImport(AVFoundation)
-                KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
-                #endif
-            }
-            showHUDToast("专注计时已重置")
+            showHUDToast("下班倒计时已重置")
         } else {
             store.workTimer = WorkTimerState(
                 isRunning: true,
@@ -1056,14 +1050,7 @@ struct DuoDeskHUDView: View {
                 targetEndDate: now.addingTimeInterval(dur),
                 durationSeconds: dur
             )
-            if store.nowPlaying.syncSoundscapeWithWorkTimer {
-                store.nowPlaying.sourceMode = .focusSoundscape
-                store.nowPlaying.isSoundscapePlaying = true
-                #if canImport(AVFoundation)
-                KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
-                #endif
-            }
-            showHUDToast("已开启 \(store.workTimer.durationLabelCN) 专注")
+            showHUDToast("已开启下班倒计时（\(store.workTimer.durationLabelCN)）")
         }
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)

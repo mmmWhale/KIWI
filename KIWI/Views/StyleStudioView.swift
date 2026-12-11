@@ -1311,7 +1311,8 @@ struct StyleStudioView: View {
                         nowPlaying: store.nowPlaying,
                         theme: store.theme,
                         size: .medium,
-                        liveReelRadiansOverride: liveRadians
+                        liveReelRadiansOverride: liveRadians,
+                        now: context.date
                     )
                     .padding(14)
                     .background(
@@ -1426,7 +1427,7 @@ struct StyleStudioView: View {
                         Text("内置专注声景磁带库")
                             .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.94))
-                        Text("5 盘程序化合成无缝立体声专注声景，支持与工作倒计时联动")
+                        Text("5 盘程序化合成无缝立体声专注声景")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.54))
                     }
@@ -1494,21 +1495,6 @@ struct StyleStudioView: View {
                         .foregroundStyle(.white.opacity(0.75))
                         .frame(width: 36, alignment: .trailing)
                 }
-
-                Toggle(
-                    isOn: Binding(
-                        get: { store.nowPlaying.syncSoundscapeWithWorkTimer },
-                        set: { enabled in
-                            store.nowPlaying.syncSoundscapeWithWorkTimer = enabled
-                            store.saveAndReloadWidgets()
-                        }
-                    )
-                ) {
-                    Text("开启/重置工作计时器时自动启停专注声景")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.84))
-                }
-                .tint(accent)
             }
         }
     }

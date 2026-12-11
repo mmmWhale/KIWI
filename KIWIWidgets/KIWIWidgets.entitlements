@@ -4,11 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.eat5kiwis.app.widgets</string>
+		<string>group.com.eatsomekiwis.app.widgets</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.eat5kiwis.app.shared</string>
+		<string>$(AppIdentifierPrefix)com.eatsomekiwis.app.shared</string>
 	</array>
 </dict>
 </plist>

@@ -651,6 +651,7 @@ private struct KIWIMainRootContainerView: View {
             // Yield until the first Liquid Glass frame settles cleanly so launch never stalls!
             try? await Task.sleep(nanoseconds: 650_000_000)
             guard !Task.isCancelled, !relayCoordinator.isRelaying else { return }
+            store.syncWidgetShortcutsIfInstalled(force: false)
             await refreshAllDataDecoupled(requestCalendarAuth: false)
         }
         .onChange(of: relayCoordinator.isRelaying) { _, stillRelaying in
@@ -716,7 +717,7 @@ private struct KIWIMainRootContainerView: View {
                         }.value
                         guard !Task.isCancelled, scenePhase == .active, !relayCoordinator.isRelaying else { return }
                         store.applyRuntimeFields(from: snap)
-                        store.reloadSyncedFolderShortcutsAsync()
+                        store.syncWidgetShortcutsIfInstalled(force: false)
                     }
 
                     let now = Date()

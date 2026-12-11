@@ -100,28 +100,51 @@ public struct KIWIDashboardSnapshot: Codable, Sendable {
 public final class KIWIStore: ObservableObject {
     nonisolated private static let appGroupResolveLock = NSLock()
     nonisolated(unsafe) private static var didResolveAppGroup: Bool = false
-    nonisolated(unsafe) private static var cachedResolvedAppGroupID: String = "group.com.eat5kiwis.app.widgets"
+    nonisolated(unsafe) private static var cachedResolvedAppGroupID: String = "group.com.eatsomekiwis.app.widgets"
     nonisolated(unsafe) private static var cachedResolvedContainerURL: URL? = nil
+
+    nonisolated private static let knownAppGroupFallbacks: [String] = [
+        "group.com.eatsomekiwis.app.widgets",
+        "group.com.eat5kiwis.app.widgets",
+        "group.com.eatyourkiwis.app.widgets",
+        "group.com.eat3kiwis.app.widgets",
+        "group.com.kiwi.app.widgets"
+    ]
 
     nonisolated private static func ensureAppGroupResolvedLocked() {
         guard !didResolveAppGroup else { return }
         didResolveAppGroup = true
 
         var candidates: [String] = []
+        func appendCandidate(_ id: String) {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.contains("$("), !candidates.contains(trimmed) else { return }
+            candidates.append(trimmed)
+        }
+
         if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
-            let baseID = bundleID.hasSuffix(".widgets")
-                ? String(bundleID.dropLast(".widgets".count))
-                : bundleID
-            candidates.append("group.\(baseID).widgets")
+            let baseID: String
+            if bundleID.hasSuffix(".widgets") {
+                baseID = String(bundleID.dropLast(".widgets".count))
+            } else {
+                let parts = bundleID.split(separator: ".")
+                if parts.count >= 4 {
+                    baseID = parts.dropLast().joined(separator: ".")
+                } else {
+                    baseID = bundleID
+                }
+            }
+            appendCandidate("group.\(baseID).widgets")
+            appendCandidate("group.\(baseID)")
+            if bundleID != baseID {
+                appendCandidate("group.\(bundleID)")
+            }
         }
-        if let configured = Bundle.main.object(forInfoDictionaryKey: "KIWIAppGroupID") as? String,
-           !configured.isEmpty,
-           !configured.contains("$("),
-           !candidates.contains(configured) {
-            candidates.append(configured)
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "KIWIAppGroupID") as? String {
+            appendCandidate(configured)
         }
-        if candidates.isEmpty {
-            candidates.append("group.com.eat5kiwis.app.widgets")
+        for known in knownAppGroupFallbacks {
+            appendCandidate(known)
         }
 
         for candidate in candidates {
@@ -132,7 +155,7 @@ public final class KIWIStore: ObservableObject {
             }
         }
 
-        cachedResolvedAppGroupID = candidates.first ?? "group.com.eat5kiwis.app.widgets"
+        cachedResolvedAppGroupID = candidates.first ?? "group.com.eatsomekiwis.app.widgets"
         cachedResolvedContainerURL = nil
     }
 
@@ -180,6 +203,8 @@ public final class KIWIStore: ObservableObject {
     private var reloadDebounceTask: Task<Void, Never>? = nil
     private var hasPendingAllWidgetReload: Bool = false
     private var pendingTargetedWidgetKinds: Set<String> = []
+    private var widgetShortcutSyncTask: Task<Void, Never>? = nil
+    private var lastAutoWidgetShortcutReloadAt: Date = .distantPast
 
     @Published public var theme: KIWIThemeConfiguration
     @Published public var quotaAccounts: [AIQuotaAccount]
@@ -199,6 +224,7 @@ public final class KIWIStore: ObservableObject {
     /// Cross-process mirror of iOS 27 `RunSystemShortcutIntent` items configured in Home Screen `KIWILargeFolderWidget`
     /// keyed by `folder.id.uuidString`, synced atomically via `kiwi_synced_shortcuts_v1.json` inside the App Group container.
     @Published public var syncedFolderShortcuts: [String: SyncedFolderShortcutState] = [:]
+    @Published public var isSyncingWidgetShortcuts: Bool = false
     @Published public var isPresentingDeskHUD: Bool = false
     @Published public var pendingDeepLinkTab: String? = nil
     @Published public var pendingQuickAction: String? = nil
@@ -270,6 +296,7 @@ public final class KIWIStore: ObservableObject {
         self.deskHUD = initial.deskHUD
         #if !KIWI_WIDGET_EXTENSION
         mirrorFastRelayHintsToLocalDefaults()
+        Self.registerSyncedShortcutsDarwinObserverIfNeeded()
         reloadSyncedFolderShortcutsAsync()
         #endif
 
@@ -320,6 +347,66 @@ public final class KIWIStore: ObservableObject {
         sharedContainerURL?.appendingPathComponent(syncedShortcutsFileName, isDirectory: false)
     }
 
+    nonisolated private static var syncedShortcutsDarwinNotificationName: String {
+        "\(appGroupID).syncedFolderShortcutsDidChange"
+    }
+
+    nonisolated private static func postSyncedShortcutsDarwinNotification() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(rawValue: syncedShortcutsDarwinNotificationName as CFString),
+            nil,
+            nil,
+            true
+        )
+    }
+
+    #if !KIWI_WIDGET_EXTENSION
+    private final class DarwinObserverToken: Sendable {}
+    nonisolated private static let darwinObserverToken = DarwinObserverToken()
+    nonisolated(unsafe) private static var didRegisterSyncedShortcutsDarwinObserver: Bool = false
+
+    nonisolated private static func registerSyncedShortcutsDarwinObserverIfNeeded() {
+        syncedShortcutsLock.lock()
+        let shouldRegister = !didRegisterSyncedShortcutsDarwinObserver
+        didRegisterSyncedShortcutsDarwinObserver = true
+        syncedShortcutsLock.unlock()
+        guard shouldRegister else { return }
+
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(darwinObserverToken).toOpaque()
+        let callback: CFNotificationCallback = { _, _, _, _, _ in
+            Task { @MainActor in
+                KIWIStore.shared.handleSyncedShortcutsDarwinNotification()
+            }
+        }
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            callback,
+            syncedShortcutsDarwinNotificationName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+    #endif
+
+    nonisolated private static func syncedShortcutsSemanticallyEqual(
+        _ lhs: [String: SyncedFolderShortcutState],
+        _ rhs: [String: SyncedFolderShortcutState]
+    ) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (key, lVal) in lhs {
+            guard let rVal = rhs[key],
+                  lVal.folderID == rVal.folderID,
+                  lVal.modeRawValue == rVal.modeRawValue,
+                  lVal.items == rVal.items else {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Reads the latest cross-process map of Home Screen `RunSystemShortcutIntent` items per folder ID.
     nonisolated public static func loadSyncedFolderShortcuts() -> [String: SyncedFolderShortcutState] {
         syncedShortcutsLock.lock()
@@ -333,68 +420,174 @@ public final class KIWIStore: ObservableObject {
     }
 
     /// Atomically updates synced iOS 27 `SystemShortcut` metadata for a specific folder from `KIWIWidgets`.
-    /// Skips redundant disk writes when the resolved item list & mode are unchanged.
+    /// Skips redundant disk writes when the resolved item list & mode are unchanged, and notifies the host app via Darwin notification.
     nonisolated public static func saveSyncedFolderShortcuts(
         folderID: String,
         modeRawValue: String,
-        items: [SyncedSystemShortcutItem]
+        items: [SyncedSystemShortcutItem],
+        notifyEvenIfUnchanged: Bool = false
     ) {
+        var didWrite = false
         syncedShortcutsLock.lock()
-        defer { syncedShortcutsLock.unlock() }
-        guard let url = sharedSyncedShortcutsFileURL else { return }
+        if let url = sharedSyncedShortcutsFileURL {
+            var map: [String: SyncedFolderShortcutState] = {
+                guard let data = try? Data(contentsOf: url),
+                      let decoded = try? JSONDecoder().decode([String: SyncedFolderShortcutState].self, from: data) else {
+                    return [:]
+                }
+                return decoded
+            }()
 
-        var map: [String: SyncedFolderShortcutState] = {
-            guard let data = try? Data(contentsOf: url),
-                  let decoded = try? JSONDecoder().decode([String: SyncedFolderShortcutState].self, from: data) else {
-                return [:]
+            var changed = false
+            if items.isEmpty {
+                if map.removeValue(forKey: folderID) != nil {
+                    changed = true
+                }
+            } else {
+                if let existing = map[folderID],
+                   existing.modeRawValue == modeRawValue,
+                   existing.items == items {
+                    changed = false
+                } else {
+                    map[folderID] = SyncedFolderShortcutState(
+                        folderID: folderID,
+                        modeRawValue: modeRawValue,
+                        items: items,
+                        updatedAt: Date()
+                    )
+                    changed = true
+                }
             }
-            return decoded
-        }()
 
-        if items.isEmpty {
-            guard map[folderID] != nil else { return }
-            map.removeValue(forKey: folderID)
-        } else {
-            if let existing = map[folderID],
-               existing.modeRawValue == modeRawValue,
-               existing.items == items {
-                return
+            if changed, let data = try? JSONEncoder().encode(map),
+               (try? data.write(to: url, options: .atomic)) != nil {
+                didWrite = true
             }
-            map[folderID] = SyncedFolderShortcutState(
-                folderID: folderID,
-                modeRawValue: modeRawValue,
-                items: items,
-                updatedAt: Date()
-            )
         }
+        syncedShortcutsLock.unlock()
 
-        if let data = try? JSONEncoder().encode(map) {
-            try? data.write(to: url, options: .atomic)
+        if didWrite || notifyEvenIfUnchanged {
+            postSyncedShortcutsDarwinNotification()
+        }
+    }
+
+    /// Atomically replaces the full reconciled map of synced `SystemShortcut` states across all installed
+    /// `KIWILargeFolderWidget` instances, skipping disk writes when semantic contents are unchanged.
+    nonisolated public static func replaceSyncedFolderShortcuts(
+        _ newMap: [String: SyncedFolderShortcutState],
+        notifyEvenIfUnchanged: Bool = false
+    ) {
+        var didWrite = false
+        syncedShortcutsLock.lock()
+        if let url = sharedSyncedShortcutsFileURL {
+            let existing: [String: SyncedFolderShortcutState] = {
+                guard let data = try? Data(contentsOf: url),
+                      let decoded = try? JSONDecoder().decode([String: SyncedFolderShortcutState].self, from: data) else {
+                    return [:]
+                }
+                return decoded
+            }()
+
+            let cleaned = newMap.filter { !$0.value.items.isEmpty }
+            if !syncedShortcutsSemanticallyEqual(existing, cleaned),
+               let data = try? JSONEncoder().encode(cleaned),
+               (try? data.write(to: url, options: .atomic)) != nil {
+                didWrite = true
+            }
+        }
+        syncedShortcutsLock.unlock()
+
+        if didWrite || notifyEvenIfUnchanged {
+            postSyncedShortcutsDarwinNotification()
+        }
+    }
+
+    #if !KIWI_WIDGET_EXTENSION
+    @MainActor
+    private func handleSyncedShortcutsDarwinNotification() {
+        reloadSyncedFolderShortcutsAsync { [weak self] in
+            self?.isSyncingWidgetShortcuts = false
+        }
+    }
+    #endif
+
+    @MainActor
+    public func removeSyncedFolderShortcuts(for folderID: String) {
+        syncedFolderShortcuts.removeValue(forKey: folderID)
+        Self.ioQueue.async {
+            Self.saveSyncedFolderShortcuts(folderID: folderID, modeRawValue: "smartHybrid", items: [])
         }
     }
 
     @MainActor
-    public func reloadSyncedFolderShortcutsAsync() {
+    public func reloadSyncedFolderShortcutsAsync(completion: (@MainActor () -> Void)? = nil) {
         Self.ioQueue.async { [weak self] in
             let loaded = Self.loadSyncedFolderShortcuts()
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.syncedFolderShortcuts != loaded {
+                if !Self.syncedShortcutsSemanticallyEqual(self.syncedFolderShortcuts, loaded) {
                     self.syncedFolderShortcuts = loaded
                 }
+                completion?()
+            }
+        }
+    }
+
+    /// Synchronizes Home Screen `KIWILargeFolderWidget` `SystemShortcut` bindings into memory.
+    /// - Always performs an immediate non-blocking disk read.
+    /// - When `force == true` (manual button) or when a `KIWILargeFolderWidget` is installed (throttled),
+    ///   triggers `WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")` and listens via both
+    ///   Darwin notification and multi-stage fallback reads (0.45s / 1.25s / 2.5s) so slow `chronod` wakeups never miss!
+    @MainActor
+    public func syncWidgetShortcutsIfInstalled(force: Bool = false) {
+        reloadSyncedFolderShortcutsAsync()
+        guard Self.isAppGroupContainerAvailable else {
+            isSyncingWidgetShortcuts = false
+            return
+        }
+
+        let now = Date()
+        if !force, now.timeIntervalSince(lastAutoWidgetShortcutReloadAt) < 4.0 {
+            return
+        }
+
+        widgetShortcutSyncTask?.cancel()
+        if force {
+            isSyncingWidgetShortcuts = true
+        }
+
+        widgetShortcutSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            #if canImport(WidgetKit)
+            if !force {
+                let active = await KIWIInstalledWidgetsCache.activeKinds(
+                    among: KIWIInstalledWidgetsCache.folderKinds,
+                    forceRefresh: false
+                )
+                guard !Task.isCancelled else { return }
+                if active.isEmpty {
+                    return
+                }
+            }
+            self.lastAutoWidgetShortcutReloadAt = Date()
+            WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")
+            #endif
+
+            let delaysNanoseconds: [UInt64] = [450_000_000, 800_000_000, 1_250_000_000]
+            for delay in delaysNanoseconds {
+                try? await Task.sleep(nanoseconds: delay)
+                guard !Task.isCancelled else { return }
+                self.reloadSyncedFolderShortcutsAsync()
+            }
+            if !Task.isCancelled {
+                self.isSyncingWidgetShortcuts = false
             }
         }
     }
 
     @MainActor
     public func requestWidgetShortcutSync() {
-        #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadTimelines(ofKind: "KIWILargeFolderWidget")
-        #endif
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            self?.reloadSyncedFolderShortcutsAsync()
-        }
+        syncWidgetShortcutsIfInstalled(force: true)
     }
 
     /// Serializes intra-process threads (`NSLock`) while relying on POSIX `.atomic` write-and-rename
@@ -715,6 +908,12 @@ public final class KIWIStore: ObservableObject {
         pendingTargetedWidgetKinds.removeAll()
 
         #if canImport(WidgetKit)
+        // Ensure any queued `Self.persistSnapshot(snap)` on serial `ioQueue` has flushed before WidgetKit reads disk!
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            Self.ioQueue.async {
+                cont.resume()
+            }
+        }
         if shouldReloadAll {
             WidgetCenter.shared.reloadAllTimelines()
         } else if !targetedKinds.isEmpty {
@@ -886,13 +1085,6 @@ public final class KIWIStore: ObservableObject {
         withCrossProcessSnapshotLock(forWriting: true) { coordinatedURL in
             var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
             latest.workTimer = newState
-            if latest.nowPlaying.syncSoundscapeWithWorkTimer {
-                if newState.isRunning {
-                    latest.nowPlaying.isSoundscapePlaying = true
-                } else {
-                    latest.nowPlaying.isSoundscapePlaying = false
-                }
-            }
             persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
             return latest
         }
@@ -913,6 +1105,7 @@ public final class KIWIStore: ObservableObject {
     @discardableResult
     nonisolated public static func mergeAIPricingRuntime(
         quotes: [AITokenMarketQuote]?,
+        popularQuotes: [AITokenMarketQuote]? = nil,
         usdToCnyRate: Double?,
         fxRatesFromUSD: [String: Double]? = nil,
         historicalFxRatesFromUSD: [String: Double]? = nil,
@@ -924,6 +1117,9 @@ public final class KIWIStore: ObservableObject {
             var latest = loadSnapshotLocked(coordinatedURL: coordinatedURL)
             if let quotes, !quotes.isEmpty {
                 latest.aiPricing.marketQuotes = quotes
+            }
+            if let popularQuotes, !popularQuotes.isEmpty {
+                latest.aiPricing.popularMarketQuotes = popularQuotes
             }
             if let usdToCnyRate, usdToCnyRate > 1.0 {
                 latest.aiPricing.usdToCnyRate = usdToCnyRate
@@ -938,11 +1134,13 @@ public final class KIWIStore: ObservableObject {
                 latest.aiPricing.historicalFxRatesFromUSD = historicalFxRatesFromUSD
             }
             if let newsItems, !newsItems.isEmpty {
-                latest.aiPricing.newsItems = newsItems
+                latest.aiPricing.newsItems = newsItems.filter { !$0.isLegacyResetRuleItem && $0.category != .resetRule }
+                latest.aiPricing.recordResetHistoryFromNews(latest.aiPricing.newsItems)
             }
             if let fxSourceDate, !fxSourceDate.isEmpty {
                 latest.aiPricing.fxSourceDate = fxSourceDate
             }
+            latest.aiPricing.migrateCatalogAndNewsIfNeeded()
             latest.aiPricing.lastSyncedAt = Date()
             latest.aiPricing.lastSyncError = errorMessage
             persistSnapshotLocked(latest, coordinatedURL: coordinatedURL)
@@ -1495,6 +1693,10 @@ public enum KIWIInstalledWidgetsCache {
 
     public static let aiPricingKinds: [String] = [
         "KIWIAIPricingMatrixWidget"
+    ]
+
+    public static let folderKinds: [String] = [
+        "KIWILargeFolderWidget"
     ]
 
     private static func readCachedKindsIfFresh(now: Date) -> Set<String>? {

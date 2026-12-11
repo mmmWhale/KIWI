@@ -66,7 +66,6 @@ struct CountdownAndToolsView: View {
 
                             VStack(spacing: 14) {
                                 workTimerSidePreviewCard
-                                musicCassetteShortcutBanner
                             }
                             .frame(width: colWidth, alignment: .top)
                         }
@@ -76,7 +75,6 @@ struct CountdownAndToolsView: View {
                 } else {
                     if activeModeTab == .workTimer {
                         workTimerClockHeroCard(showInlinePreviewToggle: true)
-                        musicCassetteShortcutBanner
                     } else {
                         countdownCardsSection
                     }
@@ -157,7 +155,8 @@ struct CountdownAndToolsView: View {
                         Text(tab.rawValue)
                             .font(.system(size: 12.5, weight: active ? .bold : .medium, design: .rounded))
                         Text(badge)
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .font(KIWIDotFontRegistrar.font(size: 11, useDotMatrix: true))
+                            .monospacedDigit()
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(active ? Color.black.opacity(0.14) : Color.white.opacity(0.10)))
@@ -172,10 +171,56 @@ struct CountdownAndToolsView: View {
         }
     }
 
+    @ViewBuilder
+    private func dotMatrixDurationLabel(
+        _ timer: WorkTimerState,
+        numberSize: CGFloat,
+        unitSize: CGFloat,
+        unitWeight: Font.Weight = .semibold
+    ) -> some View {
+        let h = timer.durationHours
+        let m = timer.durationMinutesPart
+        HStack(alignment: .firstTextBaseline, spacing: 2.5) {
+            if h == 0 {
+                Text("\(max(1, m))")
+                    .font(KIWIDotFontRegistrar.font(size: numberSize, useDotMatrix: true))
+                    .monospacedDigit()
+                Text("分钟")
+                    .font(.system(size: unitSize, weight: unitWeight, design: .rounded))
+            } else if m == 0 {
+                Text("\(h)")
+                    .font(KIWIDotFontRegistrar.font(size: numberSize, useDotMatrix: true))
+                    .monospacedDigit()
+                Text("小时")
+                    .font(.system(size: unitSize, weight: unitWeight, design: .rounded))
+            } else if m == 30 {
+                Text("\(h).5")
+                    .font(KIWIDotFontRegistrar.font(size: numberSize, useDotMatrix: true))
+                    .monospacedDigit()
+                Text("小时")
+                    .font(.system(size: unitSize, weight: unitWeight, design: .rounded))
+            } else {
+                Text("\(h)")
+                    .font(KIWIDotFontRegistrar.font(size: numberSize, useDotMatrix: true))
+                    .monospacedDigit()
+                Text("小时")
+                    .font(.system(size: unitSize, weight: unitWeight, design: .rounded))
+                Text("\(m)")
+                    .font(KIWIDotFontRegistrar.font(size: numberSize, useDotMatrix: true))
+                    .monospacedDigit()
+                Text("分")
+                    .font(.system(size: unitSize, weight: unitWeight, design: .rounded))
+            }
+        }
+    }
+
     // MARK: - 1. Apple Clock-Style Custom-Duration Work Timer Hero Card
 
     private func workTimerClockHeroCard(showInlinePreviewToggle: Bool) -> some View {
         let accent = store.theme.resolvedAccentColor
+        let dotCol = store.theme.resolvedDotColor
+        let glowCol = store.theme.resolvedDotGlowColor
+        let glowStrength = store.theme.resolvedGlowMultiplier
         let tickInterval: TimeInterval = store.workTimer.isActivelyCounting() ? 1.0 : 30.0
 
         return TimelineView(.periodic(from: .now, by: tickInterval)) { context in
@@ -185,7 +230,6 @@ struct CountdownAndToolsView: View {
             let progFraction = store.workTimer.progressFraction(at: now)
             let elapsedPct = store.workTimer.completionPercentInt(at: now)
             let durationShort = store.workTimer.durationLabelShort
-            let durationCN = store.workTimer.durationLabelCN
             let readout = isCounting
                 ? store.workTimer.formattedHMS(at: now)
                 : (isDone ? "00:00:00" : store.workTimer.initialFormattedHMS)
@@ -199,11 +243,14 @@ struct CountdownAndToolsView: View {
                             .frame(width: 7, height: 7)
                             .shadow(color: isCounting ? accent.opacity(0.75) : .clear, radius: 4)
 
-                        Text("工作计时器 · \(durationCN)")
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("下班倒计时 ·")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            dotMatrixDurationLabel(store.workTimer, numberSize: 13.5, unitSize: 13, unitWeight: .semibold)
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
 
                         Spacer(minLength: 4)
 
@@ -224,11 +271,14 @@ struct CountdownAndToolsView: View {
                         .buttonStyle(.plain)
 
                         if isCounting, let endClock = store.workTimer.endClockText {
-                            HStack(spacing: 3.5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 3.5) {
                                 Image(systemName: "bell.fill")
                                     .font(.system(size: 9, weight: .semibold))
-                                Text("下班 \(endClock)")
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                Text("下班")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                Text(endClock)
+                                    .font(KIWIDotFontRegistrar.font(size: 11.5, useDotMatrix: true))
+                                    .monospacedDigit()
                             }
                             .foregroundStyle(accent)
                             .padding(.horizontal, 8.5)
@@ -237,28 +287,51 @@ struct CountdownAndToolsView: View {
                         }
                     }
 
-                    // Main Apple Clock-Style Timer Readout + Circular Dial
+                    // Main Dot-Matrix Timer Readout + Circular Dial
                     HStack(alignment: .center, spacing: 14) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(readout)
-                                .font(.system(size: 38, weight: .light, design: .rounded))
+                                .font(KIWIDotFontRegistrar.font(size: 34, useDotMatrix: true))
                                 .monospacedDigit()
-                                .foregroundStyle(isCounting ? .white : .white.opacity(0.84))
+                                .foregroundStyle(isCounting ? dotCol : dotCol.opacity(0.84))
+                                .shadow(
+                                    color: glowCol.opacity(isCounting ? min(0.80, 0.52 * glowStrength) : 0.18),
+                                    radius: isCounting ? 6 : 2
+                                )
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.72)
+                                .minimumScaleFactor(0.58)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     showWorkDurationSheet = true
                                 }
 
                             if isCounting, let started = store.workTimer.startDate {
-                                Text("始于 \(Self.startTimeFormatter.string(from: started)) · 已过 \(elapsedPct)%")
-                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.56))
+                                HStack(alignment: .firstTextBaseline, spacing: 3.5) {
+                                    Text("始于")
+                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    Text(Self.startTimeFormatter.string(from: started))
+                                        .font(KIWIDotFontRegistrar.font(size: 12, useDotMatrix: true))
+                                        .monospacedDigit()
+                                    Text("· 已过")
+                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    Text("\(elapsedPct)%")
+                                        .font(KIWIDotFontRegistrar.font(size: 12, useDotMatrix: true))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(.white.opacity(0.56))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                             } else if isDone {
-                                Text("本次 \(durationCN) 工作计时已完成")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.62))
+                                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                    Text("本次")
+                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    dotMatrixDurationLabel(store.workTimer, numberSize: 12, unitSize: 11.5, unitWeight: .medium)
+                                    Text("工作计时已完成")
+                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                }
+                                .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.62))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                             } else {
                                 Text("点击时间或右上角可自定义时长 · 同步桌面与锁屏")
                                     .font(.system(size: 11.5, weight: .medium))
@@ -287,10 +360,11 @@ struct CountdownAndToolsView: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(isCounting ? accent : .white.opacity(0.76))
                                 Text("\(elapsedPct)%")
-                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .font(KIWIDotFontRegistrar.font(size: 11, useDotMatrix: true))
+                                    .monospacedDigit()
                                     .foregroundStyle(.white.opacity(0.90))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
+                                    .minimumScaleFactor(0.70)
                             }
                         }
                         .frame(width: 68, height: 68)
@@ -323,13 +397,21 @@ struct CountdownAndToolsView: View {
                         Button {
                             startWorkTimerInApp()
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Image(systemName: isCounting ? "arrow.clockwise" : "play.fill")
                                     .font(.system(size: 11.5, weight: .bold))
-                                Text(isCounting ? "重新开始 \(durationShort)" : (isDone ? "再来 \(durationCN)" : "开始 \(durationCN)"))
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                    .lineLimit(1)
+                                if isCounting {
+                                    Text("重新计时")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    Text(durationShort)
+                                        .font(KIWIDotFontRegistrar.font(size: 13, useDotMatrix: true))
+                                } else {
+                                    Text(isDone ? "重新下班倒计时" : "下班倒计时")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                }
                             }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10.5)
                             .background(
@@ -388,7 +470,7 @@ struct CountdownAndToolsView: View {
                         applyCustomWorkDuration(item.seconds)
                     } label: {
                         Text(item.label)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .font(KIWIDotFontRegistrar.font(size: 11.5, useDotMatrix: true))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(Capsule().fill(active ? accent : Color.white.opacity(0.08)))
@@ -446,7 +528,7 @@ struct CountdownAndToolsView: View {
                                     applyCustomWorkDuration(secs)
                                 } label: {
                                     Text(label)
-                                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                        .font(KIWIDotFontRegistrar.font(size: 12, useDotMatrix: true))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6.5)
                                         .background(Capsule().fill(active ? store.theme.resolvedAccentColor : Color.white.opacity(0.09)))
@@ -457,7 +539,7 @@ struct CountdownAndToolsView: View {
                         }
                     }
 
-                    Text("锁屏添加「工作倒计时」小组件后仅展示下班时间，不占空间。")
+                    Text("锁屏添加「下班倒计时」小组件后仅展示下班时间，不占空间。")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.48))
                 }
@@ -548,14 +630,24 @@ struct CountdownAndToolsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 // Top Row: Slot Badge + Icon + Title | Target Date
                 HStack(alignment: .center, spacing: 8) {
-                    Text(slotIndex == 1 ? "#1 主组件" : "#\(slotIndex)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(slotIndex == 1 ? .black.opacity(0.9) : .white.opacity(0.75))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(slotIndex == 1 ? store.theme.resolvedAccentColor : Color.white.opacity(0.11))
-                        )
+                    HStack(alignment: .firstTextBaseline, spacing: 1.5) {
+                        Text("#")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        Text("\(slotIndex)")
+                            .font(KIWIDotFontRegistrar.font(size: 10.5, useDotMatrix: true))
+                            .monospacedDigit()
+                        if slotIndex == 1 {
+                            Text("主组件")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .padding(.leading, 2)
+                        }
+                    }
+                    .foregroundStyle(slotIndex == 1 ? .black.opacity(0.9) : .white.opacity(0.75))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule().fill(slotIndex == 1 ? store.theme.resolvedAccentColor : Color.white.opacity(0.11))
+                    )
 
                     Image(systemName: item.iconName)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -571,12 +663,14 @@ struct CountdownAndToolsView: View {
                     Spacer(minLength: 6)
 
                     Text(Self.targetDateFormatter.string(from: item.targetDate))
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(KIWIDotFontRegistrar.font(size: 10.5, useDotMatrix: true))
+                        .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.48))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
 
-                // Middle Row: Apple Clock Large Countdown Digits + Circular Progress Dial
+                // Middle Row: Dot-Matrix Large Countdown Digits + Circular Progress Dial
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         if isExpired {
@@ -585,29 +679,41 @@ struct CountdownAndToolsView: View {
                                     .font(.system(size: 28, weight: .light, design: .rounded))
                                     .foregroundStyle(cardAccent)
                                 if elapsedDays > 0 {
-                                    Text("已过 \(elapsedDays) 天")
-                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.55))
+                                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                        Text("已过")
+                                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                                        Text("\(elapsedDays)")
+                                            .font(KIWIDotFontRegistrar.font(size: 13.5, useDotMatrix: true))
+                                            .monospacedDigit()
+                                        Text("天")
+                                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                                    }
+                                    .foregroundStyle(.white.opacity(0.55))
                                 }
                             }
                         } else {
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 Text("\(days)")
-                                    .font(.system(size: 36, weight: .light, design: .rounded))
+                                    .font(KIWIDotFontRegistrar.font(size: 32, useDotMatrix: true))
                                     .monospacedDigit()
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(store.theme.resolvedDotColor)
+                                    .shadow(
+                                        color: store.theme.resolvedDotGlowColor.opacity(min(0.70, 0.45 * store.theme.resolvedGlowMultiplier)),
+                                        radius: 4
+                                    )
                                 Text("天")
-                                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.62))
 
                                 Text(String(format: "%02d:%02d:%02d", hours, minutes, seconds))
-                                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                    .font(KIWIDotFontRegistrar.font(size: 16.5, useDotMatrix: true))
                                     .monospacedDigit()
                                     .foregroundStyle(cardAccent.opacity(0.95))
-                                    .padding(.leading, 6)
+                                    .shadow(color: cardAccent.opacity(0.35), radius: 3)
+                                    .padding(.leading, 5)
                             }
                             .lineLimit(1)
-                            .minimumScaleFactor(0.72)
+                            .minimumScaleFactor(0.62)
                         }
 
                         // Slim progress bar
@@ -634,17 +740,31 @@ struct CountdownAndToolsView: View {
                             .stroke(cardAccent, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                         Text("\(isExpired ? 0 : max(0, 100 - progressPct))%")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(KIWIDotFontRegistrar.font(size: 11, useDotMatrix: true))
+                            .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.68)
                     }
                     .frame(width: 52, height: 52)
                 }
 
                 // Bottom Action Strip: Pin / Edit / Delete
                 HStack(spacing: 8) {
-                    Text(isExpired ? "日程已完成" : "已推进 \(progressPct)%")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    if isExpired {
+                        Text("日程已完成")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.45))
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text("已推进")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                            Text("\(progressPct)%")
+                                .font(KIWIDotFontRegistrar.font(size: 11.5, useDotMatrix: true))
+                                .monospacedDigit()
+                        }
                         .foregroundStyle(.white.opacity(0.45))
+                    }
 
                     Spacer()
 
@@ -652,11 +772,13 @@ struct CountdownAndToolsView: View {
                         Button {
                             pinCountdownToFirst(item)
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 2) {
                                 Image(systemName: "arrow.up.to.line")
                                     .font(.system(size: 10, weight: .bold))
-                                Text("置顶 #1")
-                                    .font(.system(size: 11, weight: .semibold))
+                                Text("置顶 #")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                Text("1")
+                                    .font(KIWIDotFontRegistrar.font(size: 11, useDotMatrix: true))
                             }
                             .foregroundStyle(store.theme.resolvedAccentColor)
                             .padding(.horizontal, 9)
@@ -758,13 +880,6 @@ struct CountdownAndToolsView: View {
             targetEndDate: now.addingTimeInterval(duration),
             durationSeconds: duration
         )
-        if store.nowPlaying.syncSoundscapeWithWorkTimer {
-            store.nowPlaying.sourceMode = .focusSoundscape
-            store.nowPlaying.isSoundscapePlaying = true
-            #if canImport(AVFoundation)
-            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
-            #endif
-        }
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)
         if #available(iOS 18.0, *) {
@@ -781,54 +896,12 @@ struct CountdownAndToolsView: View {
             targetEndDate: nil,
             durationSeconds: duration
         )
-        if store.nowPlaying.syncSoundscapeWithWorkTimer {
-            store.nowPlaying.isSoundscapePlaying = false
-            #if canImport(AVFoundation)
-            KIWIFocusSoundEngine.shared.syncWithSnapshot(store.nowPlaying)
-            #endif
-        }
         store.saveAndReloadWidgets()
         #if canImport(WidgetKit)
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadAllControls()
         }
         #endif
-    }
-
-    // MARK: - 3. Quick Link to Music Cassette Studio in Component Settings
-
-    private var musicCassetteShortcutBanner: some View {
-        Button {
-            store.pendingQuickAction = "musicCassette"
-            store.pendingDeepLinkTab = "studio"
-        } label: {
-            KIWISurfaceCard(theme: store.theme, cornerRadius: 22, padding: 14) {
-                HStack(spacing: 10) {
-                    Image(systemName: "recordingtape")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(store.theme.resolvedAccentColor)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(store.theme.resolvedAccentColor.opacity(0.16)))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("点阵音乐磁带机与专注声景")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text("已移至「组件设置 → 音乐磁带机」，支持 QQ音乐 / 网易云 / Spotify 与工作计时联动")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.56))
-                            .lineLimit(2)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.48))
-                }
-            }
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -848,16 +921,16 @@ private struct WorkTimerDurationSheet: View {
         return df
     }()
 
-    private let presets: [(label: String, hours: Int, minutes: Int)] = [
-        ("25 分钟", 0, 25),
-        ("1 小时", 1, 0),
-        ("4 小时", 4, 0),
-        ("8 小时", 8, 0),
-        ("8.5 小时", 8, 30),
-        ("9 小时", 9, 0),
-        ("9.5 小时", 9, 30),
-        ("10 小时", 10, 0),
-        ("12 小时", 12, 0)
+    private let presets: [(number: String, unit: String, hours: Int, minutes: Int)] = [
+        ("25", "分钟", 0, 25),
+        ("1", "小时", 1, 0),
+        ("4", "小时", 4, 0),
+        ("8", "小时", 8, 0),
+        ("8.5", "小时", 8, 30),
+        ("9", "小时", 9, 0),
+        ("9.5", "小时", 9, 30),
+        ("10", "小时", 10, 0),
+        ("12", "小时", 12, 0)
     ]
 
     init(currentDuration: TimeInterval, onSave: @escaping (TimeInterval) -> Void) {
@@ -902,26 +975,36 @@ private struct WorkTimerDurationSheet: View {
                         Text("若现在开始")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Text("预计下班 \(expectedEndText)")
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.cyan)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("预计下班")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            Text(expectedEndText)
+                                .font(KIWIDotFontRegistrar.font(size: 15, useDotMatrix: true))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(.cyan)
                     }
                 }
 
                 Section("常用工作时长预设") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
-                        ForEach(presets, id: \.label) { preset in
+                        ForEach(presets, id: \.number) { preset in
                             let active = (selectedHours == preset.hours && selectedMinutes == preset.minutes)
                             Button {
                                 selectedHours = preset.hours
                                 selectedMinutes = preset.minutes
                             } label: {
-                                Text(preset.label)
-                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 9)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(active ? Color.cyan : Color.white.opacity(0.09)))
-                                    .foregroundStyle(active ? .black : .white)
+                                HStack(alignment: .firstTextBaseline, spacing: 2.5) {
+                                    Text(preset.number)
+                                        .font(KIWIDotFontRegistrar.font(size: 13, useDotMatrix: true))
+                                        .monospacedDigit()
+                                    Text(preset.unit)
+                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(active ? Color.cyan : Color.white.opacity(0.09)))
+                                .foregroundStyle(active ? .black : .white)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1002,15 +1085,32 @@ private struct CountdownEditorSheet: View {
                         displayedComponents: [.date, .hourAndMinute]
                     )
 
+                    let previewDelta = targetDate.timeIntervalSinceNow
+                    let previewDays = previewDelta > 0 ? Int(ceil(previewDelta / 86400.0)) : 0
+                    HStack {
+                        Text("预计倒计时")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text("\(previewDays)D")
+                                .font(KIWIDotFontRegistrar.font(size: 16, useDotMatrix: true))
+                                .monospacedDigit()
+                            Text("(\(previewDays == 0 ? "已到达" : "剩余"))")
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
+                        }
+                        .foregroundStyle(Color(kiwiHex: accentHex))
+                    }
+
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            quickDateChip("+7 天") {
+                            quickDateChip(number: "+7", unit: "天") {
                                 targetDate = Date().addingTimeInterval(86400 * 7)
                             }
-                            quickDateChip("+30 天") {
+                            quickDateChip(number: "+30", unit: "天") {
                                 targetDate = Date().addingTimeInterval(86400 * 30)
                             }
-                            quickDateChip("+100 天") {
+                            quickDateChip(number: "+100", unit: "天") {
                                 targetDate = Date().addingTimeInterval(86400 * 100)
                             }
                             quickDateChip("本月底") {
@@ -1098,6 +1198,23 @@ private struct CountdownEditorSheet: View {
                 .padding(.vertical, 6)
                 .background(Capsule().fill(Color.white.opacity(0.11)))
                 .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quickDateChip(number: String, unit: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 2.5) {
+                Text(number)
+                    .font(KIWIDotFontRegistrar.font(size: 12, useDotMatrix: true))
+                    .monospacedDigit()
+                Text(unit)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.white.opacity(0.11)))
+            .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
     }

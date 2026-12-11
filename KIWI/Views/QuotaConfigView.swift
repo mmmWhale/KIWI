@@ -19,9 +19,18 @@ struct QuotaConfigView: View {
 
     @State private var activeSubTab: QuotaSubTab = .accounts
     @State private var isRefreshingMarket = false
-    @State private var filterResetAlertsOnly = true
+    @State private var filterResetAlertsOnly = false
     @State private var selectedResetSourceFilter: String = "ALL"
     @State private var showCustomNewsFeedConfig = false
+    @State private var resetCalendarMonthAnchor: Date = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date())) ?? Date()
+    @State private var selectedResetCalendarDay: Date = Calendar.current.startOfDay(for: Date())
+    @State private var showAddResetRecordSheet = false
+    @State private var newResetPlatformName: String = "Antigravity / Gemini"
+    @State private var newResetTitle: String = ""
+    @State private var newResetDate: Date = Date()
+    @State private var newResetStatus: AIQuotaResetStatus = .upcoming
+    @State private var newResetWindowKind: AIQuotaResetWindowKind = .weekly
+    @State private var resetCalendarWindowFilter: AIQuotaResetWindowKind? = nil
     @State private var editingRegionalItem: AIRegionalSubscriptionItem? = nil
     @State private var regionalPriceDraft: String = ""
     @State private var showAddCustomSubSheet = false
@@ -77,6 +86,7 @@ struct QuotaConfigView: View {
                             .frame(width: colWidth, alignment: .top)
 
                             VStack(spacing: 14) {
+                                quotaResetCalendarCard
                                 aiQuotaResetNewsCard
                                 subscriptionTiersLedgerCard
                             }
@@ -85,10 +95,12 @@ struct QuotaConfigView: View {
                     } else {
                         aiPricingPreviewAndControlsCard
                         if store.aiPricing.displayMode == .quotaNews {
+                            quotaResetCalendarCard
                             aiQuotaResetNewsCard
                             regionalSubscriptionComparisonCard
                         } else {
                             regionalSubscriptionComparisonCard
+                            quotaResetCalendarCard
                             aiQuotaResetNewsCard
                         }
                         subscriptionTiersLedgerCard
@@ -213,6 +225,9 @@ struct QuotaConfigView: View {
         }
         .sheet(item: $editingRegionalItem) { item in
             regionalPriceEditorSheet(for: item)
+        }
+        .sheet(isPresented: $showAddResetRecordSheet) {
+            addResetRecordSheetContent
         }
         .onChange(of: store.pendingQuickAction, initial: true) { _, action in
             if action == "pricingMarket" {
@@ -1466,6 +1481,7 @@ struct QuotaConfigView: View {
         let live = await AIPricingMarketService.fetchLiveMarketData(existing: store.aiPricing)
         let merged = KIWIStore.mergeAIPricingRuntime(
             quotes: live.quotes,
+            popularQuotes: live.popularQuotes,
             usdToCnyRate: live.usdToCnyRate,
             fxRatesFromUSD: live.fxRatesFromUSD,
             historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
@@ -1474,10 +1490,12 @@ struct QuotaConfigView: View {
             errorMessage: live.errorMessage
         )
         store.aiPricing.marketQuotes = merged.aiPricing.marketQuotes
+        store.aiPricing.popularMarketQuotes = merged.aiPricing.popularMarketQuotes
         store.aiPricing.usdToCnyRate = merged.aiPricing.usdToCnyRate
         store.aiPricing.fxRatesFromUSD = merged.aiPricing.fxRatesFromUSD
         store.aiPricing.historicalFxRatesFromUSD = merged.aiPricing.historicalFxRatesFromUSD
         store.aiPricing.newsItems = merged.aiPricing.newsItems
+        store.aiPricing.quotaResetHistory = merged.aiPricing.quotaResetHistory
         store.aiPricing.fxSourceDate = merged.aiPricing.fxSourceDate
         store.aiPricing.lastSyncedAt = merged.aiPricing.lastSyncedAt
         store.aiPricing.lastSyncError = merged.aiPricing.lastSyncError
@@ -1489,9 +1507,6 @@ struct QuotaConfigView: View {
         return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 8) {
-                    Image(systemName: "chart.bar.xaxis")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(accent)
                     Text("AI 全球各区订阅行情 · 桌面小组件预览")
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.92))
@@ -1643,7 +1658,7 @@ struct QuotaConfigView: View {
                     Spacer(minLength: 4)
                 }
 
-                // Service Filter Strip
+                // Service Filter Strip (Sorted cleanly by same tier bracket, uniform pill styling)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
                         ForEach(services, id: \.self) { service in
@@ -1657,7 +1672,7 @@ struct QuotaConfigView: View {
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
                                     .background(Capsule().fill(active ? accent : Color.white.opacity(0.08)))
-                                    .foregroundStyle(active ? Color.black.opacity(0.92) : .white.opacity(0.86))
+                                    .foregroundStyle(active ? Color.black.opacity(0.92) : .white.opacity(0.90))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1752,6 +1767,483 @@ struct QuotaConfigView: View {
         }
     }
 
+    // MARK: - AI Quota Reset Calendar Card (Past Completed vs Upcoming Scheduled Resets)
+
+    private static let resetCalendarMonthFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "yyyy年 M月"
+        return df
+    }()
+
+    private static let resetCalendarDayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "M月d日 EEEE"
+        return df
+    }()
+
+    private static let resetCalendarTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "MM-dd HH:mm"
+        return df
+    }()
+
+    private var quotaResetCalendarCard: some View {
+        let cal = Calendar.current
+        let nowDate = Date()
+        let accent = store.theme.resolvedAccentColor
+        let completedColor = Color(kiwiHex: AIQuotaResetStatus.completed.tintHex)
+        let upcomingColor = Color(kiwiHex: AIQuotaResetStatus.upcoming.tintHex)
+        let fiveHourColor = Color(kiwiHex: AIQuotaResetWindowKind.fiveHour.tintHex)
+        let weeklyColor = Color(kiwiHex: AIQuotaResetWindowKind.weekly.tintHex)
+
+        let rawAllEvents = store.aiPricing.resetCalendarEvents(accounts: store.quotaAccounts, now: nowDate)
+        let allEvents: [AIQuotaResetCalendarEvent] = {
+            guard let filter = resetCalendarWindowFilter else { return rawAllEvents }
+            return rawAllEvents.filter { $0.windowKind == filter }
+        }()
+        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: resetCalendarMonthAnchor)) ?? resetCalendarMonthAnchor
+        let daysInMonth = cal.range(of: .day, in: .month, for: monthStart)?.count ?? 30
+        let firstWeekday = cal.component(.weekday, from: monthStart) // 1 = Sun ... 7 = Sat
+        let leadingBlankDays = (firstWeekday + 5) % 7 // Monday-first offset (0...6)
+        let totalCells = ((leadingBlankDays + daysInMonth + 6) / 7) * 7
+
+        var eventsByDayKey: [Int: [AIQuotaResetCalendarEvent]] = [:]
+        var monthCompletedCount = 0
+        var monthUpcomingCount = 0
+        var monthFiveHourCount = 0
+        var monthWeeklyCount = 0
+        for ev in rawAllEvents where cal.isDate(ev.date, equalTo: monthStart, toGranularity: .month) {
+            if ev.windowKind == .fiveHour { monthFiveHourCount += 1 }
+            else { monthWeeklyCount += 1 }
+        }
+        for ev in allEvents where cal.isDate(ev.date, equalTo: monthStart, toGranularity: .month) {
+            let dayNum = cal.component(.day, from: ev.date)
+            eventsByDayKey[dayNum, default: []].append(ev)
+            if ev.status == .completed { monthCompletedCount += 1 }
+            else { monthUpcomingCount += 1 }
+        }
+
+        let selectedDayEvents = allEvents.filter { cal.isDate($0.date, inSameDayAs: selectedResetCalendarDay) }
+        let upcomingPreviewEvents = allEvents.filter { $0.status == .upcoming }.prefix(3)
+        let completedPreviewEvents = allEvents.filter { $0.status == .completed }.suffix(3).reversed()
+        let weekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"]
+
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AI 额度重置日历")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                        Text("区分 5H 滚动窗口与周配额，查看已重置及即将重置日期")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.56))
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        newResetDate = selectedResetCalendarDay
+                        newResetStatus = selectedResetCalendarDay >= cal.startOfDay(for: nowDate) ? .upcoming : .completed
+                        newResetWindowKind = resetCalendarWindowFilter ?? .weekly
+                        newResetTitle = ""
+                        showAddResetRecordSheet = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text("标记日期")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(accent.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Month Navigation & Status Summary Legend
+                HStack(spacing: 8) {
+                    Button {
+                        if let prev = cal.date(byAdding: .month, value: -1, to: monthStart) {
+                            resetCalendarMonthAnchor = prev
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Text(Self.resetCalendarMonthFormatter.string(from: monthStart))
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+
+                    Button {
+                        if let next = cal.date(byAdding: .month, value: 1, to: monthStart) {
+                            resetCalendarMonthAnchor = next
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
+
+                    if !cal.isDate(monthStart, equalTo: nowDate, toGranularity: .month) {
+                        Button {
+                            resetCalendarMonthAnchor = cal.date(from: cal.dateComponents([.year, .month], from: nowDate)) ?? nowDate
+                            selectedResetCalendarDay = cal.startOfDay(for: nowDate)
+                        } label: {
+                            Text("今")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(accent))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // 5H vs Weekly Cycle Filter Strip
+                HStack(spacing: 6) {
+                    Button {
+                        resetCalendarWindowFilter = nil
+                    } label: {
+                        Text("全部")
+                            .font(.system(size: 10, weight: resetCalendarWindowFilter == nil ? .bold : .medium, design: .rounded))
+                            .foregroundStyle(resetCalendarWindowFilter == nil ? Color.black.opacity(0.92) : .white.opacity(0.84))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(resetCalendarWindowFilter == nil ? accent : Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        resetCalendarWindowFilter = (resetCalendarWindowFilter == .fiveHour) ? nil : .fiveHour
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle().fill(resetCalendarWindowFilter == .fiveHour ? Color.black.opacity(0.85) : fiveHourColor).frame(width: 5.5, height: 5.5)
+                            Text("5H 重置 \(monthFiveHourCount)")
+                                .font(.system(size: 10, weight: resetCalendarWindowFilter == .fiveHour ? .bold : .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(resetCalendarWindowFilter == .fiveHour ? Color.black.opacity(0.92) : fiveHourColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(resetCalendarWindowFilter == .fiveHour ? fiveHourColor : fiveHourColor.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        resetCalendarWindowFilter = (resetCalendarWindowFilter == .weekly) ? nil : .weekly
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle().fill(resetCalendarWindowFilter == .weekly ? Color.black.opacity(0.85) : weeklyColor).frame(width: 5.5, height: 5.5)
+                            Text("周重置 \(monthWeeklyCount)")
+                                .font(.system(size: 10, weight: resetCalendarWindowFilter == .weekly ? .bold : .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(resetCalendarWindowFilter == .weekly ? Color.black.opacity(0.92) : weeklyColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(resetCalendarWindowFilter == .weekly ? weeklyColor : weeklyColor.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 0)
+                }
+
+                // Status Legend Strip
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(completedColor.opacity(0.85)).frame(width: 7, height: 7)
+                        Text("已重置 \(monthCompletedCount)")
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.62))
+                    }
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(upcomingColor.opacity(0.90)).frame(width: 7, height: 7)
+                        Text("即将重置 \(monthUpcomingCount)")
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.62))
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                // 7-Column Calendar Matrix
+                VStack(spacing: 5) {
+                    HStack(spacing: 4) {
+                        ForEach(weekdayHeaders, id: \.self) { wd in
+                            Text(wd)
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.46))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+
+                    let rowCount = totalCells / 7
+                    ForEach(0..<rowCount, id: \.self) { row in
+                        HStack(spacing: 4) {
+                            ForEach(0..<7, id: \.self) { col in
+                                let cellIdx = row * 7 + col
+                                let dayNum = cellIdx - leadingBlankDays + 1
+                                if dayNum >= 1 && dayNum <= daysInMonth,
+                                   let cellDate = cal.date(byAdding: .day, value: dayNum - 1, to: monthStart) {
+                                    let dayEvents = eventsByDayKey[dayNum] ?? []
+                                    let hasCompleted = dayEvents.contains { $0.status == .completed }
+                                    let hasUpcoming = dayEvents.contains { $0.status == .upcoming }
+                                    let hasFiveHour = dayEvents.contains { $0.windowKind == .fiveHour }
+                                    let hasWeekly = dayEvents.contains { $0.windowKind == .weekly }
+                                    let isToday = cal.isDate(cellDate, inSameDayAs: nowDate)
+                                    let isSelected = cal.isDate(cellDate, inSameDayAs: selectedResetCalendarDay)
+
+                                    Button {
+                                        selectedResetCalendarDay = cal.startOfDay(for: cellDate)
+                                    } label: {
+                                        VStack(spacing: 2) {
+                                            Text("\(dayNum)")
+                                                .font(.system(size: 11.5, weight: (isToday || isSelected || !dayEvents.isEmpty) ? .bold : .medium, design: .monospaced))
+                                                .monospacedDigit()
+                                                .foregroundStyle(
+                                                    isSelected ? Color.black.opacity(0.92)
+                                                    : (isToday ? accent : (dayEvents.isEmpty ? .white.opacity(0.68) : .white))
+                                                )
+
+                                            HStack(spacing: 2) {
+                                                if hasFiveHour {
+                                                    Text("5H")
+                                                        .font(.system(size: 7.2, weight: .black, design: .monospaced))
+                                                        .foregroundStyle(isSelected ? Color.black.opacity(0.85) : fiveHourColor)
+                                                }
+                                                if hasWeekly {
+                                                    Text("周")
+                                                        .font(.system(size: 7.4, weight: .bold, design: .rounded))
+                                                        .foregroundStyle(isSelected ? Color.black.opacity(0.85) : weeklyColor)
+                                                }
+                                            }
+                                            .frame(height: 9)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(
+                                                    isSelected ? accent
+                                                    : (hasUpcoming ? upcomingColor.opacity(0.14)
+                                                       : (hasCompleted ? completedColor.opacity(0.13) : Color.white.opacity(0.03)))
+                                                )
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                        .strokeBorder(
+                                                            isToday && !isSelected ? accent.opacity(0.80)
+                                                            : (hasUpcoming && !isSelected ? upcomingColor.opacity(0.45)
+                                                               : (hasCompleted && !isSelected ? completedColor.opacity(0.40) : Color.clear)),
+                                                            lineWidth: isToday ? 1.1 : 0.75
+                                                        )
+                                                )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    Color.clear
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Selected Day Detail List
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text(Self.resetCalendarDayFormatter.string(from: selectedResetCalendarDay))
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.86))
+                        Spacer()
+                        Text(selectedDayEvents.isEmpty ? "当日无记录" : "\(selectedDayEvents.count) 条重置记录")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.50))
+                    }
+
+                    if !selectedDayEvents.isEmpty {
+                        ForEach(selectedDayEvents) { ev in
+                            resetCalendarEventRow(ev)
+                        }
+                    } else if !upcomingPreviewEvents.isEmpty || !completedPreviewEvents.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("近期节点速览")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.52))
+                            ForEach(Array(upcomingPreviewEvents)) { ev in
+                                resetCalendarEventRow(ev)
+                            }
+                            ForEach(Array(completedPreviewEvents)) { ev in
+                                resetCalendarEventRow(ev)
+                            }
+                        }
+                    } else {
+                        Text("配置账号同步或点击右上角「标记日期」，即可在日历上追踪每次已重置与即将重置的日期。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.54))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.04)))
+                    }
+                }
+            }
+        }
+    }
+
+    private func resetCalendarEventRow(_ ev: AIQuotaResetCalendarEvent) -> some View {
+        let statusColor = Color(kiwiHex: ev.status.tintHex)
+        let windowColor = Color(kiwiHex: ev.windowKind.tintHex)
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(spacing: 3.5) {
+                Text(ev.windowKind.labelCN)
+                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(windowColor)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(windowColor.opacity(0.18)))
+
+                Text(ev.status.labelCN)
+                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.black.opacity(0.92))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(statusColor))
+            }
+            .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(ev.platformName)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(ev.sourceBadge)
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                    Spacer(minLength: 4)
+                    Text(Self.resetCalendarTimeFormatter.string(from: ev.date))
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.56))
+                }
+                Text(ev.title)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .lineLimit(2)
+            }
+
+            if ev.isUserManual {
+                Button {
+                    store.aiPricing.quotaResetHistory.removeAll { $0.id == ev.id }
+                    store.saveAndReloadWidgets()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(statusColor.opacity(0.28), lineWidth: 0.7)
+                )
+        )
+    }
+
+    private var addResetRecordSheetContent: some View {
+        NavigationStack {
+            Form {
+                Section("标记额度重置日期") {
+                    Picker("重置类型", selection: $newResetWindowKind) {
+                        Text("5H 重置").tag(AIQuotaResetWindowKind.fiveHour)
+                        Text("周重置").tag(AIQuotaResetWindowKind.weekly)
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker("状态", selection: $newResetStatus) {
+                        Text("即将重置").tag(AIQuotaResetStatus.upcoming)
+                        Text("已重置").tag(AIQuotaResetStatus.completed)
+                    }
+                    .pickerStyle(.segmented)
+
+                    DatePicker("日期与时间", selection: $newResetDate)
+
+                    Picker("平台", selection: $newResetPlatformName) {
+                        Text("Antigravity / Gemini").tag("Antigravity / Gemini")
+                        Text("Codex / OpenAI").tag("Codex / OpenAI")
+                        Text("Claude Code").tag("Claude Code")
+                        Text("Cursor").tag("Cursor")
+                        Text("其他 AI 平台").tag("其他 AI 平台")
+                    }
+
+                    TextField("备注（例如：5H 窗口刷新 / 周配额回血）", text: $newResetTitle)
+                }
+            }
+            .navigationTitle("标记重置日历")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showAddResetRecordSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let cleanedTitle = newResetTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let fallbackTitle: String = {
+                            switch (newResetWindowKind, newResetStatus) {
+                            case (.fiveHour, .upcoming): return "5H 窗口即将重置"
+                            case (.fiveHour, .completed): return "5H 窗口已重置"
+                            case (.weekly, .upcoming): return "周配额即将重置"
+                            case (.weekly, .completed): return "周配额已重置"
+                            }
+                        }()
+                        let record = AIQuotaResetRecord(
+                            date: newResetDate,
+                            platformName: newResetPlatformName,
+                            title: cleanedTitle.isEmpty ? fallbackTitle : cleanedTitle,
+                            detail: "\(newResetPlatformName) · \(newResetWindowKind.labelCN) · \(newResetStatus.labelCN)",
+                            status: newResetStatus,
+                            windowKind: newResetWindowKind,
+                            isUserManual: true
+                        )
+                        store.aiPricing.quotaResetHistory.insert(record, at: 0)
+                        selectedResetCalendarDay = Calendar.current.startOfDay(for: newResetDate)
+                        resetCalendarMonthAnchor = Calendar.current.date(
+                            from: Calendar.current.dateComponents([.year, .month], from: newResetDate)
+                        ) ?? newResetDate
+                        store.saveAndReloadWidgets()
+                        showAddResetRecordSheet = false
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+        }
+        .presentationDetents([.medium])
+    }
+
     // MARK: - AI Quota Reset Info Card (Inline Full-Text View · Zero External Jumps)
 
     private func resetAuthorDisplayName(for handle: String) -> String {
@@ -1795,9 +2287,10 @@ struct QuotaConfigView: View {
             ("@ClaudeAI", "Claude"),
             ("OTHER", "Cursor & 多源")
         ]
+        let nowDate = Date()
         let baseNews = filterResetAlertsOnly
-            ? store.aiPricing.newsItems.filter(\.isResetHighlight)
-            : store.aiPricing.newsItems
+            ? store.aiPricing.newsItems.filter { $0.isGenuineReset(relativeTo: nowDate) }
+            : store.aiPricing.newsItems.filter { !$0.isLegacyResetRuleItem && $0.category != .resetRule }
         let filteredNews = baseNews.filter { matchesResetSourceFilter($0, filter: selectedResetSourceFilter) }
         let displayedNews = AIPricingMarketSnapshot.curateQuotaFeed(
             filteredNews,
@@ -1805,25 +2298,19 @@ struct QuotaConfigView: View {
             maxTweets: 2,
             maxNews: 3
         )
-        let nowDate = Date()
         let tweetCount = displayedNews.filter { $0.sourceKind == .tweet }.count
         let newsCount = displayedNews.filter { $0.sourceKind == .news }.count
 
         return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "bolt.badge.clock.fill")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(Color(kiwiHex: "#34D399"))
-                        .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("AI 额度重置信息 · 精选 \(displayedNews.count) 条")
+                        Text("AI 实时推文与资讯 · 精选 \(displayedNews.count) 条")
                             .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.94))
-                        Text("展示 5 条以内（当前推文 \(tweetCount) 条 · 新闻 \(newsCount) 条），标注时间并区分预告与已重置")
+                        Text("推文 \(tweetCount) 条 · 新闻 \(newsCount) 条")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.56))
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
                     HStack(spacing: 5) {
@@ -2054,56 +2541,114 @@ struct QuotaConfigView: View {
 
     private var liveTokenMarketCard: some View {
         let accent = store.theme.resolvedAccentColor
+        let rankingMode = store.aiPricing.tokenRankingMode
+        let displayQuotes = store.aiPricing.activeTokenMarketQuotes
+        let isLiveCatalog = store.aiPricing.lastSyncedAt > .distantPast
+        let isTopWeekly = (rankingMode == .topWeeklyUsage)
+
         return KIWISurfaceCard(theme: store.theme, cornerRadius: 26, padding: 16) {
             VStack(alignment: .leading, spacing: 11) {
-                HStack {
-                    Label("全球旗舰模型实时 API 单价 ($ / 1M Tokens)", systemImage: "globe.americas.fill")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.92))
-                    Spacer()
-                    Text("OpenRouter Live")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(isTopWeekly ? "调用量最高 API 排行 ($ / 1M)" : "最新旗舰模型 API 单价 ($ / 1M)")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .lineLimit(1)
+                        Text(isLiveCatalog ? "OpenRouter Live · \(isTopWeekly ? "近7日周调用量Top" : "按最新发布排序")" : "点击右侧刷新按钮拉取 OpenRouter 实时最新列表")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.50))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        Task { @MainActor in
+                            await refreshMarketDataNow()
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .symbolEffect(.rotate, options: .repeating, isActive: isRefreshingMarket)
+                            Text("刷新")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        }
                         .foregroundStyle(accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(accent.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isRefreshingMarket)
                 }
 
-                if store.aiPricing.marketQuotes.isEmpty {
-                    Text("尚未拉取实时模型单价。点击上方「刷新行情」即可免 Key 直连公开目录获取最新输入/输出百万 Token 价格。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .padding(.vertical, 6)
-                } else {
-                    ForEach(store.aiPricing.marketQuotes) { quote in
-                        HStack(spacing: 8) {
-                            Text(quote.providerCode)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.black.opacity(0.9))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
-                                .background(Capsule().fill(accent))
-
-                            VStack(alignment: .leading, spacing: 1.5) {
-                                Text(quote.shortName)
-                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.white)
-                                Text(quote.contextLengthK > 0 ? "上下文 \(quote.contextLengthK)K · \(quote.id)" : quote.id)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.48))
-                                    .lineLimit(1)
+                // 2-Mode Switcher: Latest Flagship vs Highest Weekly Call Volume
+                HStack(spacing: 6) {
+                    ForEach(AITokenMarketRankingMode.allCases) { mode in
+                        let selected = (rankingMode == mode)
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                store.aiPricing.tokenRankingMode = mode
                             }
-
-                            Spacer(minLength: 4)
-
-                            VStack(alignment: .trailing, spacing: 1.5) {
-                                Text(quote.formattedPairUSD)
-                                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(accent)
-                                Text("输入 / 输出")
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.46))
-                            }
+                            store.saveAndReloadWidgets()
+                        } label: {
+                            Text(mode.titleCN)
+                                .font(.system(size: 11, weight: selected ? .bold : .medium, design: .rounded))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(selected ? accent : Color.white.opacity(0.08)))
+                                .foregroundStyle(selected ? Color.black.opacity(0.92) : .white.opacity(0.86))
                         }
-                        .padding(.vertical, 4)
+                        .buttonStyle(.plain)
                     }
+                }
+
+                ForEach(Array(displayQuotes.enumerated()), id: \.element.id) { idx, quote in
+                    HStack(spacing: 8) {
+                        if isTopWeekly {
+                            Text("#\(idx + 1)")
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .foregroundStyle(idx < 3 ? Color.black.opacity(0.92) : .white.opacity(0.82))
+                                .frame(width: 24)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule().fill(
+                                        idx == 0 ? Color(kiwiHex: "#FBBF24")
+                                        : (idx < 3 ? Color(kiwiHex: "#FB923C") : Color.white.opacity(0.12))
+                                    )
+                                )
+                        }
+
+                        Text(quote.providerCode)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black.opacity(0.9))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(accent))
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(quote.shortName)
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(quote.contextLengthK > 0 ? "上下文 \(quote.contextLengthK)K · \(quote.id)" : quote.id)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.48))
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        VStack(alignment: .trailing, spacing: 1.5) {
+                            Text(quote.formattedPairUSD)
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundStyle(accent)
+                            Text("输入 / 输出")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.46))
+                        }
+                    }
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -2133,7 +2678,7 @@ struct QuotaConfigView: View {
                     .buttonStyle(.plain)
                 }
 
-                ForEach(store.aiPricing.subscriptionTiers) { item in
+                ForEach(store.aiPricing.sortedSubscriptionTiers) { item in
                     HStack(spacing: 10) {
                         Button {
                             if let idx = store.aiPricing.subscriptionTiers.firstIndex(where: { $0.id == item.id }) {

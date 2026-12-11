@@ -9,6 +9,7 @@ import WidgetKit
 public enum AIPricingMarketService {
     public struct MarketRefreshResult: Sendable {
         public let quotes: [AITokenMarketQuote]
+        public let popularQuotes: [AITokenMarketQuote]
         public let usdToCnyRate: Double?
         public let fxRatesFromUSD: [String: Double]
         public let historicalFxRatesFromUSD: [String: Double]
@@ -31,9 +32,16 @@ public enum AIPricingMarketService {
         async let liveFXTask = fetchMultiCurrencyFXRates()
         async let histFXTask = fetchHistorical30DayFXRates()
         async let quotesTask = fetchOpenRouterFlagshipQuotes()
+        async let popularQuotesTask = fetchOpenRouterTopWeeklyQuotes()
         async let newsTask = fetchLiveAINews(customFeedURL: existing.customNewsFeedURL)
 
-        let (liveFX, histFX, fetchedQuotes, fetchedNews) = await (liveFXTask, histFXTask, quotesTask, newsTask)
+        let (liveFX, histFX, fetchedQuotes, fetchedPopularQuotes, fetchedNews) = await (
+            liveFXTask,
+            histFXTask,
+            quotesTask,
+            popularQuotesTask,
+            newsTask
+        )
 
         var mergedLiveFX = existing.fxRatesFromUSD
         if let liveFX {
@@ -51,18 +59,36 @@ public enum AIPricingMarketService {
             mergedHistFX["USD"] = 1.0
         }
 
-        let resolvedQuotes = fetchedQuotes.isEmpty ? existing.marketQuotes : fetchedQuotes
+        let resolvedQuotes: [AITokenMarketQuote] = {
+            if !fetchedQuotes.isEmpty {
+                return fetchedQuotes
+            }
+            if existing.marketQuotes.isEmpty || AIPricingMarketSnapshot.containsLegacyOutdatedQuotes(existing.marketQuotes) {
+                return AIPricingMarketSnapshot.defaultFlagshipTokenQuotes()
+            }
+            return existing.marketQuotes
+        }()
+        let resolvedPopularQuotes: [AITokenMarketQuote] = {
+            if !fetchedPopularQuotes.isEmpty {
+                return fetchedPopularQuotes
+            }
+            return existing.popularMarketQuotes.isEmpty
+                ? AIPricingMarketSnapshot.defaultPopularTokenQuotes()
+                : existing.popularMarketQuotes
+        }()
         let resolvedCNY = mergedLiveFX["CNY"] ?? existing.usdToCnyRate
         let resolvedDate = liveFX?.date ?? existing.fxSourceDate
-        let resolvedNews = fetchedNews.isEmpty ? (existing.newsItems.isEmpty ? AIPricingMarketSnapshot.defaultCuratedXNews() : existing.newsItems) : fetchedNews
+        let sanitizedExistingNews = existing.newsItems.filter { !$0.isLegacyResetRuleItem && $0.category != .resetRule }
+        let resolvedNews = fetchedNews.isEmpty ? sanitizedExistingNews : fetchedNews
 
         var err = ""
-        if fetchedQuotes.isEmpty && liveFX == nil && fetchedNews.isEmpty {
+        if fetchedQuotes.isEmpty && fetchedPopularQuotes.isEmpty && liveFX == nil && fetchedNews.isEmpty {
             err = "实时行情网络暂不可达"
         }
 
         return MarketRefreshResult(
             quotes: resolvedQuotes,
+            popularQuotes: resolvedPopularQuotes,
             usdToCnyRate: resolvedCNY,
             fxRatesFromUSD: mergedLiveFX,
             historicalFxRatesFromUSD: mergedHistFX,
@@ -146,21 +172,18 @@ public enum AIPricingMarketService {
         }
     }
 
-    private static let quotaResetKeywords: [String] = [
+    private static let broadAIRelatedKeywords: [String] = [
         "reset", "quota reset", "global reset", "banked reset", "refill", "rate limit", "usage limit",
-        "limits reset", "quota", "2x", "double", "credits", "bonus", "limit", "usage",
-        "重置", "额度重置", "配额重置", "回血", "翻倍", "扩容", "额度", "配额"
+        "limits reset", "quota", "credits", "pricing", "price", "subscription", "ultra", "outage",
+        "重置", "额度重置", "配额重置", "回血", "额度", "配额", "调价", "订阅", "故障"
     ]
 
-    private static let strictResetKeywords: [String] = [
-        "reset", "refill", "quota", "rate limit", "usage limit", "banked", "global reset",
-        "2x", "double", "refresh", "credits", "allowance", "limit",
-        "重置", "额度", "配额", "回血", "翻倍", "扩容"
-    ]
-
-    private static func matchesStrictResetFilter(title: String, summary: String) -> Bool {
+    private static func matchesBroadAIQuotaOrPricingFilter(title: String, summary: String) -> Bool {
+        if AIMarketNewsItem.isGenuineQuotaResetContent(title: title, summary: summary) {
+            return true
+        }
         let hay = (title + " " + summary).lowercased()
-        return strictResetKeywords.contains(where: { hay.contains($0) })
+        return broadAIRelatedKeywords.contains(where: { hay.contains($0) })
     }
 
     private static func classifyNewsCategory(
@@ -169,8 +192,7 @@ public enum AIPricingMarketService {
         publishedAt: Date?,
         sourceKind: AINewsSourceKind
     ) -> (category: AINewsCategory, isReset: Bool) {
-        let hay = (title + " " + summary).lowercased()
-        if strictResetKeywords.contains(where: { hay.contains($0) }) {
+        if AIMarketNewsItem.isGenuineQuotaResetContent(title: title, summary: summary) {
             let probe = AIMarketNewsItem(
                 id: "probe",
                 title: title,
@@ -183,13 +205,15 @@ public enum AIPricingMarketService {
                 sourceURL: "",
                 isResetHighlight: true
             )
-            return (probe.resolvedCategory(), true)
+            let resolved = probe.resolvedCategory()
+            return (resolved, resolved.isResetCategory)
         }
-        let priceHits = ["price", "pricing", "subscription", "cost", "tier", "调价", "涨价", "降价", "订阅"]
-        if priceHits.contains(where: { hay.contains($0) }) {
-            return (.pricingUpdate, false)
-        }
-        return (.officialX, false)
+        let nonReset = AIMarketNewsItem.classifyNonResetCategory(
+            title: title,
+            summary: summary,
+            sourceKind: sourceKind
+        )
+        return (nonReset, false)
     }
 
     private static func parseTwitterDate(_ raw: String) -> Date? {
@@ -322,21 +346,22 @@ public enum AIPricingMarketService {
         collected.append(contentsOf: claudeItems.prefix(2))
         collected.append(contentsOf: openaiItems.prefix(2))
 
-        // Keep curated trackers as fallback & sort newest real timestamped items first
-        let curated = AIPricingMarketSnapshot.defaultCuratedXNews()
+        // Sort newest real timestamped items first; never inject legacy static reset-rule filler cards
         var merged: [AIMarketNewsItem] = []
         var seenTitles = Set<String>()
 
-        let sortedLive = collected.sorted { lhs, rhs in
-            if let ld = lhs.publishedAt, let rd = rhs.publishedAt, abs(ld.timeIntervalSince(rd)) > 1 {
-                return ld > rd
+        let sortedLive = collected
+            .filter { !$0.isLegacyResetRuleItem && $0.category != .resetRule }
+            .sorted { lhs, rhs in
+                if let ld = lhs.publishedAt, let rd = rhs.publishedAt, abs(ld.timeIntervalSince(rd)) > 1 {
+                    return ld > rd
+                }
+                if (lhs.publishedAt != nil) != (rhs.publishedAt != nil) {
+                    return lhs.publishedAt != nil
+                }
+                return (lhs.isResetHighlight ? 0 : 1) < (rhs.isResetHighlight ? 0 : 1)
             }
-            if (lhs.publishedAt != nil) != (rhs.publishedAt != nil) {
-                return lhs.publishedAt != nil
-            }
-            return (lhs.isResetHighlight ? 0 : 1) < (rhs.isResetHighlight ? 0 : 1)
-        }
-        for item in (sortedLive + curated) {
+        for item in sortedLive {
             let norm = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !norm.isEmpty, seenTitles.insert(norm).inserted else { continue }
             merged.append(item)
@@ -381,7 +406,7 @@ public enum AIPricingMarketService {
                             let cleaned = rawText
                                 .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
                                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !cleaned.isEmpty, matchesStrictResetFilter(title: cleaned, summary: "") else {
+                            guard !cleaned.isEmpty, matchesBroadAIQuotaOrPricingFilter(title: cleaned, summary: "") else {
                                 continue
                             }
                             let tweetID = (tweet["id_str"] as? String) ?? (tweet["id"] as? String) ?? ""
@@ -496,7 +521,7 @@ public enum AIPricingMarketService {
                 let hasAI = hay.contains("gemini") || hay.contains("antigravity") || hay.contains("_mohansolo")
                     || hay.contains("codex") || hay.contains("tibo") || hay.contains("thsottiaux")
                     || hay.contains("claude") || hay.contains("openai") || hay.contains("cursor")
-                guard !cleanTitle.isEmpty, hasAI, matchesStrictResetFilter(title: cleanTitle, summary: cleanBody) else {
+                guard !cleanTitle.isEmpty, hasAI, matchesBroadAIQuotaOrPricingFilter(title: cleanTitle, summary: cleanBody) else {
                     return nil
                 }
                 let author: String = {
@@ -629,7 +654,7 @@ public enum AIPricingMarketService {
                 let rawDesc = extractXMLTag("description", from: raw)
                 let strippedDesc = stripHTMLAndCDATA(rawDesc)
                 let cleanDesc = strippedDesc.count > 360 ? String(strippedDesc.prefix(360)) + "…" : strippedDesc
-                if requireResetKeyword && !matchesStrictResetFilter(title: cleanTitle, summary: cleanDesc) {
+                if requireResetKeyword && !matchesBroadAIQuotaOrPricingFilter(title: cleanTitle, summary: cleanDesc) {
                     continue
                 }
                 let rawPubDate = extractXMLTag("pubDate", from: raw)
@@ -653,18 +678,21 @@ public enum AIPricingMarketService {
                     if hay.contains("claude") { return "@ClaudeAI" }
                     return defaultHandle
                 }()
+                let fallbackSummary = isReset
+                    ? "\(labelPrefix) 实时额度重置动态"
+                    : "\(labelPrefix) 实时行业资讯动态"
                 results.append(
                     AIMarketNewsItem(
                         id: "rss-\(labelPrefix)-\(idx)-\(cleanTitle.hashValue)",
                         title: cleanTitle,
-                        summary: cleanDesc.isEmpty ? "\(labelPrefix) 实时额度重置快讯" : cleanDesc,
+                        summary: cleanDesc.isEmpty ? fallbackSummary : cleanDesc,
                         authorHandle: resolvedHandle,
                         category: cat,
                         publishedLabel: labelPrefix,
                         publishedAt: parsedDate,
                         sourceKind: sourceKind,
                         sourceURL: cleanLink.isEmpty ? "https://x.com/\(resolvedHandle.dropFirst())" : cleanLink,
-                        isResetHighlight: isReset || requireResetKeyword
+                        isResetHighlight: isReset
                     )
                 )
                 if results.count >= 4 { break }
@@ -705,6 +733,7 @@ public enum AIPricingMarketService {
         }
         let id: String
         let name: String?
+        let created: Int?
         let context_length: Int?
         let pricing: PricingDTO?
     }
@@ -729,74 +758,130 @@ public enum AIPricingMarketService {
         }
     }
 
+    /// Fetches OpenRouter's live weekly highest-usage API models (`?sort=top-weekly`) in exact popularity rank order.
+    private static func fetchOpenRouterTopWeeklyQuotes() async -> [AITokenMarketQuote] {
+        guard let url = URL(string: "https://openrouter.ai/api/v1/models?sort=top-weekly") else { return [] }
+        do {
+            var req = URLRequest(url: url)
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return []
+            }
+            let catalog = try JSONDecoder().decode(OpenRouterCatalogDTO.self, from: data)
+            return selectTopWeeklyUsageModels(from: catalog.data)
+        } catch {
+            return []
+        }
+    }
+
+    private static func providerCodeForModelID(_ modelID: String) -> String {
+        let low = modelID.lowercased()
+        if low.hasPrefix("anthropic/") { return "CLD" }
+        if low.hasPrefix("openai/") { return "CDX" }
+        if low.hasPrefix("google/") { return "AGY" }
+        if low.hasPrefix("deepseek/") { return "DSK" }
+        if low.hasPrefix("x-ai/") { return "XAI" }
+        if low.hasPrefix("z-ai/") || low.hasPrefix("thudm/") { return "GLM" }
+        if low.hasPrefix("qwen/") { return "QWN" }
+        if low.hasPrefix("meta-llama/") { return "LMA" }
+        if low.hasPrefix("moonshotai/") { return "KMI" }
+        if low.hasPrefix("minimax/") { return "MMX" }
+        let prefix = modelID.split(separator: "/").first.map(String.init) ?? "API"
+        return String(prefix.prefix(3)).uppercased()
+    }
+
+    private static func selectTopWeeklyUsageModels(from orderedModels: [OpenRouterModelDTO]) -> [AITokenMarketQuote] {
+        var results: [AITokenMarketQuote] = []
+        var usedIDs = Set<String>()
+        let excludedNoise = [":free", ":nitro", ":floor", "openrouter/auto", "openrouter/bodybuilder", "embed", "moderation", "audio", "image", "whisper", "tts", "guard"]
+
+        for model in orderedModels {
+            let low = model.id.lowercased()
+            guard !usedIDs.contains(model.id),
+                  !excludedNoise.contains(where: { low.contains($0) }) else {
+                continue
+            }
+            let inPrice = parsePerMillion(model.pricing?.prompt)
+            let outPrice = parsePerMillion(model.pricing?.completion)
+            guard inPrice > 0, outPrice > 0 else { continue }
+
+            usedIDs.insert(model.id)
+            let code = providerCodeForModelID(model.id)
+            let cleanShort = makeCleanShortModelTitle(modelID: model.id, displayName: model.name, fallback: model.id)
+            results.append(
+                AITokenMarketQuote(
+                    id: model.id,
+                    shortName: cleanShort,
+                    providerCode: code,
+                    inputPerMillionUSD: inPrice,
+                    outputPerMillionUSD: outPrice,
+                    contextLengthK: max(0, (model.context_length ?? 0) / 1000)
+                )
+            )
+            if results.count >= 8 { break }
+        }
+        return results
+    }
+
     private static func selectFlagshipCodingModels(from rawModels: [OpenRouterModelDTO]) -> [AITokenMarketQuote] {
-        struct ProviderSlot {
-            let providerCode: String
-            let labelPrefix: String
-            let candidatePatterns: [String]
+        // Dynamically pick the genuinely newest released paid flagship models (sorted strictly by `created` descending!)
+        // across major AI providers without artificially locking to legacy model name prefixes.
+        struct ProviderQuota {
+            let prefix: String
+            let code: String
+            let maxCount: Int
+            let excludedSubstrings: [String]
         }
 
-        let slots: [ProviderSlot] = [
-            ProviderSlot(
-                providerCode: "CLD",
-                labelPrefix: "Claude Sonnet",
-                candidatePatterns: ["anthropic/claude-sonnet-4", "anthropic/claude-3.7-sonnet", "anthropic/claude-3.5-sonnet"]
-            ),
-            ProviderSlot(
-                providerCode: "CLD",
-                labelPrefix: "Claude Opus",
-                candidatePatterns: ["anthropic/claude-opus-4", "anthropic/claude-3-opus"]
-            ),
-            ProviderSlot(
-                providerCode: "CDX",
-                labelPrefix: "OpenAI Flagship",
-                candidatePatterns: ["openai/gpt-5", "openai/gpt-4.1", "openai/o3", "openai/gpt-4o"]
-            ),
-            ProviderSlot(
-                providerCode: "AGY",
-                labelPrefix: "Gemini Pro",
-                candidatePatterns: ["google/gemini-2.5-pro", "google/gemini-3", "google/gemini-pro-1.5"]
-            ),
-            ProviderSlot(
-                providerCode: "DSK",
-                labelPrefix: "DeepSeek V3/R1",
-                candidatePatterns: ["deepseek/deepseek-chat", "deepseek/deepseek-r1"]
-            )
+        let providers: [ProviderQuota] = [
+            ProviderQuota(prefix: "anthropic/", code: "CLD", maxCount: 2, excludedSubstrings: ["beta", "extended", "instant", "claude-2", "claude-3-"]),
+            ProviderQuota(prefix: "openai/", code: "CDX", maxCount: 2, excludedSubstrings: ["audio", "realtime", "search", "image", "whisper", "tts", "dall", "codex-mini-latest", "gpt-3", "gpt-4o", "gpt-4-"]),
+            ProviderQuota(prefix: "google/", code: "AGY", maxCount: 2, excludedSubstrings: ["gemma", "imagen", "veo", "audio", "image", "1.0", "1.5", "2.0", "learnlm", "shield"]),
+            ProviderQuota(prefix: "deepseek/", code: "DSK", maxCount: 1, excludedSubstrings: ["distill", "coder-v2", "r1-zero", "prover"]),
+            ProviderQuota(prefix: "x-ai/", code: "XAI", maxCount: 1, excludedSubstrings: ["vision", "beta", "grok-1", "grok-2"])
         ]
+
+        let globalExcluded = [":free", ":nitro", ":floor", ":beta", "embed", "moderation", "guard", "tts", "whisper", "transcribe", "dall-e", "imagen"]
+        let newestFirst = rawModels.sorted { lhs, rhs in
+            let lc = lhs.created ?? 0
+            let rc = rhs.created ?? 0
+            if lc != rc { return lc > rc }
+            return lhs.id > rhs.id
+        }
 
         var results: [AITokenMarketQuote] = []
         var usedIDs = Set<String>()
 
-        for slot in slots {
-            var matched: OpenRouterModelDTO? = nil
-            for pat in slot.candidatePatterns {
-                if let exactOrPrefix = rawModels.first(where: { m in
-                    !usedIDs.contains(m.id)
-                    && !m.id.contains(":free")
-                    && m.id.lowercased().hasPrefix(pat)
-                    && parsePerMillion(m.pricing?.prompt) > 0
-                }) {
-                    matched = exactOrPrefix
-                    break
+        for provider in providers {
+            var pickedForProvider = 0
+            for model in newestFirst {
+                let low = model.id.lowercased()
+                guard low.hasPrefix(provider.prefix),
+                      !usedIDs.contains(model.id),
+                      !globalExcluded.contains(where: { low.contains($0) }),
+                      !provider.excludedSubstrings.contains(where: { low.contains($0) }) else {
+                    continue
                 }
-            }
-            guard let chosen = matched else { continue }
-            usedIDs.insert(chosen.id)
-            let inPrice = parsePerMillion(chosen.pricing?.prompt)
-            let outPrice = parsePerMillion(chosen.pricing?.completion)
-            guard inPrice > 0 || outPrice > 0 else { continue }
+                let inPrice = parsePerMillion(model.pricing?.prompt)
+                let outPrice = parsePerMillion(model.pricing?.completion)
+                guard inPrice > 0, outPrice > 0 else { continue }
 
-            let cleanShort = makeCleanShortModelTitle(modelID: chosen.id, fallback: slot.labelPrefix)
-            results.append(
-                AITokenMarketQuote(
-                    id: chosen.id,
-                    shortName: cleanShort,
-                    providerCode: slot.providerCode,
-                    inputPerMillionUSD: inPrice,
-                    outputPerMillionUSD: outPrice,
-                    contextLengthK: max(0, (chosen.context_length ?? 0) / 1000)
+                usedIDs.insert(model.id)
+                let cleanShort = makeCleanShortModelTitle(modelID: model.id, displayName: model.name, fallback: provider.code)
+                results.append(
+                    AITokenMarketQuote(
+                        id: model.id,
+                        shortName: cleanShort,
+                        providerCode: provider.code,
+                        inputPerMillionUSD: inPrice,
+                        outputPerMillionUSD: outPrice,
+                        contextLengthK: max(0, (model.context_length ?? 0) / 1000)
+                    )
                 )
-            )
+                pickedForProvider += 1
+                if pickedForProvider >= provider.maxCount { break }
+            }
         }
 
         return results
@@ -810,19 +895,31 @@ public enum AIPricingMarketService {
         return perToken * 1_000_000.0
     }
 
-    private static func makeCleanShortModelTitle(modelID: String, fallback: String) -> String {
+    private static func makeCleanShortModelTitle(modelID: String, displayName: String? = nil, fallback: String) -> String {
+        if let rawName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawName.isEmpty {
+            let afterColon = rawName.split(separator: ":", maxSplits: 1).last.map(String.init) ?? rawName
+            let trimmed = afterColon
+                .replacingOccurrences(of: " (free)", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && trimmed.count <= 26 {
+                return trimmed
+            }
+        }
         let slug = modelID.split(separator: "/").last.map(String.init) ?? fallback
         let cleaned = slug
             .replacingOccurrences(of: "-preview", with: "")
             .replacingOccurrences(of: "-latest", with: "")
-        if cleaned.count <= 18 {
+            .replacingOccurrences(of: "-exp", with: "")
+        if cleaned.count <= 24 {
             return cleaned
                 .split(separator: "-")
-                .prefix(3)
+                .prefix(4)
                 .map { part in
                     let low = part.lowercased()
-                    if low == "gpt" { return "GPT" }
-                    if low == "r1" || low == "v3" || low == "o3" { return low.uppercased() }
+                    if low == "gpt" || low == "glm" { return low.uppercased() }
+                    if low == "r1" || low == "r2" || low == "v3" || low == "v4" || low == "o3" || low == "o4" {
+                        return low.uppercased()
+                    }
                     return part.prefix(1).uppercased() + part.dropFirst()
                 }
                 .joined(separator: " ")
@@ -844,6 +941,7 @@ public struct RefreshAIPricingWidgetIntent: AppIntent {
         let result = await AIPricingMarketService.fetchLiveMarketData(existing: initial)
         let merged = KIWIStore.mergeAIPricingRuntime(
             quotes: result.quotes,
+            popularQuotes: result.popularQuotes,
             usdToCnyRate: result.usdToCnyRate,
             fxRatesFromUSD: result.fxRatesFromUSD,
             historicalFxRatesFromUSD: result.historicalFxRatesFromUSD,
@@ -891,6 +989,7 @@ public struct CycleAIPricingModeIntent: AppIntent {
             let live = await AIPricingMarketService.fetchLiveMarketData(existing: snap.aiPricing)
             snap = KIWIStore.mergeAIPricingRuntime(
                 quotes: live.quotes,
+                popularQuotes: live.popularQuotes,
                 usdToCnyRate: live.usdToCnyRate,
                 fxRatesFromUSD: live.fxRatesFromUSD,
                 historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
@@ -933,6 +1032,7 @@ public struct ToggleAIPricingCurrencyIntent: AppIntent {
             let live = await AIPricingMarketService.fetchLiveMarketData(existing: snap.aiPricing)
             snap = KIWIStore.mergeAIPricingRuntime(
                 quotes: live.quotes,
+                popularQuotes: live.popularQuotes,
                 usdToCnyRate: live.usdToCnyRate,
                 fxRatesFromUSD: live.fxRatesFromUSD,
                 historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,

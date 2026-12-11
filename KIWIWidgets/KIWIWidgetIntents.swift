@@ -286,20 +286,56 @@ public struct KIWIFolderWidgetEntity: AppEntity, Sendable {
 public struct KIWIFolderWidgetEntityQuery: EntityQuery, Sendable {
     public init() {}
 
-    private func loadAllFolderEntities() -> [KIWIFolderWidgetEntity] {
-        let loaded = KIWIStore.loadSnapshot().folders
-        let source = loaded.isEmpty ? KIWIStore.defaultSnapshot().folders : loaded
+    private func buildEntities(
+        from folders: [LauncherFolder],
+        syncedMap: [String: SyncedFolderShortcutState]
+    ) -> [KIWIFolderWidgetEntity] {
+        let source = folders.isEmpty ? KIWIStore.defaultSnapshot().folders : folders
         return source.map { folder in
-            KIWIFolderWidgetEntity(
+            let syncedState = syncedMap[folder.id.uuidString]
+            let mergedCount = folder.applyingSyncedShortcuts(
+                syncedState,
+                presetLibrary: KIWIStore.presetAppLibrary
+            ).folder.apps.count
+            let syncedCount = syncedState?.items.count ?? 0
+            let subtitle: String
+            if syncedCount > 0 {
+                subtitle = "\(folder.gridLayout.shortLabel) · \(mergedCount) 个应用（\(syncedCount) 桌面直达）"
+            } else {
+                subtitle = "\(folder.gridLayout.shortLabel) · \(mergedCount) 个应用"
+            }
+            return KIWIFolderWidgetEntity(
                 id: folder.id.uuidString,
                 title: folder.title,
-                subtitle: "\(folder.gridLayout.shortLabel) · \(folder.apps.count) 个应用"
+                subtitle: subtitle
             )
         }
     }
 
+    private func loadAllFolderEntitiesFromDisk() -> [KIWIFolderWidgetEntity] {
+        let snap = KIWIStore.loadSnapshot()
+        let syncedMap = KIWIStore.loadSyncedFolderShortcuts()
+        return buildEntities(from: snap.folders, syncedMap: syncedMap)
+    }
+
+    private func loadAllFolderEntitiesReconciled() async -> [KIWIFolderWidgetEntity] {
+        let snap = KIWIStore.loadSnapshot()
+        let syncedMap: [String: SyncedFolderShortcutState]
+        if #available(iOS 27.0, *) {
+            syncedMap = await KIWIFolderShortcutSyncCoordinator.reconcile(
+                snapshot: snap,
+                currentConfig: nil,
+                allowClearingCurrentFolder: false,
+                notifyEvenIfUnchanged: false
+            )
+        } else {
+            syncedMap = KIWIStore.loadSyncedFolderShortcuts()
+        }
+        return buildEntities(from: snap.folders, syncedMap: syncedMap)
+    }
+
     public func entities(for identifiers: [String]) async throws -> [KIWIFolderWidgetEntity] {
-        let all = loadAllFolderEntities()
+        let all = loadAllFolderEntitiesFromDisk()
         var results: [KIWIFolderWidgetEntity] = []
         for rawID in identifiers {
             if let exact = all.first(where: { $0.id == rawID }) {
@@ -314,11 +350,11 @@ public struct KIWIFolderWidgetEntityQuery: EntityQuery, Sendable {
     }
 
     public func suggestedEntities() async throws -> [KIWIFolderWidgetEntity] {
-        loadAllFolderEntities()
+        await loadAllFolderEntitiesReconciled()
     }
 
     public func defaultResult() async -> KIWIFolderWidgetEntity? {
-        loadAllFolderEntities().first
+        loadAllFolderEntitiesFromDisk().first
     }
 }
 

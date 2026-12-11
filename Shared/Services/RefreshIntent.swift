@@ -170,8 +170,8 @@ public struct RefreshTelemetryWidgetIntent: AppIntent {
 // MARK: - Custom-Duration Work Countdown Widget & Lock Screen Control Intents
 
 public struct StartWorkTimerIntent: AppIntent {
-    public static let title: LocalizedStringResource = "开始工作倒计时"
-    public static let description = IntentDescription("按已设置的时长立即启动工作倒计时并同步更新桌面与锁屏小组件")
+    public static let title: LocalizedStringResource = "下班倒计时"
+    public static let description = IntentDescription("按已设置的时长立即启动下班倒计时并同步更新桌面与锁屏小组件")
 
     public init() {}
 
@@ -189,16 +189,11 @@ public struct StartWorkTimerIntent: AppIntent {
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
             KIWIStore.shared.workTimer = merged.workTimer
-            KIWIStore.shared.nowPlaying = merged.nowPlaying
-            #if canImport(AVFoundation)
-            KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
-            #endif
         }
         #endif
 
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWIWorkTimerWidget")
-        WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadAllControls()
         }
@@ -208,8 +203,8 @@ public struct StartWorkTimerIntent: AppIntent {
 }
 
 public struct ResetWorkTimerIntent: AppIntent {
-    public static let title: LocalizedStringResource = "重置工作倒计时"
-    public static let description = IntentDescription("停止并重置工作倒计时（保留自定义时长）")
+    public static let title: LocalizedStringResource = "重置下班倒计时"
+    public static let description = IntentDescription("停止并重置下班倒计时（保留自定义时长）")
 
     public init() {}
 
@@ -226,16 +221,11 @@ public struct ResetWorkTimerIntent: AppIntent {
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
             KIWIStore.shared.workTimer = merged.workTimer
-            KIWIStore.shared.nowPlaying = merged.nowPlaying
-            #if canImport(AVFoundation)
-            KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
-            #endif
         }
         #endif
 
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWIWorkTimerWidget")
-        WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         if #available(iOS 18.0, *) {
             ControlCenter.shared.reloadAllControls()
         }
@@ -246,8 +236,8 @@ public struct ResetWorkTimerIntent: AppIntent {
 
 @available(iOS 18.0, *)
 public struct ToggleWorkTimerControlIntent: SetValueIntent {
-    public static let title: LocalizedStringResource = "工作倒计时开关"
-    public static let description = IntentDescription("点击按已设置时长开始工作倒计时，再次点击可结束并重置")
+    public static let title: LocalizedStringResource = "下班倒计时开关"
+    public static let description = IntentDescription("点击按已设置时长开始下班倒计时，再次点击可结束并重置")
 
     @Parameter(title: "正在计时")
     public var value: Bool
@@ -282,16 +272,11 @@ public struct ToggleWorkTimerControlIntent: SetValueIntent {
         #if !KIWI_WIDGET_EXTENSION
         await MainActor.run {
             KIWIStore.shared.workTimer = merged.workTimer
-            KIWIStore.shared.nowPlaying = merged.nowPlaying
-            #if canImport(AVFoundation)
-            KIWIFocusSoundEngine.shared.syncWithSnapshot(merged.nowPlaying)
-            #endif
         }
         #endif
 
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "KIWIWorkTimerWidget")
-        WidgetCenter.shared.reloadTimelines(ofKind: "KIWINowPlayingMatrixWidget")
         ControlCenter.shared.reloadAllControls()
         #endif
         return .result()

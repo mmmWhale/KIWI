@@ -11,6 +11,7 @@ import WidgetKit
 struct WidgetGalleryView: View {
     @EnvironmentObject private var store: KIWIStore
     @EnvironmentObject private var wallpaperManager: KIWIDeviceWallpaperManager
+    @ObservedObject private var liveDeviceStatus = KIWILiveDeviceStatusMonitor.shared
     @Environment(\.openURL) private var openURL
     @Environment(\.kiwiContentSize) private var envContentSize
     @Binding var wallpaperIndex: Int
@@ -25,6 +26,9 @@ struct WidgetGalleryView: View {
     @State private var lastViewportWidth: CGFloat = 0
     @State private var showLockScreenInsideDuo: Bool = false
     @State private var zoomUnfolded1to1: Bool = false
+    @State private var isUnfoldedFullscreen: Bool = false
+    @State private var unfoldedLeftLastScrollY: CGFloat = 0
+    @State private var unfoldedRightLastScrollY: CGFloat = 0
     @State private var hingeYawPulse: Double = 0
     @State private var hingePitchPulse: Double = 0
     @State private var bookFoldAngle: Double = 0
@@ -161,10 +165,12 @@ struct WidgetGalleryView: View {
         )
     }
 
-    var body: some View {
+        var body: some View {
         GeometryReader { viewport in
             let currentForm = resolvedFormFactor(for: viewport.size)
-            let stageHeight = max(280, viewport.size.height - 46)
+            let showFullscreenStage = (currentForm == .unfoldedBook && !showLockScreenInsideDuo && isUnfoldedFullscreen)
+            let topStripReserve: CGFloat = showFullscreenStage ? 8 : 46
+            let stageHeight = max(280, viewport.size.height - topStripReserve)
             let stageSize = CGSize(width: viewport.size.width, height: stageHeight)
             let metrics = computeStageMetrics(stageSize: stageSize, currentForm: currentForm)
             let maxStripW = max(240, viewport.size.width - 32)
@@ -172,17 +178,20 @@ struct WidgetGalleryView: View {
                 ? maxStripW
                 : min(maxStripW, metrics.modelWidth)
 
-            VStack(alignment: .center, spacing: 8) {
-                duoModeControlStrip(
-                    viewportSize: viewport.size,
-                    currentForm: currentForm,
-                    stripWidth: alignedStripWidth
-                )
-                .frame(width: alignedStripWidth, height: 30)
-                .animation(
-                    hasSettledInitialLayout ? .spring(response: 0.52, dampingFraction: 0.84) : nil,
-                    value: alignedStripWidth
-                )
+            VStack(alignment: .center, spacing: showFullscreenStage ? 0 : 8) {
+                if !showFullscreenStage {
+                    duoModeControlStrip(
+                        viewportSize: viewport.size,
+                        currentForm: currentForm,
+                        stripWidth: alignedStripWidth
+                    )
+                    .frame(width: alignedStripWidth, height: 30)
+                    .animation(
+                        hasSettledInitialLayout ? .spring(response: 0.52, dampingFraction: 0.84) : nil,
+                        value: alignedStripWidth
+                    )
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
 
                 // Continuous Morphing iPhone Duo Hardware Stage
                 ZStack(alignment: .top) {
@@ -214,10 +223,11 @@ struct WidgetGalleryView: View {
                 }
                 .frame(width: stageSize.width, height: stageSize.height)
             }
-            .padding(.top, 4)
-            .padding(.bottom, 6)
+            .padding(.top, showFullscreenStage ? 2 : 4)
+            .padding(.bottom, showFullscreenStage ? 2 : 6)
             .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
             .onAppear {
+                liveDeviceStatus.refreshNow()
                 if !didSyncInitialPosture {
                     localPosture = store.theme.duoPosture
                     #if DEBUG
@@ -264,6 +274,15 @@ struct WidgetGalleryView: View {
                 guard viewport.size.width > 1 else { return }
                 let isPhysical = lastViewportWidth > 1 && abs(viewport.size.width - lastViewportWidth) > 120
                 lastViewportWidth = viewport.size.width
+                // Reset unfolded fullscreen & scroll baselines cleanly on every posture switch
+                // so the VERY FIRST unfold immediately responds to left/right vertical swipes!
+                unfoldedLeftLastScrollY = 0
+                unfoldedRightLastScrollY = 0
+                if newForm != .unfoldedBook && isUnfoldedFullscreen {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        isUnfoldedFullscreen = false
+                    }
+                }
                 guard hasSettledInitialLayout, let prev = lastObservedForm else {
                     lastObservedForm = newForm
                     return
@@ -273,6 +292,7 @@ struct WidgetGalleryView: View {
                 playHingeMorphAnimation(from: oldForm, to: newForm, isPhysicalTransition: isPhysical)
             }
         }
+        .toolbarVisibility(isUnfoldedFullscreen ? .hidden : .visible, for: .navigationBar, .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 let visualKInset: CGFloat = 6.5
@@ -503,8 +523,41 @@ struct WidgetGalleryView: View {
     private func toggleLockScreenSmoothly() {
         hingeYawPulse = showLockScreenInsideDuo ? -10 : 10
         withAnimation(.spring(response: 0.44, dampingFraction: 0.82)) {
+            isUnfoldedFullscreen = false
             showLockScreenInsideDuo.toggle()
             hingeYawPulse = 0
+        }
+    }
+
+    /// Synchronizes vertical scroll gestures from BOTH the Left and Right unfolded dual-screen columns
+    /// so swiping up/down on the left side immediately toggles immersive fullscreen even on the very first unfold.
+    private func handleUnfoldedColumnScroll(isLeftColumn: Bool, newY: CGFloat) {
+        let prevY = isLeftColumn ? unfoldedLeftLastScrollY : unfoldedRightLastScrollY
+        let delta = newY - prevY
+        if isLeftColumn {
+            unfoldedLeftLastScrollY = newY
+        } else {
+            unfoldedRightLastScrollY = newY
+        }
+        guard !showLockScreenInsideDuo else { return }
+
+        if newY <= 4 {
+            if isUnfoldedFullscreen {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    isUnfoldedFullscreen = false
+                }
+            }
+            return
+        }
+
+        if delta > 8 && newY > 18 && !isUnfoldedFullscreen {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                isUnfoldedFullscreen = true
+            }
+        } else if delta < -10 && isUnfoldedFullscreen {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                isUnfoldedFullscreen = false
+            }
         }
     }
 
@@ -1025,22 +1078,14 @@ struct WidgetGalleryView: View {
     private func foldedScreenWidgetCanvas(screenWidth: CGFloat, screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("iPhone Duo · 5.4″")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.62))
-                Spacer()
                 TimelineView(.periodic(from: .now, by: 15)) { ctx in
-                    HStack(spacing: 6) {
-                        Image(systemName: "location.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.85))
-                        Text(CalendarService.clockTimeString(for: ctx.date))
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                        duoMini5GBadge
-                    }
+                    Text(CalendarService.clockTimeString(for: ctx.date))
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
                 }
-                .padding(.trailing, 20)
+                Spacer()
+                duoMini5GBadge
+                    .padding(.trailing, 20)
             }
             .padding(.horizontal, 16)
             .padding(.top, 7.5)
@@ -1066,7 +1111,7 @@ struct WidgetGalleryView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "lock.iphone")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text("切换预览 Duo 锁屏小组件 & 9H 快捷控件")
+                            Text("切换预览 Duo 锁屏小组件 & 下班倒计时")
                                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9.5, weight: .bold))
@@ -1121,6 +1166,11 @@ struct WidgetGalleryView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 30)
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.contentOffset.y + geo.contentInsets.top
+                } action: { _, newY in
+                    handleUnfoldedColumnScroll(isLeftColumn: true, newY: newY)
+                }
                 .frame(width: 332)
                 .overlay {
                     if hingeLeafShade > 0.005 {
@@ -1159,6 +1209,11 @@ struct WidgetGalleryView: View {
                         .padding(.trailing, 10)
                         .padding(.top, 16)
                         .padding(.bottom, 30)
+                    }
+                    .onScrollGeometryChange(for: CGFloat.self) { geo in
+                        geo.contentOffset.y + geo.contentInsets.top
+                    } action: { _, newY in
+                        handleUnfoldedColumnScroll(isLeftColumn: false, newY: newY)
                     }
                     .frame(width: 326)
 
@@ -1229,9 +1284,6 @@ struct WidgetGalleryView: View {
         VStack(spacing: 0) {
             TimelineView(.periodic(from: .now, by: 15)) { ctx in
                 VStack(spacing: 6) {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
                     Text(CalendarService.clockTimeString(for: ctx.date))
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
@@ -1242,78 +1294,186 @@ struct WidgetGalleryView: View {
             }
             .padding(.top, 22)
 
-            // Equal flexible spacers above & below position the 4 transparent tab icons
-            // at the exact vertical midpoint between the battery badge and screen bottom.
+            // Equal flexible spacers above & below position the authentic iPhone Duo Vertical Rail
+            // icons directly below the battery/signal ring in native circular Liquid Glass style.
             Spacer(minLength: 0)
 
-            VStack(spacing: 11) {
-                duoMiniDockIcon(symbol: "phone.fill") {
+            VStack(spacing: 9) {
+                duoMiniTabRailIcon(assetName: "DuoTabIcon", isActive: true) {
+                    selectedTab = .gallery
+                }
+                duoMiniTabRailIcon(assetName: "FolderTabIcon", isActive: false) {
                     selectedTab = .folders
                 }
-                duoMiniDockIcon(symbol: "message.fill") {
-                    selectedTab = .folders
+                duoMiniTabRailIcon(assetName: "QuotaTabIcon", isActive: false) {
+                    selectedTab = .quota
                 }
-                duoMiniDockIcon(symbol: "display") {
-                    store.isPresentingDeskHUD = true
+                duoMiniTabRailIcon(assetName: "StudioTabIcon", isActive: false) {
+                    selectedTab = .studio
                 }
-                .accessibilityLabel("进入全屏副屏舱")
-                duoMiniDockIcon(symbol: "lock.iphone") {
-                    toggleLockScreenSmoothly()
+                duoMiniTabRailIcon(assetName: "CountdownTabIcon", isActive: false) {
+                    selectedTab = .tools
                 }
             }
             .padding(.vertical, 7)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 4.5)
             .background(
                 Capsule()
-                    .fill(Color.white.opacity(0.06))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7))
+                    .fill(Color.white.opacity(0.08))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75))
             )
 
             Spacer(minLength: 0)
+
+            Button {
+                store.isPresentingDeskHUD = true
+            } label: {
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: 28, height: 28)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+                    .overlay {
+                        Image(systemName: "display")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("进入全屏副屏舱")
+            .padding(.bottom, 14)
         }
         .frame(height: height)
     }
 
-    private func duoMiniDockIcon(symbol: String, action: @escaping () -> Void) -> some View {
+    private func duoMiniTabRailIcon(assetName: String, isActive: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .fill(Color.white.opacity(0.10))
-                .frame(width: 30, height: 30)
+            Circle()
+                .fill(isActive ? store.theme.accent.primaryColor.opacity(0.24) : Color.white.opacity(0.07))
+                .frame(width: 29, height: 29)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
+                    Circle()
+                        .strokeBorder(
+                            isActive ? store.theme.accent.primaryColor.opacity(0.62) : Color.white.opacity(0.16),
+                            lineWidth: 0.75
+                        )
                 )
                 .overlay {
-                    Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
+                    Image(assetName)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 14.5, height: 14.5)
+                        .foregroundStyle(isActive ? store.theme.accent.primaryColor : Color.white.opacity(0.88))
                 }
         }
         .buttonStyle(.plain)
     }
 
-    /// Unified iOS 27 / iPhone Duo system battery + 5G signal ring badge
+    private var effectiveLiveBatteryLevel: Double {
+        if liveDeviceStatus.hasLiveBatteryReading {
+            return liveDeviceStatus.batteryLevel
+        }
+        return store.telemetry.batteryLevel
+    }
+
+    private var effectiveLiveIsCharging: Bool {
+        if liveDeviceStatus.hasLiveBatteryReading {
+            return liveDeviceStatus.isCharging
+        }
+        return store.telemetry.isCharging
+    }
+
+    /// Unified iOS 27 / iPhone Duo system battery + live signal strength & network ring badge
     /// shared identically by both Folded 5.4" Outer Display and Unfolded 7.6" Dual Display.
+    /// Matches real iPhone Duo hardware status ring across ALL states:
+    /// - Wi-Fi: open-bottom C-arc + Wi-Fi icon inside + 4 curved cellular signal dots at the 6 o'clock gap
+    /// - Cellular Data (5G/4G/3G/2G): open-bottom C-arc + variable cellular bars inside + `5G`/`4G` straddling the gap
+    /// - Cellular Voice Only (Wi-Fi & Data off): open-bottom C-arc + variable cellular bars inside + clean empty gap
+    /// - Offline (No Service / Airplane): open-bottom C-arc + dimmed signal icon + clean empty gap
     private func duo5GBatteryRingBadge(diameter: CGFloat) -> some View {
-        let pct = min(max(store.telemetry.batteryLevel, 0.12), 1.0)
+        let rawPct = min(max(effectiveLiveBatteryLevel, 0.0), 1.0)
+        let pct = CGFloat(max(rawPct, 0.02))
+        let charging = effectiveLiveIsCharging
+        let net = liveDeviceStatus.networkKind
+        let signalVal = min(max(liveDeviceStatus.signalStrength, 0.0), 1.0)
+        let cellSignalVal = min(max(liveDeviceStatus.cellularSignalStrength, 0.0), 1.0)
         let scale = diameter / 28.0
         let ringWidth = max(1.9, 2.6 * scale)
+        let ringRadius = (diameter - ringWidth) * 0.5
+        let isWiFi = (net == .wifi)
+        let gapTrim: CGFloat = 0.145
+        let arcSpan: CGFloat = 1.0 - gapTrim * 2.0
+        let gapLabel = net.badgeGapText
+        let font5GSize: CGFloat = (gapLabel.count >= 4 ? 6.2 : 7.4) * scale
+        let activeRingColor: Color = {
+            if charging {
+                return Color(red: 0.26, green: 0.90, blue: 0.52)
+            }
+            if rawPct <= 0.20 {
+                return Color(red: 1.0, green: 0.36, blue: 0.33)
+            }
+            return Color.white.opacity(0.96)
+        }()
+        let litCellularDots: Int = {
+            if cellSignalVal <= 0.01 { return 0 }
+            if cellSignalVal <= 0.25 { return 1 }
+            if cellSignalVal <= 0.50 { return 2 }
+            if cellSignalVal <= 0.75 { return 3 }
+            return 4
+        }()
+
         return ZStack {
+            // Open-bottom C-arc battery track & active fill (always open at 6 o'clock on real iPhone Duo)
             Circle()
-                .trim(from: 0.12, to: 0.88)
+                .inset(by: ringWidth * 0.5)
+                .trim(from: gapTrim, to: 1.0 - gapTrim)
                 .stroke(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(90))
             Circle()
-                .trim(from: 0.12, to: 0.12 + 0.76 * pct)
-                .stroke(Color.white.opacity(0.96), style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
+                .inset(by: ringWidth * 0.5)
+                .trim(from: gapTrim, to: gapTrim + arcSpan * pct)
+                .stroke(activeRingColor, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                 .rotationEffect(.degrees(90))
-            VStack(spacing: 0) {
-                Image(systemName: "cellularbars")
-                    .font(.system(size: 8.5 * scale, weight: .bold))
+
+            // Center live signal icon
+            if net.isOffline {
+                Image(systemName: "cellularbars", variableValue: 0.0)
+                    .font(.system(size: 10.4 * scale, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.36))
+                    .offset(y: -ringRadius * 0.05)
+            } else {
+                Image(systemName: net.badgeSymbolName, variableValue: signalVal)
+                    .font(.system(size: (isWiFi ? 10.2 : 10.6) * scale, weight: .bold))
                     .foregroundStyle(.white)
-                Text("5G")
-                    .font(.system(size: 6.5 * scale, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .offset(y: -ringRadius * 0.06)
+            }
+
+            // 6 o'clock gap indicator:
+            // - On Wi-Fi: 4 subtle curved cellular signal dots matching real iPhone Duo
+            // - On 5G/4G/3G/2G/LAN: network generation label straddling the gap
+            // - On Cellular-No-Data or Offline: clean empty gap (no "无网" clutter)
+            if isWiFi {
+                let dotSize = max(1.6, 2.25 * scale)
+                let xOffsets: [CGFloat] = [-4.2, -1.4, 1.4, 4.2]
+                let yCurveOffsets: [CGFloat] = [-0.85, 0.0, 0.0, -0.85]
+                ZStack {
+                    ForEach(0..<4, id: \.self) { idx in
+                        Circle()
+                            .fill(idx < litCellularDots ? Color.white.opacity(0.95) : Color.white.opacity(0.32))
+                            .frame(width: dotSize, height: dotSize)
+                            .offset(x: xOffsets[idx] * scale, y: yCurveOffsets[idx] * scale)
+                    }
+                }
+                .offset(y: ringRadius * 0.95)
+            } else if !gapLabel.isEmpty {
+                HStack(spacing: 1.0 * scale) {
+                    Text(gapLabel)
+                        .font(.system(size: font5GSize, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.96))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .offset(y: ringRadius * 0.92 - font5GSize * 0.02)
             }
         }
         .frame(width: diameter, height: diameter)
@@ -1438,12 +1598,14 @@ struct WidgetGalleryView: View {
     }
 
     private func foldedDuoLockScreenContent(width: CGFloat, height: CGFloat) -> some View {
-        let batPct = Int((min(max(store.telemetry.batteryLevel, 0), 1) * 100).rounded())
+        let liveBatLevel = effectiveLiveBatteryLevel
+        let liveCharging = effectiveLiveIsCharging
+        let batPct = Int((min(max(liveBatLevel, 0), 1) * 100).rounded())
         let cpuPct = Int((store.telemetry.cpuUsage * 100).rounded())
         let ramPct = Int((store.telemetry.memoryUsage * 100).rounded())
         let firstQuota = enabledPlatforms.first
         let isCounting = store.workTimer.isActivelyCounting()
-        let batSym = lockBatterySymbolName(level: store.telemetry.batteryLevel, isCharging: store.telemetry.isCharging)
+        let batSym = lockBatterySymbolName(level: liveBatLevel, isCharging: liveCharging)
 
         return VStack(spacing: 0) {
             Image(systemName: "lock.fill")
@@ -1482,8 +1644,8 @@ struct WidgetGalleryView: View {
                 )
                 lockCircularBatteryGauge(
                     batPct: batPct,
-                    isCharging: store.telemetry.isCharging,
-                    progress: min(max(store.telemetry.batteryLevel, 0), 1)
+                    isCharging: liveCharging,
+                    progress: min(max(liveBatLevel, 0), 1)
                 )
                 lockCircularGauge(
                     top: "CPU",
@@ -1529,7 +1691,7 @@ struct WidgetGalleryView: View {
                                     Image(systemName: "play.circle.fill")
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundStyle(.white.opacity(0.9))
-                                    Text("点击开始 \(store.workTimer.durationLabelShort)")
+                                    Text("下班倒计时")
                                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                         .foregroundStyle(.white)
                                     Spacer()
@@ -1599,7 +1761,7 @@ struct WidgetGalleryView: View {
                     HStack(spacing: 6) {
                         Image(systemName: isCounting ? "timer" : "play.fill")
                             .font(.system(size: 13, weight: .bold))
-                        Text(isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "开始 \(store.workTimer.durationLabelShort)")
+                        Text(isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "下班倒计时")
                             .font(.system(size: 12, weight: .bold, design: .rounded))
                     }
                     .padding(.horizontal, 14)
@@ -1624,11 +1786,13 @@ struct WidgetGalleryView: View {
     }
 
     private func unfoldedDuoLockScreenContent(width: CGFloat, height: CGFloat) -> some View {
-        let batPct = Int((min(max(store.telemetry.batteryLevel, 0), 1) * 100).rounded())
+        let liveBatLevel = effectiveLiveBatteryLevel
+        let liveCharging = effectiveLiveIsCharging
+        let batPct = Int((min(max(liveBatLevel, 0), 1) * 100).rounded())
         let cpuPct = Int((store.telemetry.cpuUsage * 100).rounded())
         let ramPct = Int((store.telemetry.memoryUsage * 100).rounded())
         let isCounting = store.workTimer.isActivelyCounting()
-        let batSym = lockBatterySymbolName(level: store.telemetry.batteryLevel, isCharging: store.telemetry.isCharging)
+        let batSym = lockBatterySymbolName(level: liveBatLevel, isCharging: liveCharging)
 
         return HStack(spacing: 0) {
             VStack(spacing: 12) {
@@ -1665,8 +1829,8 @@ struct WidgetGalleryView: View {
                     }
                     lockCircularBatteryGauge(
                         batPct: batPct,
-                        isCharging: store.telemetry.isCharging,
-                        progress: min(max(store.telemetry.batteryLevel, 0), 1)
+                        isCharging: liveCharging,
+                        progress: min(max(liveBatLevel, 0), 1)
                     )
                     lockCircularGauge(
                         top: "CPU",
@@ -1715,7 +1879,7 @@ struct WidgetGalleryView: View {
                                 Image(systemName: "play.circle.fill")
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.92))
-                                Text("点击开始 \(store.workTimer.durationLabelShort)")
+                                Text("下班倒计时")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
                                 Spacer()
@@ -1775,7 +1939,7 @@ struct WidgetGalleryView: View {
                         toggleWorkTimerFromPreview()
                     } label: {
                         Label(
-                            isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "开始 \(store.workTimer.durationLabelShort) 控件",
+                            isCounting ? (store.workTimer.endClockText.map { "下班 \($0)" } ?? "计时中") : "下班倒计时",
                             systemImage: isCounting ? "timer" : "play.fill"
                         )
                         .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -1885,9 +2049,12 @@ struct WidgetGalleryView: View {
     }
 
     private func minimalBatteryCard(side: CGFloat) -> some View {
-        KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
+        var liveTelemetry = store.telemetry
+        liveTelemetry.batteryLevel = effectiveLiveBatteryLevel
+        liveTelemetry.isCharging = effectiveLiveIsCharging
+        return KIWISurfaceCard(theme: store.theme, cornerRadius: 24, padding: 14) {
             MinimalBatteryContentView(
-                telemetry: store.telemetry,
+                telemetry: liveTelemetry,
                 theme: store.theme,
                 size: .small
             )
@@ -1923,7 +2090,8 @@ struct WidgetGalleryView: View {
                     nowPlaying: store.nowPlaying,
                     theme: store.theme,
                     size: .medium,
-                    liveReelRadiansOverride: liveRadians
+                    liveReelRadiansOverride: liveRadians,
+                    now: context.date
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

@@ -196,16 +196,30 @@ public enum KIWIWidgetBitmapRenderer {
 
     private static let renderScale: CGFloat = 3.0
 
-    public static func snapToPixel(_ value: CGFloat) -> CGFloat {
-        ceil(max(1.0, value) * renderScale) / renderScale
+    private static func widgetCompactScale(isCompact: Bool) -> CGFloat {
+        #if KIWI_WIDGET_EXTENSION
+        return isCompact ? 2.0 : renderScale
+        #else
+        return renderScale
+        #endif
     }
 
-    private static func makeRenderer(size: CGSize) -> UIGraphicsImageRenderer {
+    private static func estimatedBitmapCost(_ image: UIImage) -> Int {
+        let pxW = max(1, Int((image.size.width * image.scale).rounded()))
+        let pxH = max(1, Int((image.size.height * image.scale).rounded()))
+        return pxW * pxH * 4
+    }
+
+    public static func snapToPixel(_ value: CGFloat, scale: CGFloat = 3.0) -> CGFloat {
+        ceil(max(1.0, value) * scale) / scale
+    }
+
+    private static func makeRenderer(size: CGSize, scale: CGFloat = renderScale) -> UIGraphicsImageRenderer {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = renderScale
+        format.scale = scale
         format.opaque = false
         format.preferredRange = .standard
-        let snapped = CGSize(width: snapToPixel(size.width), height: snapToPixel(size.height))
+        let snapped = CGSize(width: snapToPixel(size.width, scale: scale), height: snapToPixel(size.height, scale: scale))
         return UIGraphicsImageRenderer(size: snapped, format: format)
     }
 
@@ -296,8 +310,10 @@ public enum KIWIWidgetBitmapRenderer {
         glowColor: Color,
         glowIntensity: Double,
         inactiveOpacity: Double,
-        glow: Bool
+        glow: Bool,
+        scale: CGFloat? = nil
     ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
+        let effectiveScale = scale ?? renderScale
         let chars = Array(text)
         let pitch = dotSize + dotSpacing
         let charGap = dotSize * 1.25
@@ -309,15 +325,15 @@ public enum KIWIWidgetBitmapRenderer {
         }
         let coreHeight = 7 * dotSize + 6 * dotSpacing
         let totalSize = CGSize(
-            width: snapToPixel(coreWidth + bleedPad * 2),
-            height: snapToPixel(coreHeight + bleedPad * 2)
+            width: snapToPixel(coreWidth + bleedPad * 2, scale: effectiveScale),
+            height: snapToPixel(coreHeight + bleedPad * 2, scale: effectiveScale)
         )
 
         let activeCG = resolvedCGColor(activeColor)
         let punctCG = accentPunctuationColor.map { resolvedCGColor($0) }
         let bloomCG = resolvedCGColor(glowColor)
 
-        let renderer = makeRenderer(size: totalSize)
+        let renderer = makeRenderer(size: totalSize, scale: effectiveScale)
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setAllowsAntialiasing(true)
@@ -735,20 +751,40 @@ public enum KIWIWidgetBitmapRenderer {
         }
     }
 
+    private static let symbolImageCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        #if KIWI_WIDGET_EXTENSION
+        c.countLimit = 48
+        c.totalCostLimit = 2 * 1024 * 1024
+        #else
+        c.countLimit = 128
+        c.totalCostLimit = 8 * 1024 * 1024
+        #endif
+        return c
+    }()
+
     public static func renderSymbol(
         systemName: String,
         pointSize: CGFloat,
         weight: UIImage.SymbolWeight = .medium,
         color: Color
     ) -> UIImage? {
-        let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-        guard let sym = UIImage(systemName: systemName, withConfiguration: cfg) else { return nil }
+        let qSize = (max(4, pointSize) * 2.0).rounded() * 0.5
+        let effectiveScale = widgetCompactScale(isCompact: qSize <= 48)
         let uiCol = resolvedUIColor(color)
+        let key = "\(systemName)|\(qSize)|\(weight.rawValue)|\(rgbaCacheToken(uiCol.cgColor))|\(Int(effectiveScale))" as NSString
+        if let hit = symbolImageCache.object(forKey: key) {
+            return hit
+        }
+        let cfg = UIImage.SymbolConfiguration(pointSize: qSize, weight: weight)
+        guard let sym = UIImage(systemName: systemName, withConfiguration: cfg) else { return nil }
         let targetSize = CGSize(width: max(4, sym.size.width), height: max(4, sym.size.height))
-        let renderer = makeRenderer(size: targetSize)
-        return renderer.image { _ in
+        let renderer = makeRenderer(size: targetSize, scale: effectiveScale)
+        let img = renderer.image { _ in
             sym.withTintColor(uiCol, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: .zero, size: targetSize))
         }
+        symbolImageCache.setObject(img, forKey: key, cost: estimatedBitmapCost(img))
+        return img
     }
 
     public static func renderPlainText(
@@ -881,7 +917,33 @@ public enum KIWIWidgetBitmapRenderer {
         return (img, totalSize, pad)
     }
 
-    /// Renders a crisp full-color UI label bitmap at `@3x` for iOS Clear / Tinted Home Screen widgets
+    private final class CachedStyledLabelEntry: NSObject {
+        let image: UIImage
+        let size: CGSize
+        let coreSize: CGSize
+        let pad: CGFloat
+
+        init(image: UIImage, size: CGSize, coreSize: CGSize, pad: CGFloat) {
+            self.image = image
+            self.size = size
+            self.coreSize = coreSize
+            self.pad = pad
+        }
+    }
+
+    private static let styledLabelCache: NSCache<NSString, CachedStyledLabelEntry> = {
+        let c = NSCache<NSString, CachedStyledLabelEntry>()
+        #if KIWI_WIDGET_EXTENSION
+        c.countLimit = 64
+        c.totalCostLimit = 2 * 1024 * 1024
+        #else
+        c.countLimit = 128
+        c.totalCostLimit = 8 * 1024 * 1024
+        #endif
+        return c
+    }()
+
+    /// Renders a crisp full-color UI label bitmap for iOS Clear / Tinted Home Screen widgets
     /// so custom widget text colors remain vibrant at exact 1:1 native point size instead of reverting to monochrome.
     public static func renderStyledLabel(
         _ text: String,
@@ -893,16 +955,25 @@ public enum KIWIWidgetBitmapRenderer {
         glowColor: Color? = nil,
         glowRadius: CGFloat = 0
     ) -> (image: UIImage, size: CGSize, coreSize: CGSize, pad: CGFloat) {
+        let qFontSize = (max(6, fontSize) * 2.0).rounded() * 0.5
+        let effectiveScale = widgetCompactScale(isCompact: qFontSize <= 14)
+        let uiCol = resolvedUIColor(color)
+        let glowToken = glowColor.map { rgbaCacheToken(resolvedCGColor($0)) } ?? "none"
+        let qGlow = (max(0, glowRadius) * 4.0).rounded() * 0.25
+        let key = "\(text)|\(qFontSize)|\(weight.rawValue)|\(design.rawValue)|\(monospacedDigits ? 1 : 0)|\(rgbaCacheToken(uiCol.cgColor))|\(glowToken)|\(qGlow)|\(Int(effectiveScale))" as NSString
+        if let hit = styledLabelCache.object(forKey: key) {
+            return (hit.image, hit.size, hit.coreSize, hit.pad)
+        }
+
         let baseFont: UIFont = monospacedDigits
-            ? UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
-            : UIFont.systemFont(ofSize: fontSize, weight: weight)
+            ? UIFont.monospacedDigitSystemFont(ofSize: qFontSize, weight: weight)
+            : UIFont.systemFont(ofSize: qFontSize, weight: weight)
         let finalFont: UIFont
         if design != .default, let desc = baseFont.fontDescriptor.withDesign(design) {
-            finalFont = UIFont(descriptor: desc, size: fontSize)
+            finalFont = UIFont(descriptor: desc, size: qFontSize)
         } else {
             finalFont = baseFont
         }
-        let uiCol = resolvedUIColor(color)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: finalFont,
             .foregroundColor: uiCol
@@ -913,25 +984,31 @@ public enum KIWIWidgetBitmapRenderer {
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         )
-        let pad: CGFloat = glowRadius > 0.5 ? ceil(glowRadius * 1.4) : 1.0
-        let coreW = snapToPixel(max(2.0, ceil(measured.width)))
-        let coreH = snapToPixel(max(ceil(finalFont.lineHeight), ceil(measured.height)))
+        let pad: CGFloat = qGlow > 0.5 ? ceil(qGlow * 1.4) : 1.0
+        let coreW = snapToPixel(max(2.0, ceil(measured.width)), scale: effectiveScale)
+        let coreH = snapToPixel(max(ceil(finalFont.lineHeight), ceil(measured.height)), scale: effectiveScale)
         let totalSize = CGSize(
-            width: snapToPixel(coreW + pad * 2),
-            height: snapToPixel(coreH + pad * 2)
+            width: snapToPixel(coreW + pad * 2, scale: effectiveScale),
+            height: snapToPixel(coreH + pad * 2, scale: effectiveScale)
         )
-        let renderer = makeRenderer(size: totalSize)
+        let renderer = makeRenderer(size: totalSize, scale: effectiveScale)
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setAllowsAntialiasing(true)
-            if let glowColor, glowRadius > 0.5 {
+            if let glowColor, qGlow > 0.5 {
                 let glowCG = resolvedCGColor(glowColor)
-                cg.setShadow(offset: .zero, blur: glowRadius, color: glowCG)
+                cg.setShadow(offset: .zero, blur: qGlow, color: glowCG)
             }
             let drawY = pad + (coreH - measured.height) * 0.5 - measured.minY
             attrStr.draw(at: CGPoint(x: pad - measured.minX, y: drawY))
         }
-        return (img, totalSize, CGSize(width: coreW, height: coreH), pad)
+        let coreSize = CGSize(width: coreW, height: coreH)
+        styledLabelCache.setObject(
+            CachedStyledLabelEntry(image: img, size: totalSize, coreSize: coreSize, pad: pad),
+            forKey: key,
+            cost: estimatedBitmapCost(img)
+        )
+        return (img, totalSize, coreSize, pad)
     }
 
     public static func renderMultiRowDotBar(
@@ -1213,7 +1290,9 @@ public enum KIWIWidgetBitmapRenderer {
         verticalPadding: CGFloat,
         fillColor: Color,
         foregroundColor: Color,
-        minWidth: CGFloat = 0
+        minWidth: CGFloat = 0,
+        fixedWidth: CGFloat? = nil,
+        fixedHeight: CGFloat? = nil
     ) -> (image: UIImage, size: CGSize) {
         let baseFont = UIFont.systemFont(ofSize: fontSize, weight: .bold)
         let font: UIFont = {
@@ -1243,8 +1322,8 @@ public enum KIWIWidgetBitmapRenderer {
         let contentW = iconW + gap + textSize.width
         let contentH = max(iconH, textSize.height)
 
-        let totalW = snapToPixel(max(minWidth, contentW + horizontalPadding * 2))
-        let totalH = snapToPixel(max(18, contentH + verticalPadding * 2))
+        let totalW = snapToPixel(fixedWidth ?? max(minWidth, contentW + horizontalPadding * 2))
+        let totalH = snapToPixel(fixedHeight ?? max(18, contentH + verticalPadding * 2))
         let size = CGSize(width: totalW, height: totalH)
 
         let renderer = makeRenderer(size: size)
@@ -1425,7 +1504,19 @@ public enum KIWIWidgetBitmapRenderer {
         return weights
     }
 
-    /// Renders an `N×N` (`11×11` default) LED dot-matrix icon from continuous weights (`0.0...1.0`) at `@3x`
+    private static let squareDotMatrixCache: NSCache<NSString, CachedDotBitmapEntry> = {
+        let c = NSCache<NSString, CachedDotBitmapEntry>()
+        #if KIWI_WIDGET_EXTENSION
+        c.countLimit = 48
+        c.totalCostLimit = 2 * 1024 * 1024
+        #else
+        c.countLimit = 128
+        c.totalCostLimit = 8 * 1024 * 1024
+        #endif
+        return c
+    }()
+
+    /// Renders an `N×N` (`11×11` default) LED dot-matrix icon from continuous weights (`0.0...1.0`)
     /// for both hand-crafted 11×11 glyphs and auto-rasterized App Store icons in Clear / Tinted widgets.
     public static func renderSquareDotMatrix(
         weights: [Float],
@@ -1436,18 +1527,36 @@ public enum KIWIWidgetBitmapRenderer {
         showDimBackdrop: Bool = true
     ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
         let g = max(5, grid)
-        let gap = max(0.75, side * 0.032)
-        let dotD = max(1.3, (side - CGFloat(g - 1) * gap) / CGFloat(g))
+        let qSide = (max(12, side) * 2.0).rounded() * 0.5
+        let qGlow = (min(max(glowIntensity, 0.0), 1.5) * 20.0).rounded() / 20.0
+        let effectiveScale = widgetCompactScale(isCompact: qSide <= 72)
+        let activeCG = resolvedCGColor(color)
+
+        var hash: UInt64 = 0xcbf29ce484222325
+        for w in weights {
+            let bucket: UInt8 = w >= 0.70 ? 2 : (w >= 0.30 ? 1 : 0)
+            hash ^= UInt64(bucket)
+            hash &*= 0x100000001b3
+        }
+        let cacheKey = "\(hash)|\(g)|\(qSide)|\(rgbaCacheToken(activeCG))|\(qGlow)|\(showDimBackdrop ? 1 : 0)|\(Int(effectiveScale))" as NSString
+        if let hit = squareDotMatrixCache.object(forKey: cacheKey) {
+            return (hit.image, hit.size, hit.pad)
+        }
+
+        let gap = max(0.75, qSide * 0.032)
+        let dotD = max(1.3, (qSide - CGFloat(g - 1) * gap) / CGFloat(g))
         let pitch = dotD + gap
         let gridSpan = CGFloat(g) * dotD + CGFloat(g - 1) * gap
         let pad: CGFloat = max(3.0, dotD * 1.45)
-        let totalSize = CGSize(width: snapToPixel(side + pad * 2), height: snapToPixel(side + pad * 2))
+        let totalSize = CGSize(
+            width: snapToPixel(qSide + pad * 2, scale: effectiveScale),
+            height: snapToPixel(qSide + pad * 2, scale: effectiveScale)
+        )
         let originX = (totalSize.width - gridSpan) * 0.5
         let originY = (totalSize.height - gridSpan) * 0.5
-        let activeCG = resolvedCGColor(color)
         let dimCG = UIColor(white: 1.0, alpha: 0.075).cgColor
 
-        let renderer = makeRenderer(size: totalSize)
+        let renderer = makeRenderer(size: totalSize, scale: effectiveScale)
         let img = renderer.image { ctx in
             let cg = ctx.cgContext
             cg.setAllowsAntialiasing(true)
@@ -1489,11 +1598,16 @@ public enum KIWIWidgetBitmapRenderer {
                     path: strongPath,
                     activeColor: activeCG,
                     glowColor: activeCG,
-                    glowIntensity: glowIntensity,
+                    glowIntensity: qGlow,
                     dotSize: dotD
                 )
             }
         }
+        squareDotMatrixCache.setObject(
+            CachedDotBitmapEntry(image: img, size: totalSize, pad: pad),
+            forKey: cacheKey,
+            cost: estimatedBitmapCost(img)
+        )
         return (img, totalSize, pad)
     }
 
@@ -1638,6 +1752,18 @@ public enum KIWIWidgetBitmapRenderer {
         return (img, totalSize, bleedPad)
     }
 
+    private static let cassetteBitmapCache: NSCache<NSString, CachedDotBitmapEntry> = {
+        let c = NSCache<NSString, CachedDotBitmapEntry>()
+        #if KIWI_WIDGET_EXTENSION
+        c.countLimit = 24
+        c.totalCostLimit = 2 * 1024 * 1024
+        #else
+        c.countLimit = 64
+        c.totalCostLimit = 8 * 1024 * 1024
+        #endif
+        return c
+    }()
+
     public static func renderDualReelCassette(
         width: CGFloat,
         height: CGFloat,
@@ -1648,13 +1774,21 @@ public enum KIWIWidgetBitmapRenderer {
         accentColor: Color,
         glowIntensity: Double
     ) -> (image: UIImage, size: CGSize, pad: CGFloat) {
-        let pad: CGFloat = 6
-        let coreW = max(64, width)
-        let coreH = max(32, height)
+        let pad: CGFloat = 5
+        let coreW = max(60, width)
+        let coreH = max(24, height)
         let totalSize = CGSize(width: snapToPixel(coreW + pad * 2), height: snapToPixel(coreH + pad * 2))
         let primaryCG = resolvedCGColor(primaryColor)
         let accentCG = resolvedCGColor(accentColor)
         let clampedProg = min(max(progress, 0.0), 1.0)
+        let progBucket = Int((clampedProg * 100.0).rounded())
+        let angleBucket = Int(((reelPhaseRadians.truncatingRemainder(dividingBy: .pi * 2.0) + .pi * 2.0).truncatingRemainder(dividingBy: .pi * 2.0) * 24.0 / (.pi * 2.0)).rounded()) % 24
+        let glowBucket = Int((min(max(glowIntensity, 0.0), 1.5) * 20.0).rounded())
+        let cacheKey = "\(Int(totalSize.width.rounded()))x\(Int(totalSize.height.rounded()))_\(progBucket)_\(angleBucket)_\(isPlaying ? 1 : 0)_\(rgbaCacheToken(primaryCG))_\(rgbaCacheToken(accentCG))_\(glowBucket)" as NSString
+
+        if let cached = cassetteBitmapCache.object(forKey: cacheKey) {
+            return (cached.image, cached.size, cached.pad)
+        }
 
         let renderer = makeRenderer(size: totalSize)
         let img = renderer.image { ctx in
@@ -1662,103 +1796,114 @@ public enum KIWIWidgetBitmapRenderer {
             cg.setAllowsAntialiasing(true)
             cg.setShouldAntialias(true)
 
+            // Whisper-thin minimalist Braun / TE cassette viewport capsule
             let windowRect = CGRect(x: pad, y: pad, width: coreW, height: coreH)
-            let windowPath = UIBezierPath(roundedRect: windowRect, cornerRadius: min(14, coreH * 0.36))
-            cg.setFillColor(UIColor(white: 1.0, alpha: 0.045).cgColor)
+            let cornerR = min(coreH * 0.5, 16)
+            let windowPath = UIBezierPath(roundedRect: windowRect, cornerRadius: cornerR)
+            cg.setFillColor(UIColor(white: 1.0, alpha: 0.03).cgColor)
             cg.addPath(windowPath.cgPath)
             cg.fillPath()
-            cg.setStrokeColor(UIColor(white: 1.0, alpha: 0.20).cgColor)
-            cg.setLineWidth(1.0)
+            cg.setStrokeColor(UIColor(white: 1.0, alpha: 0.14).cgColor)
+            cg.setLineWidth(0.8)
             cg.addPath(windowPath.cgPath)
             cg.strokePath()
 
-            let reelRadius = min(coreH * 0.39, coreW * 0.19)
-            let hubRadius = max(4.0, reelRadius * 0.44)
-            let leftCenter = CGPoint(x: pad + reelRadius + 7, y: pad + coreH * 0.5)
-            let rightCenter = CGPoint(x: pad + coreW - reelRadius - 7, y: pad + coreH * 0.5)
+            let reelRadius = min(coreH * 0.36, coreW * 0.16)
+            let hubRadius = max(3.2, reelRadius * 0.42)
+            let insetX = max(5.5, coreH * 0.18)
+            let leftCenter = CGPoint(x: pad + reelRadius + insetX, y: pad + coreH * 0.5)
+            let rightCenter = CGPoint(x: pad + coreW - reelRadius - insetX, y: pad + coreH * 0.5)
 
-            let leftPackR = hubRadius + (reelRadius - hubRadius) * CGFloat(0.95 - 0.55 * clampedProg)
-            let rightPackR = hubRadius + (reelRadius - hubRadius) * CGFloat(0.40 + 0.55 * clampedProg)
+            let leftPackR = hubRadius + (reelRadius - hubRadius) * CGFloat(0.92 - 0.50 * clampedProg)
+            let rightPackR = hubRadius + (reelRadius - hubRadius) * CGFloat(0.42 + 0.50 * clampedProg)
+            let dotCount = reelRadius >= 11 ? 12 : 8
+            let reelDotD: CGFloat = reelRadius >= 11 ? 1.9 : 1.55
 
+            let ringDots = CGMutablePath()
             for (center, packR) in [(leftCenter, leftPackR), (rightCenter, rightPackR)] {
-                // Tape pack ring
-                cg.setStrokeColor(primaryCG.copy(alpha: 0.22) ?? primaryCG)
-                cg.setLineWidth(max(1.5, packR - hubRadius))
+                // Subtle translucent tape pack halo
+                cg.setStrokeColor(primaryCG.copy(alpha: 0.14) ?? primaryCG)
+                cg.setLineWidth(max(1.2, packR - hubRadius))
                 let midR = (packR + hubRadius) * 0.5
                 cg.addEllipse(in: CGRect(x: center.x - midR, y: center.y - midR, width: midR * 2, height: midR * 2))
                 cg.strokePath()
 
-                // Outer precision dot ring (12 Braun/TE index dots)
-                let ringDots = CGMutablePath()
-                let dotD: CGFloat = 2.1
-                for i in 0..<12 {
-                    let ang = reelPhaseRadians + Double(i) * (.pi * 2.0 / 12.0)
-                    let px = center.x + CGFloat(cos(ang)) * reelRadius - dotD * 0.5
-                    let py = center.y + CGFloat(sin(ang)) * reelRadius - dotD * 0.5
-                    ringDots.addEllipse(in: CGRect(x: px, y: py, width: dotD, height: dotD))
+                // Minimalist radial phosphor index dots
+                for i in 0..<dotCount {
+                    let ang = reelPhaseRadians + Double(i) * (.pi * 2.0 / Double(dotCount))
+                    let px = center.x + CGFloat(cos(ang)) * reelRadius - reelDotD * 0.5
+                    let py = center.y + CGFloat(sin(ang)) * reelRadius - reelDotD * 0.5
+                    ringDots.addEllipse(in: CGRect(x: px, y: py, width: reelDotD, height: reelDotD))
                 }
-                drawPhosphorPath(
-                    in: cg,
-                    path: ringDots,
-                    activeColor: isPlaying ? accentCG : primaryCG,
-                    glowColor: accentCG,
-                    glowIntensity: isPlaying ? glowIntensity : glowIntensity * 0.35,
-                    dotSize: dotD
-                )
 
-                // Inner mechanical hub + 3 radial spokes
-                cg.setStrokeColor(primaryCG.copy(alpha: 0.86) ?? primaryCG)
-                cg.setLineWidth(1.3)
+                // Clean precision hub + 3 slender spokes
+                cg.setStrokeColor(primaryCG.copy(alpha: 0.78) ?? primaryCG)
+                cg.setLineWidth(1.0)
                 cg.addEllipse(in: CGRect(x: center.x - hubRadius, y: center.y - hubRadius, width: hubRadius * 2, height: hubRadius * 2))
                 cg.strokePath()
 
                 for s in 0..<3 {
                     let sAng = reelPhaseRadians + Double(s) * (.pi * 2.0 / 3.0)
-                    cg.move(to: CGPoint(x: center.x + CGFloat(cos(sAng)) * 2.0, y: center.y + CGFloat(sin(sAng)) * 2.0))
+                    cg.move(to: CGPoint(x: center.x + CGFloat(cos(sAng)) * 1.4, y: center.y + CGFloat(sin(sAng)) * 1.4))
                     cg.addLine(to: CGPoint(x: center.x + CGFloat(cos(sAng)) * hubRadius, y: center.y + CGFloat(sin(sAng)) * hubRadius))
                     cg.strokePath()
                 }
             }
 
-            // Center magnetic tape transport dot bridge
-            let bridgeLeft = leftCenter.x + reelRadius + 5
-            let bridgeRight = rightCenter.x - reelRadius - 5
+            // Sleek horizontal dot-matrix tape progress bridge between left & right reels
+            let bridgeLeft = leftCenter.x + reelRadius + 6
+            let bridgeRight = rightCenter.x - reelRadius - 6
+            let litBridgeDots = CGMutablePath()
+            let dimBridgeDots = CGMutablePath()
+            let bridgeDotD: CGFloat = coreH >= 52 ? 2.4 : 2.0
             if bridgeRight - bridgeLeft >= 10 {
-                let dotD: CGFloat = 2.5
-                let step: CGFloat = 4.5
-                let cols = max(2, Int((bridgeRight - bridgeLeft) / step))
-                let litCols = max(1, Int((Double(cols) * clampedProg).rounded()))
-                let litDots = CGMutablePath()
-                let dimDots = CGMutablePath()
+                let step: CGFloat = coreH >= 52 ? 4.8 : 4.2
+                let cols = max(3, Int((bridgeRight - bridgeLeft) / step))
+                let litCols = clampedProg > 0.01 ? max(1, Int((Double(cols) * clampedProg).rounded())) : 0
+                let rowOffsets: [CGFloat] = coreH >= 58 ? [-2.6, 2.6] : [0]
+                let startX = bridgeLeft + ((bridgeRight - bridgeLeft) - CGFloat(cols - 1) * step - bridgeDotD) * 0.5
                 for c in 0..<cols {
-                    let x = bridgeLeft + CGFloat(c) * step
-                    for r in [-1, 0, 1] {
-                        let y = pad + coreH * 0.5 + CGFloat(r) * 4.4 - dotD * 0.5
-                        let rect = CGRect(x: x, y: y, width: dotD, height: dotD)
+                    let x = startX + CGFloat(c) * step
+                    for ro in rowOffsets {
+                        let y = pad + coreH * 0.5 + ro - bridgeDotD * 0.5
+                        let rect = CGRect(x: x, y: y, width: bridgeDotD, height: bridgeDotD)
                         if c < litCols {
-                            litDots.addEllipse(in: rect)
+                            litBridgeDots.addEllipse(in: rect)
                         } else {
-                            dimDots.addEllipse(in: rect)
+                            dimBridgeDots.addEllipse(in: rect)
                         }
                     }
                 }
-                if !dimDots.isEmpty {
-                    cg.setFillColor(UIColor(white: 1.0, alpha: 0.14).cgColor)
-                    cg.addPath(dimDots)
-                    cg.fillPath()
-                }
-                if !litDots.isEmpty {
-                    drawPhosphorPath(
-                        in: cg,
-                        path: litDots,
-                        activeColor: accentCG,
-                        glowColor: accentCG,
-                        glowIntensity: glowIntensity,
-                        dotSize: dotD
-                    )
-                }
+            }
+
+            if !dimBridgeDots.isEmpty {
+                cg.setFillColor(UIColor(white: 1.0, alpha: 0.14).cgColor)
+                cg.addPath(dimBridgeDots)
+                cg.fillPath()
+            }
+            if !ringDots.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: ringDots,
+                    activeColor: isPlaying ? primaryCG : (primaryCG.copy(alpha: 0.65) ?? primaryCG),
+                    glowColor: accentCG,
+                    glowIntensity: isPlaying ? glowIntensity * 0.72 : glowIntensity * 0.25,
+                    dotSize: reelDotD
+                )
+            }
+            if !litBridgeDots.isEmpty {
+                drawPhosphorPath(
+                    in: cg,
+                    path: litBridgeDots,
+                    activeColor: accentCG,
+                    glowColor: accentCG,
+                    glowIntensity: isPlaying ? glowIntensity : glowIntensity * 0.45,
+                    dotSize: bridgeDotD
+                )
             }
         }
+        let cost = Int(totalSize.width * totalSize.height * 16)
+        cassetteBitmapCache.setObject(CachedDotBitmapEntry(image: img, size: totalSize, pad: pad), forKey: cacheKey, cost: cost)
         return (img, totalSize, pad)
     }
 
@@ -1782,7 +1927,13 @@ public enum KIWIWidgetBitmapRenderer {
 
     private static let dotAppNameImageCache: NSCache<NSString, CachedDotBitmapEntry> = {
         let c = NSCache<NSString, CachedDotBitmapEntry>()
+        #if KIWI_WIDGET_EXTENSION
+        c.countLimit = 48
+        c.totalCostLimit = 2 * 1024 * 1024
+        #else
         c.countLimit = 256
+        c.totalCostLimit = 12 * 1024 * 1024
+        #endif
         return c
     }()
 
@@ -1891,9 +2042,10 @@ public enum KIWIWidgetBitmapRenderer {
         let qHeight = (max(10, targetHeight) * 2.0).rounded() * 0.5
         let qMaxW = max(20, (maxWidth / 4.0).rounded() * 4.0)
         let qGlow = (min(max(glowIntensity, 0.0), 1.5) * 20.0).rounded() / 20.0
+        let effectiveScale = widgetCompactScale(isCompact: qHeight <= 24)
         let activeCG = resolvedCGColor(color)
         let glowCG = resolvedCGColor(glowColor)
-        let cacheKey = "\(safeText)|\(qHeight)|\(qMaxW)|\(qGlow)|\(rgbaCacheToken(activeCG))|\(rgbaCacheToken(glowCG))" as NSString
+        let cacheKey = "\(safeText)|\(qHeight)|\(qMaxW)|\(qGlow)|\(rgbaCacheToken(activeCG))|\(rgbaCacheToken(glowCG))|\(Int(effectiveScale))" as NSString
         if let hit = dotAppNameImageCache.object(forKey: cacheKey) {
             return (hit.image, hit.size, hit.pad)
         }
@@ -1924,7 +2076,8 @@ public enum KIWIWidgetBitmapRenderer {
                 glowColor: glowColor,
                 glowIntensity: qGlow,
                 inactiveOpacity: 0.0,
-                glow: qGlow > 0.04
+                glow: qGlow > 0.04,
+                scale: effectiveScale
             )
         } else {
             // Crisp 13-row LED matrix for Chinese & Mixed CJK+ASCII names (e.g., 芒果 TV, 哔哩哔哩, Movo 视频)
@@ -1938,12 +2091,12 @@ public enum KIWIWidgetBitmapRenderer {
             let coreH = max(4, CGFloat(rows) * pitch)
             let pad: CGFloat = qGlow > 0.04 ? max(3.5, dotD * 2.1) : 1.5
             let totalSize = CGSize(
-                width: snapToPixel(coreW + pad * 2),
-                height: snapToPixel(coreH + pad * 2)
+                width: snapToPixel(coreW + pad * 2, scale: effectiveScale),
+                height: snapToPixel(coreH + pad * 2, scale: effectiveScale)
             )
             let softCG = activeCG.copy(alpha: 0.52) ?? activeCG
 
-            let renderer = makeRenderer(size: totalSize)
+            let renderer = makeRenderer(size: totalSize, scale: effectiveScale)
             let img = renderer.image { ctx in
                 let cg = ctx.cgContext
                 cg.setAllowsAntialiasing(true)
@@ -1990,7 +2143,8 @@ public enum KIWIWidgetBitmapRenderer {
 
         dotAppNameImageCache.setObject(
             CachedDotBitmapEntry(image: result.image, size: result.size, pad: result.pad),
-            forKey: cacheKey
+            forKey: cacheKey,
+            cost: estimatedBitmapCost(result.image)
         )
         return result
     }
@@ -2478,6 +2632,7 @@ public struct KIWIWidgetTintedText: View {
     public var monospacedDigits: Bool
     public var minimumScaleFactor: CGFloat
     public var preserveColorInClearMode: Bool
+    public var maxWidth: CGFloat?
 
     public init(
         _ text: String,
@@ -2489,7 +2644,8 @@ public struct KIWIWidgetTintedText: View {
         glowRadius: CGFloat = 0,
         monospacedDigits: Bool = false,
         minimumScaleFactor: CGFloat = 0.75,
-        preserveColorInClearMode: Bool = false
+        preserveColorInClearMode: Bool = false,
+        maxWidth: CGFloat? = nil
     ) {
         self.text = text
         self.fontSize = size
@@ -2501,6 +2657,7 @@ public struct KIWIWidgetTintedText: View {
         self.monospacedDigits = monospacedDigits
         self.minimumScaleFactor = minimumScaleFactor
         self.preserveColorInClearMode = preserveColorInClearMode
+        self.maxWidth = maxWidth
     }
 
     #if canImport(UIKit)
@@ -2544,23 +2701,45 @@ public struct KIWIWidgetTintedText: View {
             )
             let coreW = rendered.coreSize.width
             let coreH = rendered.coreSize.height
-            ViewThatFits(in: .horizontal) {
-                Image(uiImage: rendered.image)
-                    .widgetAccentedRenderingMode(.fullColor)
-                    .frame(width: coreW, height: coreH, alignment: .center)
+            if let maxW = maxWidth {
+                if coreW <= maxW {
+                    Image(uiImage: rendered.image)
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .frame(width: coreW, height: coreH, alignment: .center)
+                        .accessibilityLabel(text)
+                } else {
+                    let fitScale = min(1.0, maxW / max(1.0, coreW))
+                    Image(uiImage: rendered.image)
+                        .resizable()
+                        .interpolation(.high)
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(
+                            width: min(maxW, coreW * fitScale),
+                            height: max(8, coreH * fitScale),
+                            alignment: .center
+                        )
+                        .accessibilityLabel(text)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Image(uiImage: rendered.image)
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .frame(width: coreW, height: coreH, alignment: .center)
 
-                Image(uiImage: rendered.image)
-                    .resizable()
-                    .interpolation(.high)
-                    .widgetAccentedRenderingMode(.fullColor)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(
-                        minHeight: max(8, coreH * minimumScaleFactor),
-                        maxHeight: coreH,
-                        alignment: .leading
-                    )
+                    Image(uiImage: rendered.image)
+                        .resizable()
+                        .interpolation(.high)
+                        .widgetAccentedRenderingMode(.fullColor)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(
+                            minHeight: max(8, coreH * minimumScaleFactor),
+                            maxHeight: coreH,
+                            alignment: .leading
+                        )
+                }
+                .accessibilityLabel(text)
             }
-            .accessibilityLabel(text)
         } else {
             nativeText
         }

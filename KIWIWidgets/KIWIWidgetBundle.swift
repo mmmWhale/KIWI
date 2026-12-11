@@ -93,7 +93,10 @@ struct KIWITimelineEntry: TimelineEntry {
 }
 
 enum WidgetRefreshScope: Sendable {
-    case localOnly   // Folders, Countdowns, Dot-Text, Work Timer — fast render from shared App Group snapshot
+    case folder      // Large Folder widget — single static entry (`policy: .never`), reloaded on-demand to keep WidgetKit archive tiny for 16 native SystemShortcut slots
+    case staticLocal // Static local widgets (e.g. Dot-Text) — single static entry (`policy: .never`), zero background telemetry churn
+    case localOnly   // Countdowns — lightweight local render from shared App Group snapshot
+    case workTimer   // Work Countdown widget — dedicated active-timer timeline ticks + exact end boundary
     case clock       // Dot-Matrix Clock & Pure Time widgets — 60 exact `:00` minute-boundary entries per hour
     case telemetry   // CPU / RAM & Minimal Battery widgets — live two-point Mach delta + budget-optimal cadence
     case weather     // Weather widget — fetches weather only (instant if main app updated < 45s ago)
@@ -140,7 +143,17 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
            ) {
             snap.weather = cached
         }
-        return KIWITimelineEntry(date: now, snapshot: snap, configuration: configuration.resolvedConfig)
+        let resolvedConfig = configuration.resolvedConfig
+        if #available(iOS 27.0, *), !context.isPreview, configuration is KIWIFolderWidgetIntent,
+           !resolvedConfig.systemShortcuts.isEmpty {
+            _ = await KIWIFolderShortcutSyncCoordinator.reconcile(
+                snapshot: snap,
+                currentConfig: resolvedConfig,
+                allowClearingCurrentFolder: false,
+                notifyEvenIfUnchanged: false
+            )
+        }
+        return KIWITimelineEntry(date: now, snapshot: snap, configuration: resolvedConfig)
     }
 
     private func isAccountLiveConfigured(_ acc: AIQuotaAccount, trimmedBridgeURL: String) -> Bool {
@@ -164,26 +177,26 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
         var perWidgetOverrideAccount: AIQuotaAccount? = nil
 
         // Sync Home Screen iOS 27 `RunSystemShortcutIntent` folder items back to the shared App Group
-        // so KIWI's in-app `FolderBuilderView` & `WidgetGalleryView` automatically read and display them!
+        // across ALL installed `KIWILargeFolderWidget` instances so multi-widget setups never overwrite
+        // each other and KIWI's in-app `FolderBuilderView`, `WidgetGalleryView` & folder picker stay live!
         if #available(iOS 27.0, *), !context.isPreview, configuration is KIWIFolderWidgetIntent {
-            let syncEntry = KIWITimelineEntry(date: now, snapshot: snap, configuration: resolvedConfig)
-            let targetFolder = syncEntry.resolvedFolder
-            let syncedItems = KIWISystemShortcutFolderResolver.syncedItems(from: resolvedConfig.systemShortcuts)
-            KIWIStore.saveSyncedFolderShortcuts(
-                folderID: targetFolder.id.uuidString,
-                modeRawValue: resolvedConfig.systemShortcutMode.rawValue,
-                items: syncedItems
+            _ = await KIWIFolderShortcutSyncCoordinator.reconcile(
+                snapshot: snap,
+                currentConfig: resolvedConfig,
+                allowClearingCurrentFolder: true,
+                notifyEvenIfUnchanged: true
             )
         }
 
         // On-demand cross-widget CPU/RAM & Battery piggyback refresh:
         // Only run Mach two-point sampling + disk write + targeted reload when the user actually has
         // `KIWISystemWidget` or `KIWIBatteryWidget` installed, avoiding wasted wakeups otherwise.
-        if scope != .telemetry {
+        // Skip entirely for `.folder` / `.staticLocal` so large 16-app folder archiving never competes for the 30MB extension budget.
+        if scope != .telemetry && scope != .folder && scope != .staticLocal {
             let piggybackAge = now.timeIntervalSince(snap.telemetry.sampledAt)
             if piggybackAge < 0 || piggybackAge > 25.0 {
-                if scope == .localOnly {
-                    // Never block instant local folder/countdown/banner timeline rendering on 120ms+ Mach sampling!
+                if scope == .localOnly || scope == .workTimer {
+                    // Never block instant local countdown/timer timeline rendering on 120ms+ Mach sampling!
                     Task.detached(priority: .utility) {
                         let activeTelemetryKinds = await KIWIInstalledWidgetsCache.activeKinds(
                             among: KIWIInstalledWidgetsCache.telemetryKinds
@@ -211,10 +224,13 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
         }
 
         switch scope {
-        case .localOnly, .clock:
+        case .folder, .staticLocal, .localOnly, .clock:
+            break
+
+        case .workTimer:
             if snap.workTimer.isActivelyCounting(at: now),
                let end = snap.workTimer.targetEndDate {
-                // Schedule exact refresh right when the 9-hour work timer completes!
+                // Schedule exact refresh right when the work timer completes!
                 nextReloadSeconds = min(nextReloadSeconds, max(15, end.timeIntervalSince(now)))
             }
 
@@ -329,7 +345,16 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
             // NEVER let the separate Widget Extension process overwrite it (avoids cross-process AVAudioSession inversion!).
             let audioAge = abs(now.timeIntervalSince(snap.nowPlaying.sampledAt))
             if audioAge >= 5.0 {
-                let sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: snap.nowPlaying)
+                var sampled = NowPlayingAndSoundService.shared.sampleSystemMusic(existing: snap.nowPlaying)
+                if sampled.hasSystemTrack && !sampled.hasResolvedLyrics {
+                    if let withLyrics = await NowPlayingAndSoundService.shared.resolveLyricsIfNeeded(
+                        for: sampled,
+                        timeoutSeconds: 2.2,
+                        allowSearchFallback: false
+                    ) {
+                        sampled = withLyrics
+                    }
+                }
                 if sampled != snap.nowPlaying {
                     snap = KIWIStore.updateNowPlaying { state in
                         state.trackTitle = sampled.trackTitle
@@ -340,6 +365,10 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
                         state.isThirdPartyPausedByKIWI = sampled.isThirdPartyPausedByKIWI
                         state.elapsedSeconds = sampled.elapsedSeconds
                         state.durationSeconds = sampled.durationSeconds
+                        state.currentLyricLine = sampled.currentLyricLine
+                        state.timedLyrics = sampled.timedLyrics
+                        state.lyricsLines = sampled.lyricsLines
+                        state.lyricsTrackKey = sampled.lyricsTrackKey
                         state.sampledAt = sampled.sampledAt
                     }
                 }
@@ -352,6 +381,7 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
                 let live = await AIPricingMarketService.fetchLiveMarketData(existing: snap.aiPricing)
                 snap = KIWIStore.mergeAIPricingRuntime(
                     quotes: live.quotes,
+                    popularQuotes: live.popularQuotes,
                     usdToCnyRate: live.usdToCnyRate,
                     fxRatesFromUSD: live.fxRatesFromUSD,
                     historicalFxRatesFromUSD: live.historicalFxRatesFromUSD,
@@ -407,11 +437,18 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
             }
             return Timeline(entries: quotaEntries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
 
+        case .folder, .staticLocal:
+            // Static folder / dot-text widgets have zero time-based UI changes.
+            // Emitting a single entry with `.never` prevents chronod from serializing 4x–48x duplicate copies
+            // of heavy iOS 27 `RunSystemShortcutIntent` (`SystemShortcut`) payloads and rasterized icon bitmaps!
+            let entry = KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
+            return Timeline(entries: [entry], policy: .never)
+
         case .weather, .telemetry, .nowPlaying, .aiPricing:
             let entry = KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
             return Timeline(entries: [entry], policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
 
-        case .localOnly, .calendar:
+        case .workTimer:
             var entries: [KIWITimelineEntry] = [
                 KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
             ]
@@ -430,22 +467,21 @@ struct KIWITimelineProvider<Intent: KIWIWidgetConfigurableIntent>: AppIntentTime
                 }
                 entries.append(KIWITimelineEntry(date: end, snapshot: snap, configuration: resolvedConfig))
                 entries.append(KIWITimelineEntry(date: end.addingTimeInterval(1.0), snapshot: snap, configuration: resolvedConfig))
-            } else {
-                for offsetMin in stride(from: 15, through: 45, by: 15) {
-                    let entryDate = refreshedNow.addingTimeInterval(TimeInterval(offsetMin * 60))
-                    entries.append(KIWITimelineEntry(date: entryDate, snapshot: snap, configuration: resolvedConfig))
-                }
-                // Schedule exact midnight boundary entry for calendar widgets so day numbers flip cleanly at 00:00
-                if scope == .calendar,
-                   let nextMidnight = Calendar.current.nextDate(
-                       after: refreshedNow,
-                       matching: DateComponents(hour: 0, minute: 0, second: 1),
-                       matchingPolicy: .nextTime
-                   ),
-                   nextMidnight.timeIntervalSince(refreshedNow) < 3600 {
-                    entries.append(KIWITimelineEntry(date: nextMidnight, snapshot: snap, configuration: resolvedConfig))
-                    entries.sort { $0.date < $1.date }
-                }
+            }
+            return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
+
+        case .localOnly, .calendar:
+            var entries: [KIWITimelineEntry] = [
+                KIWITimelineEntry(date: refreshedNow, snapshot: snap, configuration: resolvedConfig)
+            ]
+            // Schedule exact midnight boundary entry so day counters and calendar dates flip cleanly at 00:00
+            if let nextMidnight = Calendar.current.nextDate(
+                after: refreshedNow,
+                matching: DateComponents(hour: 0, minute: 0, second: 1),
+                matchingPolicy: .nextTime
+            ),
+               nextMidnight.timeIntervalSince(refreshedNow) < 3600 {
+                entries.append(KIWITimelineEntry(date: nextMidnight, snapshot: snap, configuration: resolvedConfig))
             }
             return Timeline(entries: entries, policy: .after(refreshedNow.addingTimeInterval(nextReloadSeconds)))
         }
@@ -911,7 +947,7 @@ struct KIWIDotTextWidget: Widget {
         AppIntentConfiguration(
             kind: kind,
             intent: KIWIDotTextWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIDotTextWidgetIntent>(scope: .localOnly)
+            provider: KIWITimelineProvider<KIWIDotTextWidgetIntent>(scope: .staticLocal)
         ) { entry in
             KIWIDotTextWidgetEntryView(entry: entry)
                 .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=studio"), hasInnerButtons: false)
@@ -952,7 +988,10 @@ struct KIWICountdownWidgetEntryView: View {
                     Image(systemName: "hourglass")
                 } currentValueLabel: {
                     Text("\(ev.daysRemaining(from: entry.date))D")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .font(KIWIDotFontRegistrar.font(size: 12, useDotMatrix: true))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.62)
                 }
                 .gaugeStyle(.accessoryCircular)
             } else {
@@ -968,8 +1007,17 @@ struct KIWICountdownWidgetEntryView: View {
                     Text(ev.title)
                         .font(.caption.bold())
                         .lineLimit(1)
-                    Text("剩余 \(ev.daysRemaining(from: entry.date)) 天")
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text("剩余")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        Text("\(ev.daysRemaining(from: entry.date))")
+                            .font(KIWIDotFontRegistrar.font(size: 17, useDotMatrix: true))
+                            .monospacedDigit()
+                        Text("天")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.70)
                     ProgressView(value: max(0.0, 1.0 - ev.progressFraction(at: entry.date)))
                 }
             } else {
@@ -1028,7 +1076,7 @@ struct KIWIWorkTimerWidgetEntryView: View {
             } else if isDone {
                 Text("已下班 · 100%")
             } else {
-                Text("开始 \(timer.durationLabelShort)")
+                Text("下班倒计时")
             }
 
         case .accessoryCircular:
@@ -1038,8 +1086,10 @@ struct KIWIWorkTimerWidgetEntryView: View {
                         .font(.system(size: 8.5, weight: .semibold))
                 } currentValueLabel: {
                     Text("\(pctInt)%")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .minimumScaleFactor(0.72)
+                        .font(KIWIDotFontRegistrar.font(size: 11.5, useDotMatrix: true))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
                 }
                 .gaugeStyle(.accessoryCircular)
             } else if isDone {
@@ -1049,8 +1099,10 @@ struct KIWIWorkTimerWidgetEntryView: View {
                             .font(.system(size: 8.5, weight: .bold))
                     } currentValueLabel: {
                         Text("100%")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .minimumScaleFactor(0.72)
+                            .font(KIWIDotFontRegistrar.font(size: 10.5, useDotMatrix: true))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.62)
                     }
                     .gaugeStyle(.accessoryCircular)
                 }
@@ -1059,7 +1111,9 @@ struct KIWIWorkTimerWidgetEntryView: View {
                 Button(intent: StartWorkTimerIntent()) {
                     Gauge(value: 0.0) {
                         Text(timer.durationLabelShort)
-                            .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                            .font(KIWIDotFontRegistrar.font(size: 8.5, useDotMatrix: true))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
                     } currentValueLabel: {
                         Image(systemName: "play.fill")
                             .font(.system(size: 11, weight: .bold))
@@ -1072,16 +1126,22 @@ struct KIWIWorkTimerWidgetEntryView: View {
         case .accessoryRectangular:
             if isCounting, let endClock = timer.endClockText {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("下班 \(endClock)")
-                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text("下班")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                            Text(endClock)
+                                .font(KIWIDotFontRegistrar.font(size: 16.5, useDotMatrix: true))
+                                .monospacedDigit()
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.70)
+                        Spacer(minLength: 4)
+                        Text("\(pctInt)%")
+                            .font(KIWIDotFontRegistrar.font(size: 12.5, useDotMatrix: true))
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Spacer(minLength: 4)
-                        Text("\(pctInt)%")
-                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                            .monospacedDigit()
                     }
                     ProgressView(value: prog)
                 }
@@ -1095,8 +1155,10 @@ struct KIWIWorkTimerWidgetEntryView: View {
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             Text("100%")
-                                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                .font(KIWIDotFontRegistrar.font(size: 12.5, useDotMatrix: true))
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                         ProgressView(value: 1.0)
                     }
@@ -1106,15 +1168,16 @@ struct KIWIWorkTimerWidgetEntryView: View {
             } else {
                 Button(intent: StartWorkTimerIntent()) {
                     VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 5) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Image(systemName: "play.circle.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("点击开始 \(timer.durationLabelShort)")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("下班倒计时")
                                 .font(.caption.bold())
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             Text("0%")
-                                .font(.caption2.monospacedDigit())
+                                .font(KIWIDotFontRegistrar.font(size: 11, useDotMatrix: true))
+                                .monospacedDigit()
                         }
                         ProgressView(value: 0.0)
                     }
@@ -1142,14 +1205,14 @@ struct KIWIWorkTimerWidget: Widget {
         AppIntentConfiguration(
             kind: kind,
             intent: KIWIAppearanceWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .localOnly)
+            provider: KIWITimelineProvider<KIWIAppearanceWidgetIntent>(scope: .workTimer)
         ) { entry in
             KIWIWorkTimerWidgetEntryView(entry: entry)
                 .kiwiWidgetLaunchTrigger(entry: entry, fallbackURL: URL(string: "kiwi://open?tab=tools"), hasInnerButtons: true)
                 .kiwiWidgetContainer(theme: entry.effectiveTheme)
         }
-        .configurationDisplayName("工作倒计时")
-        .description("支持自定义工作时长，点击一键开启，桌面实时读秒，支持自定义点击直达应用。")
+        .configurationDisplayName("下班倒计时")
+        .description("支持自定义工作时长，点击一键开启下班倒计时，桌面实时读秒，支持自定义点击直达应用。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
@@ -1163,7 +1226,7 @@ struct WorkTimerControlValue: Sendable {
 @available(iOS 18.0, *)
 struct KIWIWorkTimerControlProvider: ControlValueProvider {
     var previewValue: WorkTimerControlValue {
-        WorkTimerControlValue(isRunning: false, subtitle: "开始 9H")
+        WorkTimerControlValue(isRunning: false, subtitle: "下班倒计时")
     }
 
     func currentValue() async throws -> WorkTimerControlValue {
@@ -1173,7 +1236,7 @@ struct KIWIWorkTimerControlProvider: ControlValueProvider {
             let endClock = timer.endClockText ?? timer.formattedHM(at: now)
             return WorkTimerControlValue(isRunning: true, subtitle: "下班 \(endClock)")
         }
-        return WorkTimerControlValue(isRunning: false, subtitle: "开始 \(timer.durationLabelShort)")
+        return WorkTimerControlValue(isRunning: false, subtitle: "下班倒计时")
     }
 }
 
@@ -1195,8 +1258,8 @@ struct KIWIWorkTimerControl: ControlWidget {
             }
             .tint(.cyan)
         }
-        .displayName("工作倒计时")
-        .description("添加至锁屏底部快捷控件或控制中心，按自定义时长一键开启工作倒计时。")
+        .displayName("下班倒计时")
+        .description("添加至锁屏底部快捷控件或控制中心，按自定义时长一键开启下班倒计时。")
     }
 }
 
@@ -1490,6 +1553,203 @@ struct KIWICalendarWidget: Widget {
 // MARK: - 6. Independent Large Folder Widget (iOS 27 RunSystemShortcutIntent Zero-Flash + Hybrid Fallback!)
 
 @available(iOS 27.0, *)
+enum KIWIFolderShortcutSyncCoordinator {
+    private struct InstalledFolderFetchResult: Sendable {
+        let totalFolderWidgets: Int
+        let decodedConfigs: [KIWIResolvedWidgetConfig]
+
+        var allDecoded: Bool {
+            totalFolderWidgets == decodedConfigs.count
+        }
+    }
+
+    private final class ResumeOnceBox<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, Never>?
+        private var onFinish: (@Sendable () -> Void)?
+
+        init(_ continuation: CheckedContinuation<Value, Never>, onFinish: (@Sendable () -> Void)? = nil) {
+            self.continuation = continuation
+            self.onFinish = onFinish
+        }
+
+        func resume(returning value: Value) {
+            lock.lock()
+            let cont = continuation
+            let cleanup = onFinish
+            continuation = nil
+            onFinish = nil
+            lock.unlock()
+            cleanup?()
+            cont?.resume(returning: value)
+        }
+    }
+
+    private static let fetchStateLock = NSLock()
+    nonisolated(unsafe) private static var isFetchingConfigurations: Bool = false
+
+    private static func tryBeginFetch() -> Bool {
+        fetchStateLock.withLock {
+            guard !isFetchingConfigurations else { return false }
+            isFetchingConfigurations = true
+            return true
+        }
+    }
+
+    private static func endFetch() {
+        fetchStateLock.withLock {
+            isFetchingConfigurations = false
+        }
+    }
+
+    private static func fetchInstalledFolderConfigs(timeoutSeconds: Double = 0.55) async -> InstalledFolderFetchResult? {
+        guard tryBeginFetch() else { return nil }
+
+        return await withCheckedContinuation { cont in
+            let box = ResumeOnceBox<InstalledFolderFetchResult?>(cont) {
+                endFetch()
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeoutSeconds) {
+                box.resume(returning: nil)
+            }
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                switch result {
+                case .success(let infos):
+                    let folderInfos = infos.filter { $0.kind == "KIWILargeFolderWidget" }
+                    let decoded = folderInfos.compactMap {
+                        $0.widgetConfigurationIntent(of: KIWIFolderWidgetIntent.self)?.resolvedConfig
+                    }
+                    box.resume(returning: InstalledFolderFetchResult(
+                        totalFolderWidgets: folderInfos.count,
+                        decodedConfigs: decoded
+                    ))
+                case .failure:
+                    box.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private static func resolveFolderID(
+        for config: KIWIResolvedWidgetConfig,
+        in folders: [LauncherFolder]
+    ) -> String {
+        guard !folders.isEmpty else {
+            return KIWIStore.defaultSnapshot().folders[0].id.uuidString
+        }
+        if let fid = config.selectedFolderID,
+           let matched = folders.first(where: { $0.id.uuidString == fid }) {
+            return matched.id.uuidString
+        }
+        if let title = config.selectedFolderTitle,
+           let matched = folders.first(where: { $0.title == title }) {
+            return matched.id.uuidString
+        }
+        let idx = max(0, min(folders.count - 1, config.slotIndex - 1))
+        return folders[idx].id.uuidString
+    }
+
+    private static func makeState(
+        folderID: String,
+        config: KIWIResolvedWidgetConfig
+    ) -> SyncedFolderShortcutState? {
+        let items = KIWISystemShortcutFolderResolver.syncedItems(from: config.systemShortcuts)
+        guard !items.isEmpty else { return nil }
+        return SyncedFolderShortcutState(
+            folderID: folderID,
+            modeRawValue: config.systemShortcutMode.rawValue,
+            items: items,
+            updatedAt: Date()
+        )
+    }
+
+    /// Reconciles all installed `KIWILargeFolderWidget` `SystemShortcut` selections with an optional
+    /// triggering `currentConfig` from `timeline(for:in:)` / `snapshot(for:in:)` and persists the merged map.
+    static func reconcile(
+        snapshot: KIWIDashboardSnapshot,
+        currentConfig: KIWIResolvedWidgetConfig?,
+        allowClearingCurrentFolder: Bool,
+        notifyEvenIfUnchanged: Bool
+    ) async -> [String: SyncedFolderShortcutState] {
+        let folders = snapshot.folders.isEmpty ? KIWIStore.defaultSnapshot().folders : snapshot.folders
+        let fetchResult = await fetchInstalledFolderConfigs()
+
+        if let fetchResult, fetchResult.allDecoded {
+            // When called from EntityQuery while no folder widget is installed yet (e.g. widget gallery),
+            // preserve any existing disk cache without wiping.
+            if fetchResult.totalFolderWidgets == 0 && currentConfig == nil {
+                return KIWIStore.loadSyncedFolderShortcuts()
+            }
+
+            var groupedByFolder: [String: [KIWIResolvedWidgetConfig]] = [:]
+            for cfg in fetchResult.decodedConfigs {
+                let fid = resolveFolderID(for: cfg, in: folders)
+                groupedByFolder[fid, default: []].append(cfg)
+            }
+
+            var reconciled: [String: SyncedFolderShortcutState] = [:]
+            for (fid, configs) in groupedByFolder {
+                let best = configs
+                    .filter { !$0.systemShortcuts.isEmpty }
+                    .max(by: { $0.systemShortcuts.count < $1.systemShortcuts.count })
+                if let best, let state = makeState(folderID: fid, config: best) {
+                    reconciled[fid] = state
+                }
+            }
+
+            if let currentConfig {
+                let currentFID = resolveFolderID(for: currentConfig, in: folders)
+                if let currentState = makeState(folderID: currentFID, config: currentConfig) {
+                    // Always honor the live triggering config when it has bound shortcuts
+                    // (even if `getCurrentConfigurations` lags slightly behind a just-saved edit).
+                    reconciled[currentFID] = currentState
+                } else if allowClearingCurrentFolder {
+                    let countForFolder = groupedByFolder[currentFID]?.count ?? 0
+                    // Only clear if this is the sole widget bound to `currentFID`; if a sibling widget
+                    // on the same folder still has shortcuts, keep the sibling's synced items intact!
+                    if countForFolder <= 1 {
+                        reconciled.removeValue(forKey: currentFID)
+                    }
+                }
+            }
+
+            KIWIStore.replaceSyncedFolderShortcuts(
+                reconciled,
+                notifyEvenIfUnchanged: notifyEvenIfUnchanged
+            )
+            return reconciled
+        }
+
+        // Non-destructive fallback when `getCurrentConfigurations` timed out, failed, or partially decoded:
+        // preserve existing synced folders and merge any freshly observed non-empty shortcut bindings.
+        var merged = KIWIStore.loadSyncedFolderShortcuts()
+        if let fetchResult {
+            for cfg in fetchResult.decodedConfigs where !cfg.systemShortcuts.isEmpty {
+                let fid = resolveFolderID(for: cfg, in: folders)
+                if let state = makeState(folderID: fid, config: cfg) {
+                    merged[fid] = state
+                }
+            }
+        }
+        if let currentConfig {
+            let currentFID = resolveFolderID(for: currentConfig, in: folders)
+            if let currentState = makeState(folderID: currentFID, config: currentConfig) {
+                merged[currentFID] = currentState
+            } else if allowClearingCurrentFolder,
+                      let fetchResult,
+                      fetchResult.totalFolderWidgets <= 1 {
+                merged.removeValue(forKey: currentFID)
+            }
+        }
+        KIWIStore.replaceSyncedFolderShortcuts(
+            merged,
+            notifyEvenIfUnchanged: notifyEvenIfUnchanged
+        )
+        return merged
+    }
+}
+
+@available(iOS 27.0, *)
 enum KIWISystemShortcutFolderResolver {
     struct ResolvedPresentation {
         let folder: LauncherFolder
@@ -1505,7 +1765,8 @@ enum KIWISystemShortcutFolderResolver {
             rawTitle: rawTitle,
             rawSubtitle: rawSubtitle
         )
-        return (rawTitle.isEmpty ? cleaned : rawTitle, cleaned, strippedCN)
+        let effectiveRaw = (!rawTitle.isEmpty && !KIWISystemShortcutNameMatcher.isGenericTitle(rawTitle)) ? rawTitle : cleaned
+        return (effectiveRaw, cleaned, strippedCN)
     }
 
     static func syncedItems(from shortcuts: [SystemShortcut]) -> [SyncedSystemShortcutItem] {
@@ -1546,7 +1807,11 @@ enum KIWISystemShortcutFolderResolver {
         )
     }
 
-    static func resolve(baseFolder: LauncherFolder, config: KIWIResolvedWidgetConfig) -> ResolvedPresentation {
+    static func resolve(
+        baseFolder: LauncherFolder,
+        config: KIWIResolvedWidgetConfig,
+        visibleCapacity: Int? = nil
+    ) -> ResolvedPresentation {
         let shortcuts = config.systemShortcuts
         guard !shortcuts.isEmpty else {
             return ResolvedPresentation(folder: baseFolder, shortcutsByAppID: [:])
@@ -1602,7 +1867,7 @@ enum KIWISystemShortcutFolderResolver {
             }
 
             if !unmatched.isEmpty {
-                let maxVisible = max(1, baseFolder.gridLayout.maxItems)
+                let maxVisible = max(1, visibleCapacity ?? baseFolder.gridLayout.maxItems)
                 for (sIdx, shortcut) in unmatched {
                     let synthesized = synthesizeAppItem(slotIndex: sIdx, shortcut: shortcut)
                     shortcutMap[synthesized.id] = shortcut
@@ -1639,25 +1904,50 @@ enum KIWISystemShortcutFolderResolver {
 struct KIWILargeFolderWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: KIWITimelineEntry
-    let resolvedPresentation: KIWISystemShortcutFolderResolver.ResolvedPresentation
+
+    private func visibleSlotCapacity(for layout: FolderGridLayout, size: KIWICardSize) -> Int {
+        let cols = max(1, layout.columns)
+        let rows = (size == .medium) ? min(layout.rows, 2) : layout.rows
+        return max(1, cols * max(1, rows))
+    }
 
     var body: some View {
+        let cardSize = mapFamilyToSize(family)
+        let baseFolder = entry.resolvedFolder
+        let resolvedPresentation = KIWISystemShortcutFolderResolver.resolve(
+            baseFolder: baseFolder,
+            config: entry.configuration,
+            visibleCapacity: visibleSlotCapacity(for: baseFolder.gridLayout, size: cardSize)
+        )
         let folder = resolvedPresentation.folder
         let layout = folder.gridLayout
         let isTextOnly = folder.styleSettings.textOnlyDotMatrix
         let pad: CGFloat = (layout == .grid1x1 && !isTextOnly)
             ? 0
             : (layout == .grid1x2 ? 6 : (isTextOnly || layout == .grid4x2 ? 10 : 14))
+        let widgetTapURL: URL? = {
+            if folder.gridLayout == .grid1x1, let first = folder.apps.first {
+                if resolvedPresentation.shortcutsByAppID[first.id] != nil {
+                    return nil
+                }
+                if folder.styleSettings.preferUniversalLinks, first.resolvedUniversalLinkURL != nil {
+                    return nil
+                }
+                return first.widgetRelayLaunchURL
+            }
+            return URL(string: "kiwi://open?tab=folders")
+        }()
         LargeFolderContentView(
             folder: folder,
             theme: entry.resolvedFolderTheme,
-            size: mapFamilyToSize(family),
+            size: cardSize,
             fitContainer: true,
             ignoreFolderStyleOverride: entry.configuration.styleOverride != .followApp,
             forceGlyphTint: entry.configuration.dotColorOverride != .followApp,
             systemShortcutsByAppID: resolvedPresentation.shortcutsByAppID
         )
         .padding(pad)
+        .widgetURL(widgetTapURL)
     }
 }
 
@@ -1669,27 +1959,9 @@ struct KIWILargeFolderWidget: Widget {
         AppIntentConfiguration(
             kind: kind,
             intent: KIWIFolderWidgetIntent.self,
-            provider: KIWITimelineProvider<KIWIFolderWidgetIntent>()
+            provider: KIWITimelineProvider<KIWIFolderWidgetIntent>(scope: .folder)
         ) { entry in
-            let presentation = KIWISystemShortcutFolderResolver.resolve(
-                baseFolder: entry.resolvedFolder,
-                config: entry.configuration
-            )
-            let widgetTapURL: URL? = {
-                let folder = presentation.folder
-                if folder.gridLayout == .grid1x1, let first = folder.apps.first {
-                    if presentation.shortcutsByAppID[first.id] != nil {
-                        return nil
-                    }
-                    if folder.styleSettings.preferUniversalLinks, first.resolvedUniversalLinkURL != nil {
-                        return nil
-                    }
-                    return first.widgetRelayLaunchURL
-                }
-                return URL(string: "kiwi://open?tab=folders")
-            }()
-            KIWILargeFolderWidgetEntryView(entry: entry, resolvedPresentation: presentation)
-                .widgetURL(widgetTapURL)
+            KIWILargeFolderWidgetEntryView(entry: entry)
                 .kiwiWidgetContainer(theme: entry.resolvedFolderTheme)
         }
         .configurationDisplayName("透明大文件夹")
@@ -1921,7 +2193,7 @@ struct KIWINowPlayingMatrixWidgetEntryView: View {
                     Text(np.formattedTimeBadge)
                         .font(.caption2.monospacedDigit())
                 }
-                Text(np.displaySubtitle)
+                Text(np.hasResolvedLyrics ? np.displayLyricLine(at: entry.date) : np.displaySubtitle)
                     .font(.caption2)
                     .lineLimit(1)
                 ProgressView(value: np.progressFraction)
@@ -1933,7 +2205,8 @@ struct KIWINowPlayingMatrixWidgetEntryView: View {
                 theme: entry.effectiveTheme,
                 size: mapFamilyToSize(family),
                 deckStyleOverride: entry.configuration.nowPlayingDeckOverride.toDeckStyle,
-                platformOverride: entry.configuration.musicPlatformOverride.toMusicPlatform
+                platformOverride: entry.configuration.musicPlatformOverride.toMusicPlatform,
+                now: entry.date
             )
         }
     }

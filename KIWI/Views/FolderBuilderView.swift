@@ -204,7 +204,7 @@ struct FolderBuilderView: View {
             }
             #endif
             syncTitleDraft(index: safeIdx)
-            store.reloadSyncedFolderShortcutsAsync()
+            store.syncWidgetShortcutsIfInstalled(force: false)
         }
         .onChange(of: activeSubPanel) { _, newPanel in
             guard newPanel == .add, !hasScannedDevice else { return }
@@ -265,6 +265,7 @@ struct FolderBuilderView: View {
     private func deleteCurrentFolder(safeIdx: Int) {
         KIWIKeyboard.dismiss()
         guard safeIdx < store.folders.count else { return }
+        let deletedFolderID = store.folders[safeIdx].id.uuidString
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             store.folders.remove(at: safeIdx)
             if store.folders.isEmpty {
@@ -281,6 +282,7 @@ struct FolderBuilderView: View {
                 selectedFolderIndex = min(safeIdx, store.folders.count - 1)
             }
         }
+        store.removeSyncedFolderShortcuts(for: deletedFolderID)
         syncTitleDraft(index: selectedFolderIndex)
         store.saveAndReloadWidgets()
     }
@@ -384,6 +386,7 @@ struct FolderBuilderView: View {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .font(.system(size: 10.5, weight: .bold))
                                     .foregroundStyle(store.theme.accent.primaryColor)
+                                    .symbolEffect(.rotate, isActive: store.isSyncingWidgetShortcuts)
                             }
                             .buttonStyle(.plain)
                         }
@@ -613,10 +616,15 @@ struct FolderBuilderView: View {
                         Button {
                             store.requestWidgetShortcutSync()
                         } label: {
-                            Label("同步小组件", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(store.theme.accent.primaryColor)
-                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .symbolEffect(.rotate, isActive: store.isSyncingWidgetShortcuts)
+                                Text(store.isSyncingWidgetShortcuts ? "同步中" : "同步小组件")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(store.theme.accent.primaryColor)
                         }
                         .buttonStyle(.plain)
                     }
@@ -642,14 +650,16 @@ struct FolderBuilderView: View {
 
                 if isIOS27OrNewer {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "bolt.horizontal.circle.fill")
+                        Image(systemName: KIWIStore.isAppGroupContainerAvailable ? "bolt.horizontal.circle.fill" : "exclamationmark.triangle.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(store.theme.accent.primaryColor)
+                            .foregroundStyle(KIWIStore.isAppGroupContainerAvailable ? store.theme.accent.primaryColor : .orange)
                             .padding(.top, 1)
                         Text(
-                            (syncedState?.items.isEmpty == false)
-                                ? "已读取桌面「零闪直达应用 / 快捷指令」\(syncedState?.items.count ?? 0) 项；下方标有「原生直达」的图标均通过 RunSystemShortcutIntent 零闪打开。"
-                                : "长按桌面「透明大文件夹」→「编辑小组件」→ 添加「零闪直达应用 / 快捷指令」，保存后会自动同步显示在此处并实现 100% 零闪直跳。"
+                            !KIWIStore.isAppGroupContainerAvailable
+                                ? "未检测到共享 App Group（\(KIWIStore.appGroupID)），主应用与小组件无法跨进程同步；请在 Xcode Signing & Capabilities 为主应用与 KIWIWidgets 勾选同一 App Group。"
+                                : ((syncedState?.items.isEmpty == false)
+                                    ? "已读取桌面「零闪直达应用 / 快捷指令」\(syncedState?.items.count ?? 0) 项；下方标有「原生直达」的图标均通过 RunSystemShortcutIntent 零闪打开。"
+                                    : "长按桌面「透明大文件夹」→「编辑小组件」→ 添加「零闪直达应用 / 快捷指令」，保存后会自动同步显示在此处并实现 100% 零闪直跳。")
                         )
                         .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.72))
